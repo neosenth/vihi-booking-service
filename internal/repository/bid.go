@@ -82,6 +82,23 @@ func (r *BidRepository) ExistsByJobAndBidder(ctx context.Context, jobID, bidderI
 	return exists, err
 }
 
+// GetByJobAndBidder retrieves a bidder's bid for a specific job.
+func (r *BidRepository) GetByJobAndBidder(ctx context.Context, jobID, bidderID uuid.UUID) (*models.Bid, error) {
+	query := `
+		SELECT id, job_id, bidder_id, amount, currency, pitch, start_date, completion_date,
+			status, conversation_id, created_at, updated_at
+		FROM bids WHERE job_id = $1 AND bidder_id = $2`
+
+	bid := &models.Bid{}
+	if err := r.db.GetContext(ctx, bid, query, jobID, bidderID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get bid by job and bidder: %w", err)
+	}
+	return bid, nil
+}
+
 // UpdateStatus updates a bid's status
 func (r *BidRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status string) error {
 	result, err := r.db.ExecContext(ctx, `UPDATE bids SET status = $2 WHERE id = $1`, id, status)

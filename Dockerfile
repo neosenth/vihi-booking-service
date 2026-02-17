@@ -21,7 +21,7 @@ RUN go mod download
 COPY . .
 
 # Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /app/bin/vihi-chat-service ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /app/bin/vihi-job-service ./cmd/server
 
 # Migrate stage - get golang-migrate binary
 FROM cr.xsenth.com/library/migrate/migrate:v4.19.1 AS migrate
@@ -40,7 +40,7 @@ RUN addgroup -g 1001 -S vihi && \
 WORKDIR /app
 
 # Copy binary from builder
-COPY --from=builder /app/bin/vihi-chat-service .
+COPY --from=builder /app/bin/vihi-job-service .
 
 # Copy migrations (for running migrations)
 COPY --from=builder /app/migrations ./migrations
@@ -55,11 +55,11 @@ RUN chown -R vihi:vihi /app
 USER vihi
 
 # Expose port
-EXPOSE 8080
+EXPOSE 8011
 
 # Health check
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 1
+    CMD wget --no-verbose --tries=1 --spider http://localhost:8011/health || exit 1
 
 # Run the application
-ENTRYPOINT ["./vihi-chat-service"]
+ENTRYPOINT ["./vihi-job-service"]

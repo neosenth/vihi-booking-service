@@ -17,6 +17,7 @@ var (
 	ErrInternal        = errors.New("internal error")
 	ErrUnavailable     = errors.New("service unavailable")
 	ErrQuotaExhausted  = errors.New("daily bid quota exhausted")
+	ErrJobPostLimit    = errors.New("daily job posting limit exhausted")
 	ErrJobClosed       = errors.New("job is not open for bids")
 	ErrBidNotPending   = errors.New("bid is not in pending state")
 	ErrBidNotAccepted  = errors.New("bid is not in accepted state")
@@ -57,6 +58,8 @@ func ToConnectError(err error) *connect.Error {
 	case errors.Is(err, ErrUnavailable):
 		return connect.NewError(connect.CodeUnavailable, err)
 	case errors.Is(err, ErrQuotaExhausted):
+		return connect.NewError(connect.CodeResourceExhausted, err)
+	case errors.Is(err, ErrJobPostLimit):
 		return connect.NewError(connect.CodeResourceExhausted, err)
 	case errors.Is(err, ErrJobClosed), errors.Is(err, ErrBidNotPending), errors.Is(err, ErrBidNotAccepted),
 		errors.Is(err, ErrJobNotHired), errors.Is(err, ErrSelfBid), errors.Is(err, ErrJobNotCompleted),

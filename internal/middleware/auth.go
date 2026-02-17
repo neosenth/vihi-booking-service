@@ -31,6 +31,11 @@ const (
 
 // AuthInterceptor implements connect.Interceptor for unary and streaming RPCs.
 func AuthInterceptor(cfg *config.Config) connect.Interceptor {
+	return NewAuthInterceptor(cfg)
+}
+
+// NewAuthInterceptor mirrors constructor style used by other services.
+func NewAuthInterceptor(cfg *config.Config) connect.Interceptor {
 	return &authInterceptor{cfg: cfg}
 }
 

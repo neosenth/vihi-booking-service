@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"strings"
 	"time"
 
@@ -17,6 +18,16 @@ import (
 	"git.xsenth.com/neosenth/vihi-job-service/pkg/kafka"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
+)
+
+const (
+	maxJobTitleLength          = 255
+	maxJobDescriptionLength    = 5000
+	maxEstimatedDurationLength = 100
+	maxJobTags                 = 20
+	maxTagLength               = 50
+	maxBidPitchLength          = 1000
+	maxServiceRadiusKm         = 500.0
 )
 
 // JobService coordinates business logic for all job operations
@@ -90,12 +101,38 @@ func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *model
 	if job.Urgency == "" {
 		job.Urgency = models.JobUrgencyNormal
 	}
+	if err := s.validateJobForWrite(job); err != nil {
+		return nil, err
+	}
+
+	existingByVideo, err := s.jobRepo.GetByVideoID(ctx, job.VideoID)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("check existing job by video: %v", err))
+	}
+	if existingByVideo != nil {
+		return nil, errutil.ErrAlreadyExists
+	}
+
+	todayUTC := time.Now().UTC().Truncate(24 * time.Hour)
+	postedToday, err := s.jobRepo.CountPostedByPosterSince(ctx, userID, todayUTC)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("count jobs posted today: %v", err))
+	}
+	if s.cfg.Job.MaxJobsPerDay > 0 && postedToday >= int64(s.cfg.Job.MaxJobsPerDay) {
+		return nil, errutil.ErrJobPostLimit
+	}
 
 	created, err := s.jobRepo.Create(ctx, job)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("create job: %v", err))
 	}
 
+	s.publishJobEvent(ctx, kafka.JobEventPayload{
+		Event:    kafka.EventCreated,
+		JobID:    created.ID.String(),
+		PosterID: created.PosterID.String(),
+		JobTitle: created.Title,
+	})
 	log.Printf("[Job] Created job %s for video %s by user %s", created.ID, created.VideoID, userID)
 	return created, nil
 }
@@ -127,6 +164,9 @@ func (s *JobService) UpdateJob(ctx context.Context, userID uuid.UUID, job *model
 	if existing.Status != models.JobStatusOpen {
 		return nil, errutil.ErrJobClosed
 	}
+	if err := s.validateJobForWrite(job); err != nil {
+		return nil, err
+	}
 
 	updated, err := s.jobRepo.Update(ctx, job)
 	if err != nil {
@@ -135,6 +175,12 @@ func (s *JobService) UpdateJob(ctx context.Context, userID uuid.UUID, job *model
 	if updated == nil {
 		return nil, errutil.ErrJobClosed
 	}
+	s.publishJobEvent(ctx, kafka.JobEventPayload{
+		Event:    kafka.EventUpdated,
+		JobID:    updated.ID.String(),
+		PosterID: updated.PosterID.String(),
+		JobTitle: updated.Title,
+	})
 	return updated, nil
 }
 
@@ -195,6 +241,10 @@ func (s *JobService) ExpireDueJobs(ctx context.Context) (int64, error) {
 
 // PlaceBid places a bid on an open job (with quota check)
 func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models.Bid) (*models.Bid, *models.BidQuota, error) {
+	if err := s.validateBidForWrite(bid); err != nil {
+		return nil, nil, err
+	}
+
 	// 1. Validate the job exists and is open
 	job, err := s.jobRepo.GetByID(ctx, bid.JobID)
 	if err != nil {
@@ -218,6 +268,21 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("check existing bid: %v", err))
 	}
 	if exists {
+		existingBid, getErr := s.bidRepo.GetByJobAndBidder(ctx, bid.JobID, userID)
+		if getErr != nil {
+			return nil, nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("get existing bid: %v", getErr))
+		}
+		phoneNumber, phoneErr := s.userClient.GetUserPhone(ctx, userID)
+		if phoneErr != nil {
+			return nil, nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("get user phone: %v", phoneErr))
+		}
+		quota, quotaErr := s.quotaRepo.GetOrCreate(ctx, phoneNumber, s.cfg.Job.DefaultBidQuota)
+		if quotaErr != nil {
+			return nil, nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("get quota: %v", quotaErr))
+		}
+		if existingBid != nil {
+			return existingBid, quota, nil
+		}
 		return nil, nil, errutil.ErrAlreadyBid
 	}
 
@@ -361,10 +426,6 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 	if bid == nil {
 		return nil, errutil.ErrNotFound
 	}
-	if bid.Status != models.BidStatusPending {
-		return nil, errutil.ErrBidNotPending
-	}
-
 	job, err := s.jobRepo.GetByID(ctx, bid.JobID)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "get job")
@@ -378,6 +439,13 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 	if job.Status != models.JobStatusOpen {
 		return nil, errutil.ErrJobClosed
 	}
+	// Idempotent: repeated accept on an already accepted bid should return success.
+	if bid.Status == models.BidStatusAccepted {
+		return bid, nil
+	}
+	if bid.Status != models.BidStatusPending {
+		return nil, errutil.ErrBidNotPending
+	}
 
 	// 1. Create (or get) chat conversation between poster and bidder (tag with job_id when creating)
 	conversationID, err := s.chatClient.GetOrCreateConversation(ctx, userID.String(), bid.BidderID.String(), job.ID.String())
@@ -386,27 +454,55 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 		// Continue — conversation creation failure is non-fatal for the bid acceptance
 	}
 
-	// 2. Update bid status to accepted + set conversation_id
+	tx, err := s.bidRepo.BeginTx(ctx)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "begin tx")
+	}
+	defer tx.Rollback()
+
+	// 2. Update bid status to accepted + optionally set conversation_id atomically with job counter update.
 	if conversationID != "" {
-		convUUID, parseErr := uuid.Parse(conversationID)
-		if parseErr != nil {
-			log.Printf("[Bid] WARNING: invalid conversation ID %q: %v", conversationID, parseErr)
-		} else {
-			if err := s.bidRepo.SetConversationID(ctx, bidID, convUUID); err != nil {
-				log.Printf("[Bid] WARNING: failed to set conversation_id on bid %s: %v", bidID, err)
+		if convUUID, parseErr := uuid.Parse(conversationID); parseErr == nil {
+			result, execErr := tx.ExecContext(
+				ctx,
+				`UPDATE bids SET conversation_id = $2, status = 'accepted' WHERE id = $1 AND status = 'pending'`,
+				bidID,
+				convUUID,
+			)
+			if execErr != nil {
+				return nil, errutil.WrapError(errutil.ErrInternal, "accept bid with conversation")
+			}
+			rows, _ := result.RowsAffected()
+			if rows == 0 {
+				return nil, errutil.ErrBidNotPending
 			}
 			bid.ConversationID = uuid.NullUUID{UUID: convUUID, Valid: true}
+		} else {
+			log.Printf("[Bid] WARNING: invalid conversation ID %q: %v", conversationID, parseErr)
+			conversationID = ""
 		}
-	} else {
-		// fallback: just update status without conversation_id
-		if err := s.bidRepo.UpdateStatus(ctx, bidID, models.BidStatusAccepted); err != nil {
+	}
+	if conversationID == "" {
+		result, execErr := tx.ExecContext(
+			ctx,
+			`UPDATE bids SET status = 'accepted' WHERE id = $1 AND status = 'pending'`,
+			bidID,
+		)
+		if execErr != nil {
 			return nil, errutil.WrapError(errutil.ErrInternal, "accept bid")
+		}
+		rows, _ := result.RowsAffected()
+		if rows == 0 {
+			return nil, errutil.ErrBidNotPending
 		}
 	}
 
-	// 3. Increment accepted_bid_count
-	if err := s.jobRepo.IncrementAcceptedBidCount(ctx, job.ID); err != nil {
-		log.Printf("[Job] WARNING: failed to increment accepted_bid_count for job %s: %v", job.ID, err)
+	// 3. Increment accepted_bid_count in the same transaction.
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET accepted_bid_count = accepted_bid_count + 1 WHERE id = $1 AND status = 'open'`, job.ID); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "increment accepted bid count")
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "commit accept bid tx")
 	}
 
 	// 4. Persist JOB_CARD smart message
@@ -448,13 +544,21 @@ func (s *JobService) createJobCardSmartMessage(ctx context.Context, job *models.
 
 	// Send smart message into the chat (MESSAGE_TYPE_SMART so clients can render job card)
 	chatContent := fmt.Sprintf("📋 Job Card: %s — Bid ₹%d", job.Title, bid.Amount)
-	chatMsgID, err := s.chatClient.SendSmartMessage(ctx, conversationID, senderID.String(), models.SmartMessageTypeJobCard, string(payloadBytes), job.ID.String())
+	chatMsgID, err := s.chatClient.SendSmartMessage(
+		ctx,
+		conversationID,
+		senderID.String(),
+		bid.BidderID.String(),
+		models.SmartMessageTypeJobCard,
+		string(payloadBytes),
+		job.ID.String(),
+	)
 	if err != nil {
 		log.Printf("[SmartMsg] WARNING: failed to send JOB_CARD smart message: %v", err)
 	}
 	// Fallback: send as text if smart message fails (e.g. chat service not yet updated)
 	if chatMsgID == "" {
-		chatMsgID, _ = s.chatClient.SendTextMessage(ctx, conversationID, senderID.String(), chatContent)
+		chatMsgID, _ = s.chatClient.SendTextMessage(ctx, conversationID, senderID.String(), bid.BidderID.String(), chatContent)
 	}
 
 	var chatMsgUUID uuid.NullUUID
@@ -542,10 +646,6 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 	if bid == nil {
 		return nil, nil, errutil.ErrNotFound
 	}
-	if bid.Status != models.BidStatusAccepted {
-		return nil, nil, errutil.ErrBidNotAccepted
-	}
-
 	job, err := s.jobRepo.GetByID(ctx, bid.JobID)
 	if err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "get job")
@@ -556,31 +656,63 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 	if job.PosterID != userID {
 		return nil, nil, errutil.ErrNotJobPoster
 	}
+	// Idempotent: if this exact bid is already hired for this job, return current state.
+	if job.Status == models.JobStatusHired && job.HiredBidID.Valid && job.HiredBidID.UUID == bidID {
+		bid.Status = models.BidStatusHired
+		return job, bid, nil
+	}
 	if job.Status != models.JobStatusOpen {
 		return nil, nil, errutil.ErrJobClosed
 	}
+	if bid.Status != models.BidStatusAccepted {
+		return nil, nil, errutil.ErrBidNotAccepted
+	}
+
+	tx, err := s.bidRepo.BeginTx(ctx)
+	if err != nil {
+		return nil, nil, errutil.WrapError(errutil.ErrInternal, "begin tx")
+	}
+	defer tx.Rollback()
 
 	// 1. Set bid as hired
-	if err := s.bidRepo.SetHired(ctx, bidID); err != nil {
+	setBidResult, err := tx.ExecContext(ctx, `UPDATE bids SET status = 'hired' WHERE id = $1 AND status = 'accepted'`, bidID)
+	if err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "set bid hired")
+	}
+	if rows, _ := setBidResult.RowsAffected(); rows == 0 {
+		return nil, nil, errutil.ErrBidNotAccepted
 	}
 
 	// 2. Set job as hired
-	if err := s.jobRepo.SetHired(ctx, job.ID, bidID, bid.BidderID); err != nil {
+	setJobResult, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'hired', hired_bid_id = $2, hired_user_id = $3 WHERE id = $1 AND status = 'open'`, job.ID, bidID, bid.BidderID)
+	if err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "set job hired")
 	}
-
-	// 3. Auto-reject all other pending/accepted bids + refund their quotas
-	rejected, err := s.bidRepo.RejectAllPendingAndAccepted(ctx, job.ID, bidID)
-	if err != nil {
-		log.Printf("[Job] WARNING: failed to auto-reject bids for job %s: %v", job.ID, err)
-	} else {
-		log.Printf("[Job] Auto-rejected %d bids for job %s", len(rejected), job.ID)
-		// Refund quota for each rejected bidder
-		for _, r := range rejected {
-			go s.refundBidderQuota(context.Background(), r)
-		}
+	if rows, _ := setJobResult.RowsAffected(); rows == 0 {
+		return nil, nil, errutil.ErrJobClosed
 	}
+
+	// 3. Auto-reject all other pending/accepted bids.
+	var rejected []models.RejectedBidInfo
+	if err := tx.SelectContext(
+		ctx,
+		&rejected,
+		`UPDATE bids SET status = 'rejected'
+		 WHERE job_id = $1 AND id != $2 AND status IN ('pending', 'accepted')
+		 RETURNING id, bidder_id, created_at`,
+		job.ID,
+		bidID,
+	); err != nil {
+		return nil, nil, errutil.WrapError(errutil.ErrInternal, "auto-reject bids")
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, nil, errutil.WrapError(errutil.ErrInternal, "commit hire bidder tx")
+	}
+
+	log.Printf("[Job] Auto-rejected %d bids for job %s", len(rejected), job.ID)
+	// Refund rejected bidder quotas using one batched user lookup.
+	go s.refundRejectedBidderQuotas(context.Background(), rejected)
 
 	bid.Status = models.BidStatusHired
 	job.Status = models.JobStatusHired
@@ -626,7 +758,15 @@ func (s *JobService) sendHireConfirmationSmartMessage(ctx context.Context, job *
 		return
 	}
 
-	chatMsgID, err := s.chatClient.SendSmartMessage(ctx, conversationID, senderID.String(), models.SmartMessageTypeHireConfirmation, string(payloadBytes), job.ID.String())
+	chatMsgID, err := s.chatClient.SendSmartMessage(
+		ctx,
+		conversationID,
+		senderID.String(),
+		bid.BidderID.String(),
+		models.SmartMessageTypeHireConfirmation,
+		string(payloadBytes),
+		job.ID.String(),
+	)
 	if err != nil {
 		log.Printf("[SmartMsg] WARNING: failed to send HIRE_CONFIRMATION: %v", err)
 		return
@@ -649,6 +789,39 @@ func (s *JobService) sendHireConfirmationSmartMessage(ctx context.Context, job *
 	}
 	if _, err := s.smartMsgRepo.Create(ctx, smartMsg); err != nil {
 		log.Printf("[SmartMsg] WARNING: failed to persist HIRE_CONFIRMATION: %v", err)
+	}
+}
+
+// refundRejectedBidderQuotas refunds quota for rejected bids using a single batch user lookup.
+func (s *JobService) refundRejectedBidderQuotas(ctx context.Context, rejected []models.RejectedBidInfo) {
+	if len(rejected) == 0 {
+		return
+	}
+	userIDs := make([]uuid.UUID, 0, len(rejected))
+	for _, r := range rejected {
+		userIDs = append(userIDs, r.BidderID)
+	}
+	users, err := s.userClient.BatchGetUsers(ctx, userIDs)
+	if err != nil {
+		log.Printf("[Quota] WARNING: batch user lookup for rejected bids failed: %v", err)
+		// Fallback to per-bid flow to avoid dropping refunds.
+		for _, r := range rejected {
+			s.refundBidderQuota(ctx, r)
+		}
+		return
+	}
+	for _, r := range rejected {
+		u := users[r.BidderID]
+		if u == nil || strings.TrimSpace(u.Phone) == "" {
+			log.Printf("[Quota] WARNING: missing phone for bidder %s while refunding bid %s", r.BidderID, r.ID)
+			continue
+		}
+		phoneNumber := strings.TrimSpace(u.Phone)
+		if err := s.quotaRepo.DecrementUsed(ctx, phoneNumber, r.CreatedAt); err != nil {
+			log.Printf("[Quota] WARNING: failed to refund quota for bid %s: %v", r.ID, err)
+			continue
+		}
+		s.invalidateQuotaCache(ctx, phoneNumber)
 	}
 }
 
@@ -865,11 +1038,17 @@ func (s *JobService) GetMyBidQuota(ctx context.Context, userID uuid.UUID) (*mode
 
 // SearchJobs searches for open jobs
 func (s *JobService) SearchJobs(ctx context.Context, query string, tags []string, jobType, urgency string, budgetMin, budgetMax int64, page, pageSize int) ([]*models.Job, int64, error) {
+	if budgetMin > 0 && budgetMax > 0 && budgetMin > budgetMax {
+		return nil, 0, errutil.ErrInvalidInput
+	}
 	return s.jobRepo.SearchJobs(ctx, query, tags, jobType, urgency, budgetMin, budgetMax, page, pageSize)
 }
 
 // GetNearbyJobs finds nearby open jobs
 func (s *JobService) GetNearbyJobs(ctx context.Context, lat, lng, radiusKm float64, page, pageSize int) ([]*models.Job, int64, error) {
+	if !validLatitude(lat) || !validLongitude(lng) || radiusKm <= 0 || radiusKm > maxServiceRadiusKm {
+		return nil, 0, errutil.ErrInvalidInput
+	}
 	return s.jobRepo.GetNearbyJobs(ctx, lat, lng, radiusKm, page, pageSize)
 }
 
@@ -899,7 +1078,14 @@ func (s *JobService) SendSmartMessage(
 
 	// Send a text summary into the chat
 	chatContent := fmt.Sprintf("📋 %s", msgType)
-	chatMsgID, err := s.chatClient.SendTextMessage(ctx, conversationID.String(), userID.String(), chatContent)
+	recipientID := job.PosterID.String()
+	if userID == job.PosterID {
+		if !job.HiredUserID.Valid {
+			return nil, errutil.ErrNotParticipant
+		}
+		recipientID = job.HiredUserID.UUID.String()
+	}
+	chatMsgID, err := s.chatClient.SendTextMessage(ctx, conversationID.String(), userID.String(), recipientID, chatContent)
 	if err != nil {
 		log.Printf("[SmartMsg] WARNING: failed to send chat message: %v", err)
 	}
@@ -989,24 +1175,24 @@ func (s *JobService) RespondToSmartMessage(
 }
 
 // GetJobTimeline returns the smart message timeline for a job.
-func (s *JobService) GetJobTimeline(ctx context.Context, userID uuid.UUID, jobID uuid.UUID) ([]*models.SmartMessage, error) {
+func (s *JobService) GetJobTimeline(ctx context.Context, userID uuid.UUID, jobID uuid.UUID, page, pageSize int) ([]*models.SmartMessage, int64, error) {
 	// Validate job exists and user is a participant
 	job, err := s.jobRepo.GetByID(ctx, jobID)
 	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "get job")
+		return nil, 0, errutil.WrapError(errutil.ErrInternal, "get job")
 	}
 	if job == nil {
-		return nil, errutil.ErrNotFound
+		return nil, 0, errutil.ErrNotFound
 	}
 	if job.PosterID != userID && (!job.HiredUserID.Valid || job.HiredUserID.UUID != userID) {
-		return nil, errutil.ErrNotParticipant
+		return nil, 0, errutil.ErrNotParticipant
 	}
 
-	msgs, err := s.smartMsgRepo.ListByJobID(ctx, jobID)
+	msgs, total, err := s.smartMsgRepo.ListByJobIDPaginated(ctx, jobID, page, pageSize)
 	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "list smart messages")
+		return nil, 0, errutil.WrapError(errutil.ErrInternal, "list smart messages")
 	}
-	return msgs, nil
+	return msgs, total, nil
 }
 
 // ==================== RATINGS ====================
@@ -1120,4 +1306,141 @@ func (s *JobService) BatchGetJobsByVideoIDs(ctx context.Context, videoIDs []uuid
 func (s *JobService) invalidateQuotaCache(ctx context.Context, phoneNumber string) {
 	key := fmt.Sprintf("%s:quota:%s", s.cfg.Redis.KeyPrefix, phoneNumber)
 	s.redisClient.Del(ctx, key)
+}
+
+func (s *JobService) validateJobForWrite(job *models.Job) error {
+	job.Title = strings.TrimSpace(job.Title)
+	if job.Title == "" || len(job.Title) > maxJobTitleLength {
+		return errutil.ErrInvalidInput
+	}
+	if !isValidJobType(job.JobType) || !isValidJobUrgency(job.Urgency) {
+		return errutil.ErrInvalidInput
+	}
+	job.Currency = strings.ToUpper(strings.TrimSpace(job.Currency))
+	if job.Currency == "" {
+		job.Currency = s.cfg.Job.DefaultCurrency
+	}
+	if job.Currency != "INR" {
+		return errutil.ErrInvalidInput
+	}
+	if job.Description.Valid {
+		job.Description.String = strings.TrimSpace(job.Description.String)
+		if len(job.Description.String) > maxJobDescriptionLength {
+			return errutil.ErrInvalidInput
+		}
+	}
+	if job.EstimatedDuration.Valid {
+		job.EstimatedDuration.String = strings.TrimSpace(job.EstimatedDuration.String)
+		if len(job.EstimatedDuration.String) > maxEstimatedDurationLength {
+			return errutil.ErrInvalidInput
+		}
+	}
+	if len(job.Tags) > maxJobTags {
+		return errutil.ErrInvalidInput
+	}
+	normalizedTags := make(models.StringArray, 0, len(job.Tags))
+	for _, t := range job.Tags {
+		tag := strings.TrimSpace(t)
+		if tag == "" || len(tag) > maxTagLength {
+			return errutil.ErrInvalidInput
+		}
+		normalizedTags = append(normalizedTags, tag)
+	}
+	job.Tags = normalizedTags
+	if job.BudgetMin.Valid && job.BudgetMin.Int64 <= 0 {
+		return errutil.ErrInvalidInput
+	}
+	if job.BudgetMax.Valid && job.BudgetMax.Int64 <= 0 {
+		return errutil.ErrInvalidInput
+	}
+	if job.BudgetMin.Valid && job.BudgetMax.Valid && job.BudgetMin.Int64 > job.BudgetMax.Int64 {
+		return errutil.ErrInvalidInput
+	}
+	if job.LocationLat.Valid != job.LocationLng.Valid {
+		return errutil.ErrInvalidInput
+	}
+	if job.LocationLat.Valid && !validLatitude(job.LocationLat.Float64) {
+		return errutil.ErrInvalidInput
+	}
+	if job.LocationLng.Valid && !validLongitude(job.LocationLng.Float64) {
+		return errutil.ErrInvalidInput
+	}
+	if job.ServiceRadiusKm.Valid && (job.ServiceRadiusKm.Float64 <= 0 || job.ServiceRadiusKm.Float64 > maxServiceRadiusKm) {
+		return errutil.ErrInvalidInput
+	}
+	now := time.Now().UTC()
+	if job.Deadline.Valid {
+		job.Deadline.Time = job.Deadline.Time.UTC()
+		if !job.Deadline.Time.After(now) {
+			return errutil.ErrInvalidInput
+		}
+	}
+	if job.JobStartBy.Valid {
+		job.JobStartBy.Time = job.JobStartBy.Time.UTC()
+	}
+	if job.JobEndBy.Valid {
+		job.JobEndBy.Time = job.JobEndBy.Time.UTC()
+	}
+	if job.JobStartBy.Valid && job.JobEndBy.Valid && job.JobStartBy.Time.After(job.JobEndBy.Time) {
+		return errutil.ErrInvalidInput
+	}
+	if job.Deadline.Valid && job.JobStartBy.Valid && job.Deadline.Time.After(job.JobStartBy.Time) {
+		return errutil.ErrInvalidInput
+	}
+	return nil
+}
+
+func (s *JobService) validateBidForWrite(bid *models.Bid) error {
+	if bid.Amount <= 0 {
+		return errutil.ErrInvalidInput
+	}
+	bid.Currency = strings.ToUpper(strings.TrimSpace(bid.Currency))
+	if bid.Currency == "" {
+		bid.Currency = s.cfg.Job.DefaultCurrency
+	}
+	if bid.Currency != "INR" {
+		return errutil.ErrInvalidInput
+	}
+	if bid.Pitch.Valid {
+		bid.Pitch.String = strings.TrimSpace(bid.Pitch.String)
+		if len(bid.Pitch.String) > maxBidPitchLength {
+			return errutil.ErrInvalidInput
+		}
+	}
+	if bid.StartDate.Valid {
+		bid.StartDate.Time = bid.StartDate.Time.UTC()
+	}
+	if bid.CompletionDate.Valid {
+		bid.CompletionDate.Time = bid.CompletionDate.Time.UTC()
+	}
+	if bid.StartDate.Valid && bid.CompletionDate.Valid && bid.StartDate.Time.After(bid.CompletionDate.Time) {
+		return errutil.ErrInvalidInput
+	}
+	return nil
+}
+
+func isValidJobType(t string) bool {
+	switch t {
+	case models.JobTypeOnSite, models.JobTypeRemote, models.JobTypeHybrid:
+		return true
+	default:
+		return false
+	}
+}
+
+func isValidJobUrgency(u string) bool {
+	switch u {
+	case models.JobUrgencyNormal, models.JobUrgencyUrgent, models.JobUrgencyFlexible:
+		return true
+	default:
+		return false
+	}
+}
+
+func validLatitude(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= -90 && v <= 90
+}
+
+func validLongitude(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= -180 && v <= 180
 }

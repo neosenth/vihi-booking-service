@@ -43,7 +43,8 @@ func (r *RatingRepository) GetByJobID(ctx context.Context, jobID uuid.UUID) ([]*
 	query := `
 		SELECT id, job_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
 		FROM ratings WHERE job_id = $1
-		ORDER BY created_at ASC`
+		ORDER BY created_at ASC
+		LIMIT 500`
 
 	var ratings []*models.Rating
 	if err := r.db.SelectContext(ctx, &ratings, query, jobID); err != nil {

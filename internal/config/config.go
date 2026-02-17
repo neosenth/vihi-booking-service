@@ -170,6 +170,9 @@ func (c *Config) Validate() error {
 	if c.Job.DefaultBidQuota < 1 {
 		return fmt.Errorf("JOB_DEFAULT_BID_QUOTA must be at least 1")
 	}
+	if c.Job.MaxJobsPerDay < 1 {
+		return fmt.Errorf("JOB_MAX_JOBS_PER_DAY must be at least 1")
+	}
 	return nil
 }
 

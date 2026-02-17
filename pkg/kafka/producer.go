@@ -12,6 +12,8 @@ import (
 
 // Event types for vihi.job.events.v1 (consumed by notification-service)
 const (
+	EventCreated       = "job.created"
+	EventUpdated       = "job.updated"
 	EventBidPlaced     = "job.bid.placed"
 	EventBidAccepted   = "job.bid.accepted"
 	EventBidRejected   = "job.bid.rejected"

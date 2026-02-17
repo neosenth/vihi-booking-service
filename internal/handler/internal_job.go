@@ -1,0 +1,71 @@
+package handler
+
+import (
+	"context"
+
+	"connectrpc.com/connect"
+	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
+	"git.xsenth.com/neosenth/vihi-gen-go/job/v1/jobv1connect"
+	"git.xsenth.com/neosenth/vihi-job-service/internal/service"
+	"git.xsenth.com/neosenth/vihi-job-service/pkg/errutil"
+	"github.com/google/uuid"
+)
+
+// InternalJobHandler implements InternalJobService RPC handlers.
+// This mirrors the video-service split between public and internal handlers.
+type InternalJobHandler struct {
+	jobService *service.JobService
+}
+
+func NewInternalJobHandler(jobService *service.JobService) *InternalJobHandler {
+	return &InternalJobHandler{jobService: jobService}
+}
+
+var _ jobv1connect.InternalJobServiceHandler = (*InternalJobHandler)(nil)
+
+func (h *InternalJobHandler) GetJobByVideoId(
+	ctx context.Context,
+	req *connect.Request[jobv1.GetJobByVideoIdRequest],
+) (*connect.Response[jobv1.GetJobByVideoIdResponse], error) {
+	videoID, err := uuid.Parse(req.Msg.VideoId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+
+	job, err := h.jobService.GetJobByVideoID(ctx, videoID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	return connect.NewResponse(&jobv1.GetJobByVideoIdResponse{
+		Job: jobToProto(job),
+	}), nil
+}
+
+func (h *InternalJobHandler) BatchGetJobsByVideoIds(
+	ctx context.Context,
+	req *connect.Request[jobv1.BatchGetJobsByVideoIdsRequest],
+) (*connect.Response[jobv1.BatchGetJobsByVideoIdsResponse], error) {
+	videoIDs := make([]uuid.UUID, 0, len(req.Msg.VideoIds))
+	for _, vid := range req.Msg.VideoIds {
+		id, err := uuid.Parse(vid)
+		if err != nil {
+			continue // skip invalid IDs
+		}
+		videoIDs = append(videoIDs, id)
+	}
+
+	jobsMap, err := h.jobService.BatchGetJobsByVideoIDs(ctx, videoIDs)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	result := make(map[string]*jobv1.Job, len(jobsMap))
+	for vid, j := range jobsMap {
+		result[vid.String()] = jobToProto(j)
+	}
+
+	return connect.NewResponse(&jobv1.BatchGetJobsByVideoIdsResponse{
+		Jobs: result,
+	}), nil
+}

@@ -262,6 +262,15 @@ func (r *JobRepository) ListByPosterID(ctx context.Context, posterID uuid.UUID, 
 	return jobs, total, nil
 }
 
+// CountPostedByPosterSince counts jobs posted by a user since a timestamp.
+func (r *JobRepository) CountPostedByPosterSince(ctx context.Context, posterID uuid.UUID, since time.Time) (int64, error) {
+	var count int64
+	if err := r.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM jobs WHERE poster_id = $1 AND created_at >= $2`, posterID, since); err != nil {
+		return 0, fmt.Errorf("count poster jobs since: %w", err)
+	}
+	return count, nil
+}
+
 // SearchJobs searches jobs by query, tags, type, urgency, budget range
 func (r *JobRepository) SearchJobs(ctx context.Context, query string, tags []string, jobType, urgency string, budgetMin, budgetMax int64, page, pageSize int) ([]*models.Job, int64, error) {
 	var conditions []string

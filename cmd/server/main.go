@@ -108,7 +108,7 @@ func main() {
 
 	// Create interceptors
 	interceptors := connect.WithInterceptors(
-		middleware.AuthInterceptor(cfg),
+		middleware.NewAuthInterceptor(cfg),
 	)
 
 	// Register Connect-RPC handlers

@@ -89,11 +89,33 @@ func (r *SmartMessageRepository) ListByJobID(ctx context.Context, jobID uuid.UUI
 		SELECT id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status, created_at, updated_at
 		FROM smart_messages
 		WHERE job_id = $1
-		ORDER BY created_at ASC`
+		ORDER BY created_at ASC
+		LIMIT 500`
 
 	var msgs []*models.SmartMessage
 	if err := r.db.SelectContext(ctx, &msgs, query, jobID); err != nil {
 		return nil, fmt.Errorf("list smart messages by job: %w", err)
 	}
 	return msgs, nil
+}
+
+// ListByJobIDPaginated returns paginated smart messages for a job, ordered chronologically.
+func (r *SmartMessageRepository) ListByJobIDPaginated(ctx context.Context, jobID uuid.UUID, page, pageSize int) ([]*models.SmartMessage, int64, error) {
+	var total int64
+	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM smart_messages WHERE job_id = $1`, jobID); err != nil {
+		return nil, 0, fmt.Errorf("count smart messages by job: %w", err)
+	}
+
+	query := `
+		SELECT id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status, created_at, updated_at
+		FROM smart_messages
+		WHERE job_id = $1
+		ORDER BY created_at ASC
+		LIMIT $2 OFFSET $3`
+
+	var msgs []*models.SmartMessage
+	if err := r.db.SelectContext(ctx, &msgs, query, jobID, pageSize, (page-1)*pageSize); err != nil {
+		return nil, 0, fmt.Errorf("list smart messages by job paginated: %w", err)
+	}
+	return msgs, total, nil
 }
