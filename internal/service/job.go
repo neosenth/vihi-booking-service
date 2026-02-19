@@ -87,8 +87,8 @@ func (s *JobService) publishJobEvent(ctx context.Context, payload kafka.JobEvent
 
 // ==================== JOB CRUD ====================
 
-// CreateJob creates a new job posting
-func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *models.Job) (*models.Job, error) {
+// CreateJob creates a new job posting.
+func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *models.Job, reservationID string) (*models.Job, error) {
 	job.PosterID = userID
 	job.Status = models.JobStatusOpen
 
@@ -120,6 +120,12 @@ func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *model
 	}
 	if s.cfg.Job.MaxJobsPerDay > 0 && postedToday >= int64(s.cfg.Job.MaxJobsPerDay) {
 		return nil, errutil.ErrJobPostLimit
+	}
+
+	if reservationID != "" {
+		if err := s.consumeJobPostReservation(ctx, userID, reservationID); err != nil {
+			return nil, err
+		}
 	}
 
 	created, err := s.jobRepo.Create(ctx, job)

@@ -62,7 +62,7 @@ func (h *JobHandler) CreateJob(
 	}
 
 	model := createJobRequestToModel(req.Msg)
-	created, err := h.jobService.CreateJob(ctx, userID, model)
+	created, err := h.jobService.CreateJob(ctx, userID, model, req.Msg.ReservationId)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
@@ -356,6 +356,68 @@ func (h *JobHandler) GetMyBidQuota(
 	return connect.NewResponse(&jobv1.GetMyBidQuotaResponse{
 		Quota: quotaToProto(quota),
 	}), nil
+}
+
+func (h *JobHandler) GetMyJobPostingQuota(
+	ctx context.Context,
+	req *connect.Request[jobv1.GetMyJobPostingQuotaRequest],
+) (*connect.Response[jobv1.GetMyJobPostingQuotaResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+
+	quota, err := h.jobService.GetMyJobPostingQuota(ctx, userID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.GetMyJobPostingQuotaResponse{
+		Quota: jobPostingQuotaToProto(quota),
+	}), nil
+}
+
+func (h *JobHandler) ReserveJobPostSlot(
+	ctx context.Context,
+	req *connect.Request[jobv1.ReserveJobPostSlotRequest],
+) (*connect.Response[jobv1.ReserveJobPostSlotResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+
+	reservation, quota, allowed, err := h.jobService.ReserveJobPostSlot(ctx, userID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	resp := &jobv1.ReserveJobPostSlotResponse{
+		Allowed: allowed,
+		Quota:   jobPostingQuotaToProto(quota),
+	}
+	if reservation != nil {
+		resp.ReservationId = reservation.ID
+		resp.ExpiresAt = reservation.ExpiresAt.Unix()
+	}
+	return connect.NewResponse(resp), nil
+}
+
+func (h *JobHandler) ReleaseJobPostSlot(
+	ctx context.Context,
+	req *connect.Request[jobv1.ReleaseJobPostSlotRequest],
+) (*connect.Response[jobv1.ReleaseJobPostSlotResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+	if req.Msg.GetReservationId() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+
+	success, err := h.jobService.ReleaseJobPostSlot(ctx, userID, req.Msg.GetReservationId())
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.ReleaseJobPostSlotResponse{Success: success}), nil
 }
 
 // ================== HIRING ==================

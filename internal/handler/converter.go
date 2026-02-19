@@ -115,6 +115,19 @@ func quotaToProto(q *models.BidQuota) *jobv1.BidQuota {
 	}
 }
 
+func jobPostingQuotaToProto(q *models.JobPostingQuota) *jobv1.JobPostingQuota {
+	if q == nil {
+		return nil
+	}
+	return &jobv1.JobPostingQuota{
+		DailyLimit:         int32(q.DailyLimit),
+		UsedToday:          int32(q.UsedToday),
+		ActiveReservations: int32(q.ActiveReservations),
+		Remaining:          int32(q.Remaining),
+		ResetsAt:           q.ResetsAt.Unix(),
+	}
+}
+
 func jobsToProto(jobs []*models.Job) []*jobv1.Job {
 	result := make([]*jobv1.Job, 0, len(jobs))
 	for _, j := range jobs {

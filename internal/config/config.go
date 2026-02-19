@@ -76,6 +76,7 @@ type KafkaTopics struct {
 type JobConfig struct {
 	DefaultBidQuota     int
 	MaxJobsPerDay       int
+	JobPostReservationTTL time.Duration
 	DefaultCurrency     string
 	DefaultRadiusKm     float64
 	ExpiryCheckInterval time.Duration // how often to run job expiry (open jobs with deadline < now → expired)
@@ -105,6 +106,7 @@ func Load() (*Config, error) {
 			InternalEndpoints: map[string]bool{
 				"/job.v1.InternalJobService/GetJobByVideoId":        true,
 				"/job.v1.InternalJobService/BatchGetJobsByVideoIds": true,
+				"/job.v1.InternalJobService/ValidateJobPostReservation": true,
 			},
 			EnableReflection: getEnvAsBoolOrDefault("SERVICE_ENABLE_REFLECTION", true),
 		},
@@ -129,6 +131,7 @@ func Load() (*Config, error) {
 		Job: JobConfig{
 			DefaultBidQuota:     getEnvAsIntOrDefault("JOB_DEFAULT_BID_QUOTA", 5),
 			MaxJobsPerDay:       getEnvAsIntOrDefault("JOB_MAX_JOBS_PER_DAY", 3),
+			JobPostReservationTTL: getEnvAsDurationOrDefault("JOB_POST_RESERVATION_TTL", 15*time.Minute),
 			DefaultCurrency:     getEnvOrDefault("JOB_DEFAULT_CURRENCY", "INR"),
 			ExpiryCheckInterval: getEnvAsDurationOrDefault("JOB_EXPIRY_CHECK_INTERVAL", 15*time.Minute),
 			DefaultRadiusKm:     getEnvAsFloat64OrDefault("JOB_DEFAULT_RADIUS_KM", 50.0),
@@ -172,6 +175,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Job.MaxJobsPerDay < 1 {
 		return fmt.Errorf("JOB_MAX_JOBS_PER_DAY must be at least 1")
+	}
+	if c.Job.JobPostReservationTTL < time.Minute {
+		return fmt.Errorf("JOB_POST_RESERVATION_TTL must be at least 1m")
 	}
 	return nil
 }

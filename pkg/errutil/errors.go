@@ -18,6 +18,8 @@ var (
 	ErrUnavailable     = errors.New("service unavailable")
 	ErrQuotaExhausted  = errors.New("daily bid quota exhausted")
 	ErrJobPostLimit    = errors.New("daily job posting limit exhausted")
+	ErrInvalidReservation = errors.New("invalid or expired job post reservation")
+	ErrReservationRequired = errors.New("job post reservation is required")
 	ErrJobClosed       = errors.New("job is not open for bids")
 	ErrBidNotPending   = errors.New("bid is not in pending state")
 	ErrBidNotAccepted  = errors.New("bid is not in accepted state")
@@ -61,6 +63,10 @@ func ToConnectError(err error) *connect.Error {
 		return connect.NewError(connect.CodeResourceExhausted, err)
 	case errors.Is(err, ErrJobPostLimit):
 		return connect.NewError(connect.CodeResourceExhausted, err)
+	case errors.Is(err, ErrInvalidReservation):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, ErrReservationRequired):
+		return connect.NewError(connect.CodeInvalidArgument, err)
 	case errors.Is(err, ErrJobClosed), errors.Is(err, ErrBidNotPending), errors.Is(err, ErrBidNotAccepted),
 		errors.Is(err, ErrJobNotHired), errors.Is(err, ErrSelfBid), errors.Is(err, ErrJobNotCompleted),
 		errors.Is(err, ErrInvalidScore), errors.Is(err, ErrSmartMessageNotActionable),

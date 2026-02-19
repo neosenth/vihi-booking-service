@@ -69,3 +69,27 @@ func (h *InternalJobHandler) BatchGetJobsByVideoIds(
 		Jobs: result,
 	}), nil
 }
+
+func (h *InternalJobHandler) ValidateJobPostReservation(
+	ctx context.Context,
+	req *connect.Request[jobv1.ValidateJobPostReservationRequest],
+) (*connect.Response[jobv1.ValidateJobPostReservationResponse], error) {
+	if req.Msg.GetReservationId() == "" {
+		return connect.NewResponse(&jobv1.ValidateJobPostReservationResponse{
+			Valid: false,
+		}), nil
+	}
+
+	reservation, valid, err := h.jobService.ValidateJobPostReservation(ctx, req.Msg.GetReservationId())
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	resp := &jobv1.ValidateJobPostReservationResponse{
+		Valid: valid,
+	}
+	if reservation != nil {
+		resp.UserId = reservation.UserID
+		resp.ExpiresAt = reservation.ExpiresAt.Unix()
+	}
+	return connect.NewResponse(resp), nil
+}
