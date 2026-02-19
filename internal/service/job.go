@@ -101,6 +101,9 @@ func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *model
 	if job.Urgency == "" {
 		job.Urgency = models.JobUrgencyNormal
 	}
+	if !job.LocationLat.Valid || !job.LocationLng.Valid {
+		return nil, errutil.ErrInvalidInput
+	}
 	if err := s.validateJobForWrite(job); err != nil {
 		return nil, err
 	}

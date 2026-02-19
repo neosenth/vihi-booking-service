@@ -36,8 +36,8 @@ func (r *JobRepository) Create(ctx context.Context, job *models.Job) (*models.Jo
 			$1, $2, $3, $4, $5, $6, $7,
 			$8, $9, $10,
 			$11, $12, $13, $14,
-			CASE WHEN $11 IS NOT NULL AND $12 IS NOT NULL
-				THEN ST_SetSRID(ST_MakePoint($12, $11), 4326)::geometry
+			CASE WHEN $11::double precision IS NOT NULL AND $12::double precision IS NOT NULL
+				THEN ST_SetSRID(ST_MakePoint($12::double precision, $11::double precision), 4326)::geometry
 				ELSE NULL
 			END,
 			$15, $16, $17, $18,
@@ -122,8 +122,8 @@ func (r *JobRepository) Update(ctx context.Context, job *models.Job) (*models.Jo
 			location_lng = $11,
 			location_name = $12,
 			service_radius_km = $13,
-			location = CASE WHEN $10 IS NOT NULL AND $11 IS NOT NULL
-				THEN ST_SetSRID(ST_MakePoint($11, $10), 4326)::geometry
+			location = CASE WHEN $10::double precision IS NOT NULL AND $11::double precision IS NOT NULL
+				THEN ST_SetSRID(ST_MakePoint($11::double precision, $10::double precision), 4326)::geometry
 				ELSE NULL
 			END,
 			deadline = $14,
