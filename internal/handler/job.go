@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"fmt"
+	"log"
 
 	"connectrpc.com/connect"
 	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
@@ -64,6 +65,13 @@ func (h *JobHandler) CreateJob(
 	model := createJobRequestToModel(req.Msg)
 	created, err := h.jobService.CreateJob(ctx, userID, model, req.Msg.ReservationId)
 	if err != nil {
+		log.Printf(
+			"[JobCreate] request failed user=%s video=%s reservation_present=%t err=%v",
+			userID,
+			req.Msg.VideoId,
+			req.Msg.ReservationId != "",
+			err,
+		)
 		return nil, errutil.ToConnectError(err)
 	}
 

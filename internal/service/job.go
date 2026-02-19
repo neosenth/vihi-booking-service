@@ -124,12 +124,32 @@ func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *model
 
 	if reservationID != "" {
 		if err := s.consumeJobPostReservation(ctx, userID, reservationID); err != nil {
+			log.Printf(
+				"[JobCreate] reservation consume failed user=%s video=%s reservation=%s err=%v",
+				userID,
+				job.VideoID,
+				reservationID,
+				err,
+			)
 			return nil, err
 		}
+		log.Printf(
+			"[JobCreate] reservation consumed user=%s video=%s reservation=%s",
+			userID,
+			job.VideoID,
+			reservationID,
+		)
 	}
 
 	created, err := s.jobRepo.Create(ctx, job)
 	if err != nil {
+		log.Printf(
+			"[JobCreate] db create failed user=%s video=%s reservation_present=%t err=%v",
+			userID,
+			job.VideoID,
+			reservationID != "",
+			err,
+		)
 		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("create job: %v", err))
 	}
 
