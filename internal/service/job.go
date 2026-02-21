@@ -548,12 +548,13 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 	bid.Status = models.BidStatusAccepted
 	log.Printf("[Bid] Poster %s accepted bid %s on job %s (conversation=%s)", userID, bidID, job.ID, conversationID)
 	s.publishJobEvent(ctx, kafka.JobEventPayload{
-		Event:    kafka.EventBidAccepted,
-		JobID:    job.ID.String(),
-		BidID:    bid.ID.String(),
-		PosterID: job.PosterID.String(),
-		BidderID: bid.BidderID.String(),
-		JobTitle: job.Title,
+		Event:          kafka.EventBidAccepted,
+		JobID:          job.ID.String(),
+		BidID:          bid.ID.String(),
+		ConversationID: conversationID,
+		PosterID:       job.PosterID.String(),
+		BidderID:       bid.BidderID.String(),
+		JobTitle:       job.Title,
 	})
 	return bid, nil
 }

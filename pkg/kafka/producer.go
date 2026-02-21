@@ -28,6 +28,7 @@ type JobEventPayload struct {
 	Event             string   `json:"event"`
 	JobID             string   `json:"job_id"`
 	BidID             string   `json:"bid_id,omitempty"`
+	ConversationID    string   `json:"conversation_id,omitempty"`
 	PosterID          string   `json:"poster_id"`
 	BidderID          string   `json:"bidder_id"`
 	HiredUserID       string   `json:"hired_user_id"`
