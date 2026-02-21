@@ -380,6 +380,7 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 	s.publishJobEvent(ctx, kafka.JobEventPayload{
 		Event:    kafka.EventBidPlaced,
 		JobID:    job.ID.String(),
+		BidID:    created.ID.String(),
 		PosterID: job.PosterID.String(),
 		BidderID: userID.String(),
 		JobTitle: job.Title,
@@ -549,6 +550,7 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 	s.publishJobEvent(ctx, kafka.JobEventPayload{
 		Event:    kafka.EventBidAccepted,
 		JobID:    job.ID.String(),
+		BidID:    bid.ID.String(),
 		PosterID: job.PosterID.String(),
 		BidderID: bid.BidderID.String(),
 		JobTitle: job.Title,
@@ -661,6 +663,7 @@ func (s *JobService) RejectBid(ctx context.Context, userID uuid.UUID, bidID uuid
 	s.publishJobEvent(ctx, kafka.JobEventPayload{
 		Event:         kafka.EventBidRejected,
 		JobID:         job.ID.String(),
+		BidID:         bid.ID.String(),
 		PosterID:      job.PosterID.String(),
 		BidderID:      bid.BidderID.String(),
 		JobTitle:      job.Title,
@@ -765,6 +768,7 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 	s.publishJobEvent(ctx, kafka.JobEventPayload{
 		Event:             kafka.EventHired,
 		JobID:             job.ID.String(),
+		BidID:             bid.ID.String(),
 		PosterID:          job.PosterID.String(),
 		HiredUserID:       bid.BidderID.String(),
 		JobTitle:          job.Title,
