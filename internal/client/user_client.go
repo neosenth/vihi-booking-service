@@ -24,6 +24,7 @@ type UserSummary struct {
 	DisplayName string
 	AvatarURL   string
 	Phone       string
+	Email       string
 	IsVerified  bool
 }
 
@@ -67,6 +68,16 @@ func (c *UserClient) GetUserPhone(ctx context.Context, userID uuid.UUID) (string
 		return "", err
 	}
 	return summary.Phone, nil
+}
+
+// GetQuotaIdentity resolves a stable quota identity key for a user.
+// Priority: phone -> email. Returns keys as "p:<phone>" or "e:<email>".
+func (c *UserClient) GetQuotaIdentity(ctx context.Context, userID uuid.UUID) (string, error) {
+	summary, err := c.GetUser(ctx, userID)
+	if err != nil {
+		return "", err
+	}
+	return QuotaIdentityFromUser(summary)
 }
 
 // BatchGetUsers fetches multiple users by IDs. Missing/invalid IDs are skipped.
@@ -119,6 +130,26 @@ func userToSummary(u *userv1.User) *UserSummary {
 		DisplayName: displayName,
 		AvatarURL:   u.AvatarUrl,
 		Phone:       u.Phone,
+		Email:       u.Email,
 		IsVerified:  u.Verified,
 	}
+}
+
+// QuotaIdentityFromUser converts user fields to a canonical quota key.
+func QuotaIdentityFromUser(summary *UserSummary) (string, error) {
+	if summary == nil {
+		return "", fmt.Errorf("nil user summary")
+	}
+
+	phone := strings.TrimSpace(summary.Phone)
+	if phone != "" {
+		return "p:" + phone, nil
+	}
+
+	email := strings.ToLower(strings.TrimSpace(summary.Email))
+	if email != "" {
+		return "e:" + email, nil
+	}
+
+	return "", fmt.Errorf("user has neither phone nor email")
 }

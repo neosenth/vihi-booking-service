@@ -309,11 +309,11 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 		if getErr != nil {
 			return nil, nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("get existing bid: %v", getErr))
 		}
-		phoneNumber, phoneErr := s.userClient.GetUserPhone(ctx, userID)
-		if phoneErr != nil {
-			return nil, nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("get user phone: %v", phoneErr))
+		identityKey, identityErr := s.resolveQuotaIdentity(ctx, userID)
+		if identityErr != nil {
+			return nil, nil, identityErr
 		}
-		quota, quotaErr := s.quotaRepo.GetOrCreate(ctx, phoneNumber, s.cfg.Job.DefaultBidQuota)
+		quota, quotaErr := s.quotaRepo.GetOrCreate(ctx, identityKey, s.cfg.Job.DefaultBidQuota)
 		if quotaErr != nil {
 			return nil, nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("get quota: %v", quotaErr))
 		}
@@ -323,17 +323,14 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 		return nil, nil, errutil.ErrAlreadyBid
 	}
 
-	// 4. Fetch phone number from user service for quota tracking
-	phoneNumber, err := s.userClient.GetUserPhone(ctx, userID)
+	// 4. Resolve quota identity key (phone first, fallback email)
+	identityKey, err := s.resolveQuotaIdentity(ctx, userID)
 	if err != nil {
-		return nil, nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("get user phone: %v", err))
-	}
-	if phoneNumber == "" {
-		return nil, nil, errutil.WrapError(errutil.ErrInternal, "user has no phone number for bid quota")
+		return nil, nil, err
 	}
 
 	// 5. Check quota
-	quota, err := s.quotaRepo.GetOrCreate(ctx, phoneNumber, s.cfg.Job.DefaultBidQuota)
+	quota, err := s.quotaRepo.GetOrCreate(ctx, identityKey, s.cfg.Job.DefaultBidQuota)
 	if err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("get quota: %v", err))
 	}
@@ -348,7 +345,7 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 	}
 	defer tx.Rollback()
 
-	if err := s.quotaRepo.IncrementUsedTx(ctx, tx, phoneNumber); err != nil {
+	if err := s.quotaRepo.IncrementUsedTx(ctx, tx, identityKey); err != nil {
 		return nil, nil, errutil.ErrQuotaExhausted
 	}
 
@@ -373,7 +370,7 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 	}
 
 	// Re-fetch updated quota for response
-	updatedQuota, _ := s.quotaRepo.GetOrCreate(ctx, phoneNumber, s.cfg.Job.DefaultBidQuota)
+	updatedQuota, _ := s.quotaRepo.GetOrCreate(ctx, identityKey, s.cfg.Job.DefaultBidQuota)
 	if updatedQuota == nil {
 		updatedQuota = quota
 		updatedQuota.UsedCount++
@@ -411,22 +408,22 @@ func (s *JobService) WithdrawBid(ctx context.Context, userID uuid.UUID, bidID uu
 		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("withdraw bid: %v", err))
 	}
 
-	// Fetch phone for quota refund
-	phoneNumber, err := s.userClient.GetUserPhone(ctx, userID)
+	// Resolve identity key for quota refund
+	identityKey, err := s.resolveQuotaIdentity(ctx, userID)
 	if err != nil {
-		log.Printf("[Quota] WARNING: failed to get phone for quota refund (bid %s): %v", bidID, err)
+		log.Printf("[Quota] WARNING: failed to resolve identity for quota refund (bid %s): %v", bidID, err)
 	}
 
-	if phoneNumber != "" {
-		if err := s.quotaRepo.DecrementUsed(ctx, phoneNumber, bid.CreatedAt); err != nil {
+	if identityKey != "" {
+		if err := s.quotaRepo.DecrementUsed(ctx, identityKey, bid.CreatedAt); err != nil {
 			log.Printf("[Quota] WARNING: failed to refund quota for bid %s: %v", bidID, err)
 		}
-		s.invalidateQuotaCache(ctx, phoneNumber)
+		s.invalidateQuotaCache(ctx, identityKey)
 	}
 
 	var quota *models.BidQuota
-	if phoneNumber != "" {
-		quota, _ = s.quotaRepo.GetOrCreate(ctx, phoneNumber, s.cfg.Job.DefaultBidQuota)
+	if identityKey != "" {
+		quota, _ = s.quotaRepo.GetOrCreate(ctx, identityKey, s.cfg.Job.DefaultBidQuota)
 	}
 	log.Printf("[Bid] User %s withdrew bid %s", userID, bidID)
 	return quota, nil
@@ -648,16 +645,16 @@ func (s *JobService) RejectBid(ctx context.Context, userID uuid.UUID, bidID uuid
 		return errutil.WrapError(errutil.ErrInternal, "reject bid")
 	}
 
-	// Refund quota to the bidder — look up bidder's phone from user service
-	phoneNumber, err := s.userClient.GetUserPhone(ctx, bid.BidderID)
+	// Refund quota to the bidder — resolve canonical quota identity.
+	identityKey, err := s.resolveQuotaIdentity(ctx, bid.BidderID)
 	if err != nil {
-		log.Printf("[Quota] WARNING: failed to get bidder phone for quota refund (bid %s): %v", bidID, err)
+		log.Printf("[Quota] WARNING: failed to resolve bidder identity for quota refund (bid %s): %v", bidID, err)
 	}
-	if phoneNumber != "" {
-		if err := s.quotaRepo.DecrementUsed(ctx, phoneNumber, bid.CreatedAt); err != nil {
+	if identityKey != "" {
+		if err := s.quotaRepo.DecrementUsed(ctx, identityKey, bid.CreatedAt); err != nil {
 			log.Printf("[Quota] WARNING: failed to refund quota for rejected bid %s: %v", bidID, err)
 		}
-		s.invalidateQuotaCache(ctx, phoneNumber)
+		s.invalidateQuotaCache(ctx, identityKey)
 	}
 
 	log.Printf("[Bid] Poster %s rejected bid %s", userID, bidID)
@@ -849,38 +846,33 @@ func (s *JobService) refundRejectedBidderQuotas(ctx context.Context, rejected []
 	}
 	for _, r := range rejected {
 		u := users[r.BidderID]
-		if u == nil || strings.TrimSpace(u.Phone) == "" {
-			log.Printf("[Quota] WARNING: missing phone for bidder %s while refunding bid %s", r.BidderID, r.ID)
+		identityKey, identityErr := client.QuotaIdentityFromUser(u)
+		if identityErr != nil {
+			log.Printf("[Quota] WARNING: missing quota identity for bidder %s while refunding bid %s", r.BidderID, r.ID)
 			continue
 		}
-		phoneNumber := strings.TrimSpace(u.Phone)
-		if err := s.quotaRepo.DecrementUsed(ctx, phoneNumber, r.CreatedAt); err != nil {
+		if err := s.quotaRepo.DecrementUsed(ctx, identityKey, r.CreatedAt); err != nil {
 			log.Printf("[Quota] WARNING: failed to refund quota for bid %s: %v", r.ID, err)
 			continue
 		}
-		s.invalidateQuotaCache(ctx, phoneNumber)
+		s.invalidateQuotaCache(ctx, identityKey)
 	}
 }
 
-// refundBidderQuota looks up a rejected bidder's phone and refunds their quota.
+// refundBidderQuota looks up a rejected bidder's quota identity and refunds their quota.
 // Runs in background goroutine — failures are logged but non-fatal.
 func (s *JobService) refundBidderQuota(ctx context.Context, info models.RejectedBidInfo) {
-	phoneNumber, err := s.userClient.GetUserPhone(ctx, info.BidderID)
+	identityKey, err := s.resolveQuotaIdentity(ctx, info.BidderID)
 	if err != nil {
-		log.Printf("[Quota] WARNING: failed to get phone for bid %s (bidder %s): %v", info.ID, info.BidderID, err)
+		log.Printf("[Quota] WARNING: failed to resolve identity for bid %s (bidder %s): %v", info.ID, info.BidderID, err)
 		return
 	}
-	if phoneNumber == "" {
-		log.Printf("[Quota] WARNING: empty phone for bidder %s, skipping refund", info.BidderID)
-		return
-	}
-
-	if err := s.quotaRepo.DecrementUsed(ctx, phoneNumber, info.CreatedAt); err != nil {
+	if err := s.quotaRepo.DecrementUsed(ctx, identityKey, info.CreatedAt); err != nil {
 		log.Printf("[Quota] WARNING: failed to refund quota for bid %s: %v", info.ID, err)
 		return
 	}
-	s.invalidateQuotaCache(ctx, phoneNumber)
-	log.Printf("[Quota] Refunded quota for bid %s (bidder %s, phone %s)", info.ID, info.BidderID, phoneNumber)
+	s.invalidateQuotaCache(ctx, identityKey)
+	log.Printf("[Quota] Refunded quota for bid %s (bidder %s, identity %s)", info.ID, info.BidderID, identityKey)
 }
 
 // CompleteJob marks a job as completed (poster or hired worker)
@@ -1020,14 +1012,14 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 	if err := s.bidRepo.UpdateStatus(ctx, bidID, models.BidStatusWithdrawn); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "update bid status")
 	}
-	phoneNumber, err := s.userClient.GetUserPhone(ctx, userID)
+	identityKey, err := s.resolveQuotaIdentity(ctx, userID)
 	if err != nil {
-		log.Printf("[Quota] WARNING: failed to get worker phone for quota refund (job %s): %v", jobID, err)
-	} else if phoneNumber != "" {
-		if err := s.quotaRepo.DecrementUsed(ctx, phoneNumber, bid.CreatedAt); err != nil {
+		log.Printf("[Quota] WARNING: failed to resolve worker identity for quota refund (job %s): %v", jobID, err)
+	} else if identityKey != "" {
+		if err := s.quotaRepo.DecrementUsed(ctx, identityKey, bid.CreatedAt); err != nil {
 			log.Printf("[Quota] WARNING: failed to refund quota for worker cancel (job %s): %v", jobID, err)
 		}
-		s.invalidateQuotaCache(ctx, phoneNumber)
+		s.invalidateQuotaCache(ctx, identityKey)
 	}
 
 	// 3. Clear job hired state (job back to OPEN)
@@ -1056,15 +1048,12 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 
 // GetMyBidQuota returns the current user's bid quota
 func (s *JobService) GetMyBidQuota(ctx context.Context, userID uuid.UUID) (*models.BidQuota, error) {
-	phoneNumber, err := s.userClient.GetUserPhone(ctx, userID)
+	identityKey, err := s.resolveQuotaIdentity(ctx, userID)
 	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("get user phone: %v", err))
-	}
-	if phoneNumber == "" {
-		return nil, errutil.WrapError(errutil.ErrInternal, "user has no phone number")
+		return nil, err
 	}
 
-	quota, err := s.quotaRepo.GetOrCreate(ctx, phoneNumber, s.cfg.Job.DefaultBidQuota)
+	quota, err := s.quotaRepo.GetOrCreate(ctx, identityKey, s.cfg.Job.DefaultBidQuota)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "get quota")
 	}
@@ -1496,9 +1485,17 @@ func (s *JobService) BatchGetJobsByVideoIDs(ctx context.Context, videoIDs []uuid
 
 // ==================== HELPERS ====================
 
-func (s *JobService) invalidateQuotaCache(ctx context.Context, phoneNumber string) {
-	key := fmt.Sprintf("%s:quota:%s", s.cfg.Redis.KeyPrefix, phoneNumber)
+func (s *JobService) invalidateQuotaCache(ctx context.Context, identityKey string) {
+	key := fmt.Sprintf("%s:quota:%s", s.cfg.Redis.KeyPrefix, identityKey)
 	s.redisClient.Del(ctx, key)
+}
+
+func (s *JobService) resolveQuotaIdentity(ctx context.Context, userID uuid.UUID) (string, error) {
+	identityKey, err := s.userClient.GetQuotaIdentity(ctx, userID)
+	if err != nil {
+		return "", errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("resolve quota identity: %v", err))
+	}
+	return identityKey, nil
 }
 
 func (s *JobService) normalizeAndValidateReviewMediaURLs(urls []string, isPhoto bool) ([]string, error) {

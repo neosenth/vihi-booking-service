@@ -4,9 +4,9 @@ import (
 	"time"
 )
 
-// BidQuota tracks daily bid usage per phone number
+// BidQuota tracks daily bid usage per canonical identity key.
 type BidQuota struct {
-	PhoneNumber string    `db:"phone_number"`
+	IdentityKey string    `db:"identity_key"`
 	QuotaDate   time.Time `db:"quota_date"`
 	DailyLimit  int       `db:"daily_limit"`
 	UsedCount   int       `db:"used_count"`

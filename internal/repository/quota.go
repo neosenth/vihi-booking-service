@@ -20,21 +20,21 @@ func NewQuotaRepository(db *sqlx.DB) *QuotaRepository {
 }
 
 // GetOrCreate retrieves the quota for today, creating it if needed (UPSERT)
-func (r *QuotaRepository) GetOrCreate(ctx context.Context, phoneNumber string, defaultLimit int) (*models.BidQuota, error) {
+func (r *QuotaRepository) GetOrCreate(ctx context.Context, identityKey string, defaultLimit int) (*models.BidQuota, error) {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 
 	query := `
-		INSERT INTO bid_quotas (phone_number, quota_date, daily_limit, used_count)
+		INSERT INTO bid_quotas (identity_key, quota_date, daily_limit, used_count)
 		VALUES ($1, $2, $3, 0)
-		ON CONFLICT (phone_number, quota_date) DO NOTHING
-		RETURNING phone_number, quota_date, daily_limit, used_count`
+		ON CONFLICT (identity_key, quota_date) DO NOTHING
+		RETURNING identity_key, quota_date, daily_limit, used_count`
 
 	quota := &models.BidQuota{}
-	err := r.db.QueryRowxContext(ctx, query, phoneNumber, today, defaultLimit).StructScan(quota)
+	err := r.db.QueryRowxContext(ctx, query, identityKey, today, defaultLimit).StructScan(quota)
 	if err != nil {
 		// Row already existed, fetch it
-		getQ := `SELECT phone_number, quota_date, daily_limit, used_count FROM bid_quotas WHERE phone_number = $1 AND quota_date = $2`
-		if err := r.db.GetContext(ctx, quota, getQ, phoneNumber, today); err != nil {
+		getQ := `SELECT identity_key, quota_date, daily_limit, used_count FROM bid_quotas WHERE identity_key = $1 AND quota_date = $2`
+		if err := r.db.GetContext(ctx, quota, getQ, identityKey, today); err != nil {
 			return nil, fmt.Errorf("get bid quota: %w", err)
 		}
 	}
@@ -42,13 +42,13 @@ func (r *QuotaRepository) GetOrCreate(ctx context.Context, phoneNumber string, d
 }
 
 // IncrementUsed atomically increments used_count. Returns error if quota is exhausted.
-func (r *QuotaRepository) IncrementUsed(ctx context.Context, phoneNumber string) error {
+func (r *QuotaRepository) IncrementUsed(ctx context.Context, identityKey string) error {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 
 	result, err := r.db.ExecContext(ctx, `
 		UPDATE bid_quotas SET used_count = used_count + 1
-		WHERE phone_number = $1 AND quota_date = $2 AND used_count < daily_limit`,
-		phoneNumber, today)
+		WHERE identity_key = $1 AND quota_date = $2 AND used_count < daily_limit`,
+		identityKey, today)
 	if err != nil {
 		return fmt.Errorf("increment quota: %w", err)
 	}
@@ -60,13 +60,13 @@ func (r *QuotaRepository) IncrementUsed(ctx context.Context, phoneNumber string)
 }
 
 // IncrementUsedTx atomically increments used_count within a transaction
-func (r *QuotaRepository) IncrementUsedTx(ctx context.Context, tx *sqlx.Tx, phoneNumber string) error {
+func (r *QuotaRepository) IncrementUsedTx(ctx context.Context, tx *sqlx.Tx, identityKey string) error {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 
 	result, err := tx.ExecContext(ctx, `
 		UPDATE bid_quotas SET used_count = used_count + 1
-		WHERE phone_number = $1 AND quota_date = $2 AND used_count < daily_limit`,
-		phoneNumber, today)
+		WHERE identity_key = $1 AND quota_date = $2 AND used_count < daily_limit`,
+		identityKey, today)
 	if err != nil {
 		return fmt.Errorf("increment quota tx: %w", err)
 	}
@@ -78,11 +78,11 @@ func (r *QuotaRepository) IncrementUsedTx(ctx context.Context, tx *sqlx.Tx, phon
 }
 
 // DecrementUsed decrements used_count (for refunds on rejection/withdrawal)
-func (r *QuotaRepository) DecrementUsed(ctx context.Context, phoneNumber string, quotaDate time.Time) error {
+func (r *QuotaRepository) DecrementUsed(ctx context.Context, identityKey string, quotaDate time.Time) error {
 	_, err := r.db.ExecContext(ctx, `
 		UPDATE bid_quotas SET used_count = GREATEST(used_count - 1, 0)
-		WHERE phone_number = $1 AND quota_date = $2`,
-		phoneNumber, quotaDate.Truncate(24*time.Hour))
+		WHERE identity_key = $1 AND quota_date = $2`,
+		identityKey, quotaDate.Truncate(24*time.Hour))
 	if err != nil {
 		return fmt.Errorf("decrement quota: %w", err)
 	}
