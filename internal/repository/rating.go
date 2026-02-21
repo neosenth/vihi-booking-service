@@ -40,17 +40,81 @@ func (r *RatingRepository) Create(ctx context.Context, rating *models.Rating) (*
 
 // GetByJobID returns all ratings for a job.
 func (r *RatingRepository) GetByJobID(ctx context.Context, jobID uuid.UUID) ([]*models.Rating, error) {
+	ratings, _, err := r.GetByJobIDPaginated(ctx, jobID, 1, 100)
+	return ratings, err
+}
+
+// GetByJobIDPaginated returns ratings for a job with paging.
+func (r *RatingRepository) GetByJobIDPaginated(
+	ctx context.Context,
+	jobID uuid.UUID,
+	page int,
+	pageSize int,
+) ([]*models.Rating, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	offset := (page - 1) * pageSize
+
+	var total int64
+	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM ratings WHERE job_id = $1`, jobID); err != nil {
+		return nil, 0, fmt.Errorf("count ratings by job: %w", err)
+	}
+
 	query := `
 		SELECT id, job_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
 		FROM ratings WHERE job_id = $1
-		ORDER BY created_at ASC
-		LIMIT 500`
+		ORDER BY created_at DESC
+		LIMIT $2 OFFSET $3`
 
 	var ratings []*models.Rating
-	if err := r.db.SelectContext(ctx, &ratings, query, jobID); err != nil {
-		return nil, fmt.Errorf("get ratings by job: %w", err)
+	if err := r.db.SelectContext(ctx, &ratings, query, jobID, pageSize, offset); err != nil {
+		return nil, 0, fmt.Errorf("get ratings by job: %w", err)
 	}
-	return ratings, nil
+	return ratings, total, nil
+}
+
+// GetByRatedUserIDPaginated returns ratings received by a user with paging.
+func (r *RatingRepository) GetByRatedUserIDPaginated(
+	ctx context.Context,
+	ratedUserID uuid.UUID,
+	page int,
+	pageSize int,
+) ([]*models.Rating, int64, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 20
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	offset := (page - 1) * pageSize
+
+	var total int64
+	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1`, ratedUserID); err != nil {
+		return nil, 0, fmt.Errorf("count ratings by rated user: %w", err)
+	}
+
+	query := `
+		SELECT id, job_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
+		FROM ratings
+		WHERE rated_user_id = $1
+		ORDER BY created_at DESC
+		LIMIT $2 OFFSET $3`
+
+	var ratings []*models.Rating
+	if err := r.db.SelectContext(ctx, &ratings, query, ratedUserID, pageSize, offset); err != nil {
+		return nil, 0, fmt.Errorf("get ratings by rated user: %w", err)
+	}
+	return ratings, total, nil
 }
 
 // ExistsByJobAndRater checks if a user already rated a specific job.

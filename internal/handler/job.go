@@ -621,6 +621,66 @@ func (h *JobHandler) GetJobTimeline(
 
 // ================== RATINGS ==================
 
+func (h *JobHandler) InitiateReviewMediaUpload(
+	ctx context.Context,
+	req *connect.Request[jobv1.InitiateReviewMediaUploadRequest],
+) (*connect.Response[jobv1.InitiateReviewMediaUploadResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
+	}
+	kind := ""
+	switch req.Msg.MediaKind {
+	case jobv1.ReviewMediaKind_REVIEW_MEDIA_KIND_IMAGE:
+		kind = "image"
+	case jobv1.ReviewMediaKind_REVIEW_MEDIA_KIND_VIDEO:
+		kind = "video"
+	default:
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid media_kind"))
+	}
+
+	uploadID, uploadURL, headers, expiresAt, err := h.jobService.InitiateReviewMediaUpload(
+		ctx,
+		userID,
+		req.Msg.Filename,
+		req.Msg.FileSize,
+		req.Msg.ContentType,
+		kind,
+	)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.InitiateReviewMediaUploadResponse{
+		UploadId:  uploadID,
+		UploadUrl: uploadURL,
+		Headers:   headers,
+		ExpiresAt: expiresAt,
+	}), nil
+}
+
+func (h *JobHandler) ConfirmReviewMediaUpload(
+	ctx context.Context,
+	req *connect.Request[jobv1.ConfirmReviewMediaUploadRequest],
+) (*connect.Response[jobv1.ConfirmReviewMediaUploadResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
+	}
+	mediaURL, thumbnailURL, err := h.jobService.ConfirmReviewMediaUpload(
+		ctx,
+		userID,
+		req.Msg.UploadId,
+		req.Msg.Etag,
+	)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.ConfirmReviewMediaUploadResponse{
+		MediaUrl:     mediaURL,
+		ThumbnailUrl: thumbnailURL,
+	}), nil
+}
+
 func (h *JobHandler) SubmitRating(
 	ctx context.Context,
 	req *connect.Request[jobv1.SubmitRatingRequest],
@@ -658,13 +718,34 @@ func (h *JobHandler) GetJobRatings(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid job_id"))
 	}
 
-	ratings, err := h.jobService.GetJobRatings(ctx, jobID)
+	page, pageSize := extractPagination(req.Msg.Pagination)
+	ratings, total, err := h.jobService.GetJobRatingsPaginated(ctx, jobID, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
 	return connect.NewResponse(&jobv1.GetJobRatingsResponse{
-		Ratings: ratingsToProto(ratings),
+		Ratings:    ratingsToProto(ratings),
+		Pagination: createPaginationResponse(page, pageSize, total),
+	}), nil
+}
+
+func (h *JobHandler) GetUserRatings(
+	ctx context.Context,
+	req *connect.Request[jobv1.GetUserRatingsRequest],
+) (*connect.Response[jobv1.GetUserRatingsResponse], error) {
+	targetUserID, err := uuid.Parse(req.Msg.UserId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid user_id"))
+	}
+	page, pageSize := extractPagination(req.Msg.Pagination)
+	ratings, total, err := h.jobService.GetUserRatings(ctx, targetUserID, page, pageSize)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.GetUserRatingsResponse{
+		Ratings:    ratingsToProto(ratings),
+		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
 

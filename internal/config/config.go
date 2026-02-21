@@ -13,6 +13,7 @@ type Config struct {
 	Service     ServiceConfig
 	Database    DatabaseConfig
 	Redis       RedisConfig
+	S3          S3Config
 	Kafka       KafkaConfig
 	Job         JobConfig
 	UserService UserServiceConfig
@@ -30,6 +31,20 @@ type ServiceConfig struct {
 	PublicEndpoints   map[string]bool
 	InternalEndpoints map[string]bool
 	EnableReflection  bool
+	MediaAuthSecret   string
+	MediaCDNDomain    string
+}
+
+// S3Config holds S3/R2 settings for direct review-media uploads.
+type S3Config struct {
+	Endpoint        string
+	Region          string
+	AccessKeyID     string
+	SecretAccessKey string
+	MediaBucket     string
+	UsePathStyle    bool
+	UseSSL          bool
+	UploadExpiry    time.Duration
 }
 
 // DatabaseConfig holds PostgreSQL settings
@@ -74,12 +89,16 @@ type KafkaTopics struct {
 
 // JobConfig holds job-specific settings
 type JobConfig struct {
-	DefaultBidQuota     int
-	MaxJobsPerDay       int
-	JobPostReservationTTL time.Duration
-	DefaultCurrency     string
-	DefaultRadiusKm     float64
-	ExpiryCheckInterval time.Duration // how often to run job expiry (open jobs with deadline < now → expired)
+	DefaultBidQuota        int
+	MaxJobsPerDay          int
+	JobPostReservationTTL  time.Duration
+	DefaultCurrency        string
+	DefaultRadiusKm        float64
+	ExpiryCheckInterval    time.Duration // how often to run job expiry (open jobs with deadline < now → expired)
+	ReviewMaxTextLength    int
+	ReviewMaxPhotos        int
+	ReviewMaxVideos        int
+	ReviewRateLimitPerHour int
 }
 
 // UserServiceConfig holds the user service connection settings
@@ -104,11 +123,13 @@ func Load() (*Config, error) {
 			ServiceName:     getEnvOrDefault("SERVICE_NAME", "job-service"),
 			PublicEndpoints: make(map[string]bool),
 			InternalEndpoints: map[string]bool{
-				"/job.v1.InternalJobService/GetJobByVideoId":        true,
-				"/job.v1.InternalJobService/BatchGetJobsByVideoIds": true,
+				"/job.v1.InternalJobService/GetJobByVideoId":            true,
+				"/job.v1.InternalJobService/BatchGetJobsByVideoIds":     true,
 				"/job.v1.InternalJobService/ValidateJobPostReservation": true,
 			},
 			EnableReflection: getEnvAsBoolOrDefault("SERVICE_ENABLE_REFLECTION", true),
+			MediaAuthSecret:  getEnvOrDefault("MEDIA_CDN_AUTH_SECRET", ""),
+			MediaCDNDomain:   getEnvOrDefault("MEDIA_CDN_DOMAIN", ""),
 		},
 		Database: DatabaseConfig{
 			Host:            getEnvOrDefault("DB_HOST", "localhost"),
@@ -122,6 +143,16 @@ func Load() (*Config, error) {
 			ConnMaxLifetime: getEnvAsDurationOrDefault("DB_CONN_MAX_LIFETIME", 5*time.Minute),
 		},
 		Redis: loadRedisConfig(),
+		S3: S3Config{
+			Endpoint:        getEnvOrDefault("S3_ENDPOINT", "localhost:9000"),
+			Region:          getEnvOrDefault("S3_REGION", "us-east-1"),
+			AccessKeyID:     getEnvOrDefault("S3_ACCESS_KEY_ID", ""),
+			SecretAccessKey: getEnvOrDefault("S3_SECRET_ACCESS_KEY", ""),
+			MediaBucket:     getEnvOrDefault("S3_MEDIA_BUCKET", "vihi-media"),
+			UsePathStyle:    getEnvAsBoolOrDefault("S3_USE_PATH_STYLE", true),
+			UseSSL:          getEnvAsBoolOrDefault("S3_USE_SSL", false),
+			UploadExpiry:    getEnvAsDurationOrDefault("S3_UPLOAD_EXPIRY", 24*time.Hour),
+		},
 		Kafka: KafkaConfig{
 			Brokers: getEnvAsSlice("KAFKA_BROKERS", []string{}, ","),
 			Topics: KafkaTopics{
@@ -129,12 +160,16 @@ func Load() (*Config, error) {
 			},
 		},
 		Job: JobConfig{
-			DefaultBidQuota:     getEnvAsIntOrDefault("JOB_DEFAULT_BID_QUOTA", 5),
-			MaxJobsPerDay:       getEnvAsIntOrDefault("JOB_MAX_JOBS_PER_DAY", 3),
-			JobPostReservationTTL: getEnvAsDurationOrDefault("JOB_POST_RESERVATION_TTL", 15*time.Minute),
-			DefaultCurrency:     getEnvOrDefault("JOB_DEFAULT_CURRENCY", "INR"),
-			ExpiryCheckInterval: getEnvAsDurationOrDefault("JOB_EXPIRY_CHECK_INTERVAL", 15*time.Minute),
-			DefaultRadiusKm:     getEnvAsFloat64OrDefault("JOB_DEFAULT_RADIUS_KM", 50.0),
+			DefaultBidQuota:        getEnvAsIntOrDefault("JOB_DEFAULT_BID_QUOTA", 5),
+			MaxJobsPerDay:          getEnvAsIntOrDefault("JOB_MAX_JOBS_PER_DAY", 3),
+			JobPostReservationTTL:  getEnvAsDurationOrDefault("JOB_POST_RESERVATION_TTL", 15*time.Minute),
+			DefaultCurrency:        getEnvOrDefault("JOB_DEFAULT_CURRENCY", "INR"),
+			ExpiryCheckInterval:    getEnvAsDurationOrDefault("JOB_EXPIRY_CHECK_INTERVAL", 15*time.Minute),
+			DefaultRadiusKm:        getEnvAsFloat64OrDefault("JOB_DEFAULT_RADIUS_KM", 50.0),
+			ReviewMaxTextLength:    getEnvAsIntOrDefault("JOB_REVIEW_MAX_TEXT_LENGTH", 2000),
+			ReviewMaxPhotos:        getEnvAsIntOrDefault("JOB_REVIEW_MAX_PHOTOS", 6),
+			ReviewMaxVideos:        getEnvAsIntOrDefault("JOB_REVIEW_MAX_VIDEOS", 2),
+			ReviewRateLimitPerHour: getEnvAsIntOrDefault("JOB_REVIEW_RATE_LIMIT_PER_HOUR", 20),
 		},
 		UserService: UserServiceConfig{
 			BaseURL: getEnvOrDefault("USER_SERVICE_BASE_URL", "http://vihi-user-service:8001"),
@@ -178,6 +213,30 @@ func (c *Config) Validate() error {
 	}
 	if c.Job.JobPostReservationTTL < time.Minute {
 		return fmt.Errorf("JOB_POST_RESERVATION_TTL must be at least 1m")
+	}
+	if c.Job.ReviewMaxTextLength < 1 {
+		return fmt.Errorf("JOB_REVIEW_MAX_TEXT_LENGTH must be at least 1")
+	}
+	if c.Job.ReviewMaxPhotos < 0 {
+		return fmt.Errorf("JOB_REVIEW_MAX_PHOTOS cannot be negative")
+	}
+	if c.Job.ReviewMaxVideos < 0 {
+		return fmt.Errorf("JOB_REVIEW_MAX_VIDEOS cannot be negative")
+	}
+	if c.Job.ReviewRateLimitPerHour < 1 {
+		return fmt.Errorf("JOB_REVIEW_RATE_LIMIT_PER_HOUR must be at least 1")
+	}
+	if strings.TrimSpace(c.S3.AccessKeyID) == "" {
+		return fmt.Errorf("S3_ACCESS_KEY_ID is required")
+	}
+	if strings.TrimSpace(c.S3.SecretAccessKey) == "" {
+		return fmt.Errorf("S3_SECRET_ACCESS_KEY is required")
+	}
+	if strings.TrimSpace(c.Service.MediaAuthSecret) == "" {
+		return fmt.Errorf("MEDIA_CDN_AUTH_SECRET is required")
+	}
+	if strings.TrimSpace(c.Service.MediaCDNDomain) == "" {
+		return fmt.Errorf("MEDIA_CDN_DOMAIN is required")
 	}
 	return nil
 }

@@ -19,6 +19,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-job-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/service"
 	"git.xsenth.com/neosenth/vihi-job-service/pkg/kafka"
+	s3storage "git.xsenth.com/neosenth/vihi-job-service/pkg/s3"
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
 	"github.com/redis/go-redis/v9"
@@ -73,6 +74,21 @@ func main() {
 	chatClient := client.NewChatClient(cfg.ChatService.BaseURL, 5*time.Second)
 	log.Printf("Chat service client initialized: %s", cfg.ChatService.BaseURL)
 
+	// Initialize S3 client (for direct review-media uploads)
+	s3Client, err := s3storage.NewClient(s3storage.ClientConfig{
+		Endpoint:        cfg.S3.Endpoint,
+		Region:          cfg.S3.Region,
+		AccessKeyID:     cfg.S3.AccessKeyID,
+		SecretAccessKey: cfg.S3.SecretAccessKey,
+		MediaBucket:     cfg.S3.MediaBucket,
+		UsePathStyle:    cfg.S3.UsePathStyle,
+		UseSSL:          cfg.S3.UseSSL,
+		UploadExpiry:    cfg.S3.UploadExpiry,
+	})
+	if err != nil {
+		log.Fatalf("Failed to initialize S3 client: %v", err)
+	}
+
 	// Optional Kafka producer for job events (notifications)
 	var jobProducer *kafka.Producer
 	if len(cfg.Kafka.Brokers) > 0 && cfg.Kafka.Topics.JobEvents != "" {
@@ -97,6 +113,7 @@ func main() {
 		cancellationRepo,
 		userClient,
 		chatClient,
+		s3Client,
 		redisClient,
 		jobProducer,
 		cfg,

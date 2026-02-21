@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log"
 	"math"
+	neturl "net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-job-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-job-service/pkg/errutil"
 	"git.xsenth.com/neosenth/vihi-job-service/pkg/kafka"
+	s3storage "git.xsenth.com/neosenth/vihi-job-service/pkg/s3"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
@@ -28,6 +31,8 @@ const (
 	maxTagLength               = 50
 	maxBidPitchLength          = 1000
 	maxServiceRadiusKm         = 500.0
+	defaultReviewPageSize      = 20
+	maxReviewMediaFileSize     = 100 * 1024 * 1024 // 100 MB
 )
 
 // JobService coordinates business logic for all job operations
@@ -40,6 +45,7 @@ type JobService struct {
 	cancellationRepo *repository.CancellationRepository
 	userClient       *client.UserClient
 	chatClient       *client.ChatClient
+	s3Client         *s3storage.Client
 	redisClient      *redis.Client
 	jobProducer      *kafka.Producer
 	cfg              *config.Config
@@ -55,6 +61,7 @@ func NewJobService(
 	cancellationRepo *repository.CancellationRepository,
 	userClient *client.UserClient,
 	chatClient *client.ChatClient,
+	s3Client *s3storage.Client,
 	redisClient *redis.Client,
 	jobProducer *kafka.Producer,
 	cfg *config.Config,
@@ -68,6 +75,7 @@ func NewJobService(
 		cancellationRepo: cancellationRepo,
 		userClient:       userClient,
 		chatClient:       chatClient,
+		s3Client:         s3Client,
 		redisClient:      redisClient,
 		jobProducer:      jobProducer,
 		cfg:              cfg,
@@ -1225,14 +1233,139 @@ func (s *JobService) GetJobTimeline(ctx context.Context, userID uuid.UUID, jobID
 }
 
 // ==================== RATINGS ====================
+type reviewUploadSession struct {
+	UploadID    string `json:"upload_id"`
+	UserID      string `json:"user_id"`
+	S3Key       string `json:"s3_key"`
+	S3Bucket    string `json:"s3_bucket"`
+	ContentType string `json:"content_type"`
+	MediaKind   string `json:"media_kind"`
+}
+
+const reviewUploadSessionTTL = 24 * time.Hour
+
+func (s *JobService) reviewUploadSessionKey(uploadID string) string {
+	return fmt.Sprintf("%s:review_upload_session:%s", s.cfg.Redis.KeyPrefix, uploadID)
+}
+
+// InitiateReviewMediaUpload creates a presigned URL in review/* prefixes.
+func (s *JobService) InitiateReviewMediaUpload(
+	ctx context.Context,
+	userID uuid.UUID,
+	filename string,
+	fileSize int64,
+	contentType string,
+	mediaKind string,
+) (uploadID, uploadURL string, headers map[string]string, expiresAt int64, err error) {
+	if fileSize <= 0 || fileSize > maxReviewMediaFileSize {
+		return "", "", nil, 0, errutil.ErrInvalidInput
+	}
+	filename = strings.TrimSpace(filename)
+	contentType = strings.TrimSpace(contentType)
+	if filename == "" || contentType == "" {
+		return "", "", nil, 0, errutil.ErrInvalidInput
+	}
+	kind := strings.ToLower(strings.TrimSpace(mediaKind))
+	switch kind {
+	case "image", "video":
+	default:
+		return "", "", nil, 0, errutil.ErrInvalidInput
+	}
+
+	if s.s3Client == nil {
+		return "", "", nil, 0, errutil.WrapError(errutil.ErrUnavailable, "review media storage unavailable")
+	}
+	result, callErr := s.s3Client.GenerateReviewMediaUploadURL(ctx, contentType, filename, kind)
+	if callErr != nil {
+		return "", "", nil, 0, errutil.WrapError(errutil.ErrUnavailable, "initiate review media upload")
+	}
+	session := reviewUploadSession{
+		UploadID:    result.UploadID,
+		UserID:      userID.String(),
+		S3Key:       result.S3Key,
+		S3Bucket:    result.S3Bucket,
+		ContentType: contentType,
+		MediaKind:   kind,
+	}
+	raw, marshalErr := json.Marshal(session)
+	if marshalErr != nil {
+		return "", "", nil, 0, errutil.WrapError(errutil.ErrInternal, "encode review upload session")
+	}
+	if setErr := s.redisClient.Set(ctx, s.reviewUploadSessionKey(result.UploadID), raw, reviewUploadSessionTTL).Err(); setErr != nil {
+		return "", "", nil, 0, errutil.WrapError(errutil.ErrInternal, "store review upload session")
+	}
+	return result.UploadID, result.UploadURL, result.Headers, result.ExpiresAt.Unix(), nil
+}
+
+// ConfirmReviewMediaUpload confirms an uploaded review media file.
+func (s *JobService) ConfirmReviewMediaUpload(
+	ctx context.Context,
+	userID uuid.UUID,
+	uploadID string,
+	etag string,
+) (mediaURL string, thumbnailURL string, err error) {
+	uploadID = strings.TrimSpace(uploadID)
+	etag = strings.TrimSpace(etag)
+	if uploadID == "" || etag == "" {
+		return "", "", errutil.ErrInvalidInput
+	}
+	if s.s3Client == nil {
+		return "", "", errutil.WrapError(errutil.ErrUnavailable, "review media storage unavailable")
+	}
+	data, getErr := s.redisClient.Get(ctx, s.reviewUploadSessionKey(uploadID)).Bytes()
+	if getErr != nil {
+		return "", "", errutil.WrapError(errutil.ErrInvalidInput, "upload session expired or not found")
+	}
+	var session reviewUploadSession
+	if err := json.Unmarshal(data, &session); err != nil {
+		return "", "", errutil.WrapError(errutil.ErrInternal, "decode upload session")
+	}
+	if session.UserID != userID.String() {
+		return "", "", errutil.ErrForbidden
+	}
+	if _, err := s.s3Client.HeadObject(ctx, session.S3Bucket, session.S3Key); err != nil {
+		return "", "", errutil.WrapError(errutil.ErrUnavailable, "uploaded media not found")
+	}
+	_ = s.redisClient.Del(ctx, s.reviewUploadSessionKey(uploadID)).Err()
+
+	token, tokenErr := s.generateMediaToken()
+	if tokenErr != nil {
+		return "", "", errutil.WrapError(errutil.ErrInternal, "generate media token")
+	}
+	mediaURL = s.getCDNURL(session.S3Key, token)
+	if mediaURL == "" {
+		return "", "", errutil.WrapError(errutil.ErrInternal, "build media URL")
+	}
+	if session.MediaKind == "image" {
+		thumbnailURL = mediaURL
+	}
+	return mediaURL, thumbnailURL, nil
+}
 
 // SubmitRating creates a new rating for a completed job.
 func (s *JobService) SubmitRating(
 	ctx context.Context, userID uuid.UUID, jobID uuid.UUID,
 	score int, reviewText string, photoURLs, videoURLs []string,
 ) (*models.Rating, error) {
+	start := time.Now()
 	if score < 1 || score > 5 {
 		return nil, errutil.ErrInvalidScore
+	}
+	reviewText = strings.TrimSpace(reviewText)
+	if len(reviewText) > s.cfg.Job.ReviewMaxTextLength {
+		return nil, errutil.ErrInvalidInput
+	}
+
+	photoURLs, err := s.normalizeAndValidateReviewMediaURLs(photoURLs, true)
+	if err != nil {
+		return nil, err
+	}
+	videoURLs, err = s.normalizeAndValidateReviewMediaURLs(videoURLs, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.enforceReviewRateLimit(ctx, userID); err != nil {
+		return nil, err
 	}
 
 	job, err := s.jobRepo.GetByID(ctx, jobID)
@@ -1289,17 +1422,48 @@ func (s *JobService) SubmitRating(
 		return nil, errutil.WrapError(errutil.ErrInternal, "create rating")
 	}
 
-	log.Printf("[Rating] User %s (%s) rated user %s on job %s: %d/5", userID, raterRole, ratedUserID, jobID, score)
+	log.Printf(
+		"[Rating] user=%s role=%s rated_user=%s job=%s score=%d photos=%d videos=%d elapsed_ms=%d",
+		userID, raterRole, ratedUserID, jobID, score, len(photoURLs), len(videoURLs), time.Since(start).Milliseconds(),
+	)
 	return created, nil
 }
 
 // GetJobRatings returns all ratings for a specific job.
 func (s *JobService) GetJobRatings(ctx context.Context, jobID uuid.UUID) ([]*models.Rating, error) {
-	ratings, err := s.ratingRepo.GetByJobID(ctx, jobID)
+	ratings, _, err := s.ratingRepo.GetByJobIDPaginated(ctx, jobID, 1, defaultReviewPageSize)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "get job ratings")
 	}
 	return ratings, nil
+}
+
+// GetJobRatingsPaginated returns paginated ratings for a job.
+func (s *JobService) GetJobRatingsPaginated(
+	ctx context.Context,
+	jobID uuid.UUID,
+	page int,
+	pageSize int,
+) ([]*models.Rating, int64, error) {
+	ratings, total, err := s.ratingRepo.GetByJobIDPaginated(ctx, jobID, page, pageSize)
+	if err != nil {
+		return nil, 0, errutil.WrapError(errutil.ErrInternal, "get job ratings")
+	}
+	return ratings, total, nil
+}
+
+// GetUserRatings returns paginated ratings received by a user.
+func (s *JobService) GetUserRatings(
+	ctx context.Context,
+	targetUserID uuid.UUID,
+	page int,
+	pageSize int,
+) ([]*models.Rating, int64, error) {
+	ratings, total, err := s.ratingRepo.GetByRatedUserIDPaginated(ctx, targetUserID, page, pageSize)
+	if err != nil {
+		return nil, 0, errutil.WrapError(errutil.ErrInternal, "get user ratings")
+	}
+	return ratings, total, nil
 }
 
 // GetUserRatingSummary returns an aggregated rating summary for a user.
@@ -1335,6 +1499,70 @@ func (s *JobService) BatchGetJobsByVideoIDs(ctx context.Context, videoIDs []uuid
 func (s *JobService) invalidateQuotaCache(ctx context.Context, phoneNumber string) {
 	key := fmt.Sprintf("%s:quota:%s", s.cfg.Redis.KeyPrefix, phoneNumber)
 	s.redisClient.Del(ctx, key)
+}
+
+func (s *JobService) normalizeAndValidateReviewMediaURLs(urls []string, isPhoto bool) ([]string, error) {
+	maxAllowed := s.cfg.Job.ReviewMaxVideos
+	typePrefix := "review/videos/"
+	if isPhoto {
+		maxAllowed = s.cfg.Job.ReviewMaxPhotos
+		typePrefix = "review/images/"
+	}
+	if len(urls) > maxAllowed {
+		return nil, errutil.ErrInvalidInput
+	}
+	seen := make(map[string]struct{}, len(urls))
+	out := make([]string, 0, len(urls))
+	for _, raw := range urls {
+		u := strings.TrimSpace(raw)
+		if u == "" {
+			continue
+		}
+		if _, ok := seen[u]; ok {
+			continue
+		}
+		parsed, err := neturl.Parse(u)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return nil, errutil.ErrInvalidInput
+		}
+		host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+		cfgHost := strings.ToLower(strings.TrimSpace(s.cfg.Service.MediaCDNDomain))
+		cfgHost = strings.TrimPrefix(cfgHost, "https://")
+		cfgHost = strings.TrimPrefix(cfgHost, "http://")
+		if host != cfgHost {
+			return nil, errutil.ErrInvalidInput
+		}
+		cleanPath := strings.TrimPrefix(path.Clean(parsed.Path), "/")
+		if cleanPath == "." {
+			return nil, errutil.ErrInvalidInput
+		}
+		if !strings.HasPrefix(cleanPath, typePrefix) {
+			return nil, errutil.ErrInvalidInput
+		}
+		seen[u] = struct{}{}
+		out = append(out, u)
+	}
+	return out, nil
+}
+
+func (s *JobService) enforceReviewRateLimit(ctx context.Context, userID uuid.UUID) error {
+	limit := s.cfg.Job.ReviewRateLimitPerHour
+	if limit <= 0 || s.redisClient == nil {
+		return nil
+	}
+	now := time.Now().UTC()
+	key := fmt.Sprintf("%s:review:rl:%s:%s", s.cfg.Redis.KeyPrefix, userID.String(), now.Format("2006010215"))
+	count, err := s.redisClient.Incr(ctx, key).Result()
+	if err != nil {
+		return errutil.WrapError(errutil.ErrInternal, "review rate limit")
+	}
+	if count == 1 {
+		_ = s.redisClient.Expire(ctx, key, time.Hour).Err()
+	}
+	if int(count) > limit {
+		return errutil.ErrQuotaExhausted
+	}
+	return nil
 }
 
 func (s *JobService) validateJobForWrite(job *models.Job) error {

@@ -17,12 +17,15 @@ const (
 	headerServiceName = "X-Service-Name"
 	headerActingUser  = "X-Acting-User-ID"
 	headerTargetUser  = "X-Target-User-ID"
+	headerUserID      = "X-User-ID"
+	headerAuthd       = "X-Authenticated"
 )
 
 // ChatClient calls InternalChatService for conversation management (service-to-service).
 type ChatClient struct {
-	client  chatv1connect.InternalChatServiceClient
-	timeout time.Duration
+	client     chatv1connect.InternalChatServiceClient
+	chatClient chatv1connect.ChatServiceClient
+	timeout    time.Duration
 }
 
 // NewChatClient creates a client for InternalChatService at baseURL.
@@ -36,9 +39,15 @@ func NewChatClient(baseURL string, timeout time.Duration) *ChatClient {
 		strings.TrimRight(baseURL, "/"),
 		connect.WithGRPC(),
 	)
+	chatClient := chatv1connect.NewChatServiceClient(
+		httpClient,
+		strings.TrimRight(baseURL, "/"),
+		connect.WithGRPC(),
+	)
 	return &ChatClient{
-		client:  client,
-		timeout: timeout,
+		client:     client,
+		chatClient: chatClient,
+		timeout:    timeout,
 	}
 }
 
@@ -109,4 +118,48 @@ func (c *ChatClient) SendSmartMessage(ctx context.Context, conversationID, sende
 		return "", fmt.Errorf("chat internal SendMessageInternal (smart): nil message")
 	}
 	return resp.Msg.Message.Id, nil
+}
+
+// InitiateMediaUpload requests a presigned URL in chat-service under user context.
+func (c *ChatClient) InitiateMediaUpload(
+	ctx context.Context,
+	userID string,
+	filename string,
+	fileSize int64,
+	contentType string,
+	messageType chatv1.MessageType,
+) (*chatv1.InitiateMediaUploadResponse, error) {
+	req := connect.NewRequest(&chatv1.InitiateMediaUploadRequest{
+		Filename:    filename,
+		FileSize:    fileSize,
+		ContentType: contentType,
+		MessageType: messageType,
+	})
+	req.Header().Set(headerUserID, userID)
+	req.Header().Set(headerAuthd, "true")
+	resp, err := c.chatClient.InitiateMediaUpload(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("chat InitiateMediaUpload: %w", err)
+	}
+	return resp.Msg, nil
+}
+
+// ConfirmMediaUpload confirms upload in chat-service under user context.
+func (c *ChatClient) ConfirmMediaUpload(
+	ctx context.Context,
+	userID string,
+	uploadID string,
+	etag string,
+) (*chatv1.ConfirmMediaUploadResponse, error) {
+	req := connect.NewRequest(&chatv1.ConfirmMediaUploadRequest{
+		UploadId: uploadID,
+		Etag:     etag,
+	})
+	req.Header().Set(headerUserID, userID)
+	req.Header().Set(headerAuthd, "true")
+	resp, err := c.chatClient.ConfirmMediaUpload(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("chat ConfirmMediaUpload: %w", err)
+	}
+	return resp.Msg, nil
 }
