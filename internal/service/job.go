@@ -87,10 +87,23 @@ func (s *JobService) publishJobEvent(ctx context.Context, payload kafka.JobEvent
 	if s.jobProducer == nil {
 		return
 	}
-	go func() {
-		bg := context.Background()
-		s.jobProducer.Publish(bg, payload)
-	}()
+	go func(p kafka.JobEventPayload) {
+		if p.ActorID != "" && p.ActorUsername == "" && p.ActorAvatarURL == "" && s.userClient != nil {
+			if actorID, err := uuid.Parse(p.ActorID); err == nil && actorID != uuid.Nil {
+				lookupCtx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+				user, userErr := s.userClient.GetUser(lookupCtx, actorID)
+				cancel()
+				if userErr == nil && user != nil {
+					p.ActorUsername = strings.TrimSpace(user.Username)
+					if p.ActorUsername == "" {
+						p.ActorUsername = strings.TrimSpace(user.DisplayName)
+					}
+					p.ActorAvatarURL = strings.TrimSpace(user.AvatarURL)
+				}
+			}
+		}
+		s.jobProducer.Publish(context.Background(), p)
+	}(payload)
 }
 
 // ==================== JOB CRUD ====================
@@ -381,6 +394,7 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 		Event:    kafka.EventBidPlaced,
 		JobID:    job.ID.String(),
 		BidID:    created.ID.String(),
+		ActorID:  userID.String(),
 		PosterID: job.PosterID.String(),
 		BidderID: userID.String(),
 		JobTitle: job.Title,
@@ -552,6 +566,7 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 		JobID:          job.ID.String(),
 		BidID:          bid.ID.String(),
 		ConversationID: conversationID,
+		ActorID:        userID.String(),
 		PosterID:       job.PosterID.String(),
 		BidderID:       bid.BidderID.String(),
 		JobTitle:       job.Title,
@@ -665,6 +680,7 @@ func (s *JobService) RejectBid(ctx context.Context, userID uuid.UUID, bidID uuid
 		Event:         kafka.EventBidRejected,
 		JobID:         job.ID.String(),
 		BidID:         bid.ID.String(),
+		ActorID:       userID.String(),
 		PosterID:      job.PosterID.String(),
 		BidderID:      bid.BidderID.String(),
 		JobTitle:      job.Title,
