@@ -125,6 +125,7 @@ func Load() (*Config, error) {
 			InternalEndpoints: map[string]bool{
 				"/job.v1.InternalJobService/GetJobByVideoId":            true,
 				"/job.v1.InternalJobService/BatchGetJobsByVideoIds":     true,
+				"/job.v1.InternalJobService/BatchGetBidStatesByBidder":  true,
 				"/job.v1.InternalJobService/ValidateJobPostReservation": true,
 			},
 			EnableReflection: getEnvAsBoolOrDefault("SERVICE_ENABLE_REFLECTION", true),

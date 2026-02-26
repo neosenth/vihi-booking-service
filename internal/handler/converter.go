@@ -33,11 +33,11 @@ func jobToProto(j *models.Job) *jobv1.Job {
 	if j.Description.Valid {
 		pb.Description = j.Description.String
 	}
-	if j.BudgetMin.Valid {
-		pb.BudgetMin = j.BudgetMin.Int64
+	if j.EstimatedPrice.Valid {
+		pb.EstimatedPrice = j.EstimatedPrice.Int64
 	}
-	if j.BudgetMax.Valid {
-		pb.BudgetMax = j.BudgetMax.Int64
+	if j.AcceptedPrice.Valid {
+		pb.AcceptedPrice = j.AcceptedPrice.Int64
 	}
 	if j.LocationLat.Valid {
 		pb.LocationLat = j.LocationLat.Float64
@@ -160,11 +160,8 @@ func createJobRequestToModel(req *jobv1.CreateJobRequest) *models.Job {
 	if req.Currency != "" {
 		j.Currency = req.Currency
 	}
-	if req.BudgetMin > 0 {
-		j.BudgetMin = sql.NullInt64{Int64: req.BudgetMin, Valid: true}
-	}
-	if req.BudgetMax > 0 {
-		j.BudgetMax = sql.NullInt64{Int64: req.BudgetMax, Valid: true}
+	if req.EstimatedPrice > 0 {
+		j.EstimatedPrice = sql.NullInt64{Int64: req.EstimatedPrice, Valid: true}
 	}
 	if req.LocationLat != 0 {
 		j.LocationLat = sql.NullFloat64{Float64: req.LocationLat, Valid: true}
@@ -211,11 +208,8 @@ func updateJobRequestToModel(req *jobv1.UpdateJobRequest, existing *models.Job) 
 	if req.Urgency != nil {
 		j.Urgency = jobUrgencyFromProto(*req.Urgency)
 	}
-	if req.BudgetMin != nil {
-		j.BudgetMin = sql.NullInt64{Int64: *req.BudgetMin, Valid: true}
-	}
-	if req.BudgetMax != nil {
-		j.BudgetMax = sql.NullInt64{Int64: *req.BudgetMax, Valid: true}
+	if req.EstimatedPrice != nil {
+		j.EstimatedPrice = sql.NullInt64{Int64: *req.EstimatedPrice, Valid: true}
 	}
 	if req.Currency != nil {
 		j.Currency = *req.Currency
@@ -368,6 +362,67 @@ func bidStatusToProto(s string) jobv1.BidStatus {
 	default:
 		return jobv1.BidStatus_BID_STATUS_UNSPECIFIED
 	}
+}
+
+func orderStatusToProto(s string) jobv1.OrderStatus {
+	switch s {
+	case models.OrderStatusActive:
+		return jobv1.OrderStatus_ORDER_STATUS_ACTIVE
+	case models.OrderStatusCompleted:
+		return jobv1.OrderStatus_ORDER_STATUS_COMPLETED
+	case models.OrderStatusCancelledByPoster:
+		return jobv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_POSTER
+	case models.OrderStatusCancelledByWorker:
+		return jobv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_WORKER
+	default:
+		return jobv1.OrderStatus_ORDER_STATUS_UNSPECIFIED
+	}
+}
+
+func orderStatusFromProto(s jobv1.OrderStatus) string {
+	switch s {
+	case jobv1.OrderStatus_ORDER_STATUS_ACTIVE:
+		return models.OrderStatusActive
+	case jobv1.OrderStatus_ORDER_STATUS_COMPLETED:
+		return models.OrderStatusCompleted
+	case jobv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_POSTER:
+		return models.OrderStatusCancelledByPoster
+	case jobv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_WORKER:
+		return models.OrderStatusCancelledByWorker
+	default:
+		return ""
+	}
+}
+
+func orderToProto(o *models.JobOrder) *jobv1.JobOrder {
+	if o == nil {
+		return nil
+	}
+	pb := &jobv1.JobOrder{
+		Id:             o.ID.String(),
+		JobId:          o.JobID.String(),
+		PosterId:       o.PosterID.String(),
+		WorkerId:       o.WorkerID.String(),
+		HiredBidId:     o.HiredBidID.String(),
+		EstimatedPrice: o.EstimatedPrice,
+		AcceptedPrice:  o.AcceptedPrice,
+		Currency:       o.Currency,
+		Status:         orderStatusToProto(o.Status),
+		CreatedAt:      o.CreatedAt.Unix(),
+		UpdatedAt:      o.UpdatedAt.Unix(),
+	}
+	if o.ClosedAt.Valid {
+		pb.ClosedAt = o.ClosedAt.Time.Unix()
+	}
+	return pb
+}
+
+func ordersToProto(orders []*models.JobOrder) []*jobv1.JobOrder {
+	out := make([]*jobv1.JobOrder, 0, len(orders))
+	for _, o := range orders {
+		out = append(out, orderToProto(o))
+	}
+	return out
 }
 
 // ================== SMART MESSAGE CONVERTERS ==================

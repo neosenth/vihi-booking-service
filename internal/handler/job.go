@@ -533,6 +533,46 @@ func (h *JobHandler) WorkerCancelAfterHire(
 	}), nil
 }
 
+func (h *JobHandler) GetJobOrder(
+	ctx context.Context,
+	req *connect.Request[jobv1.GetJobOrderRequest],
+) (*connect.Response[jobv1.GetJobOrderResponse], error) {
+	jobID, err := uuid.Parse(req.Msg.JobId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	order, err := h.jobService.GetJobOrder(ctx, jobID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.GetJobOrderResponse{
+		Order: orderToProto(order),
+	}), nil
+}
+
+func (h *JobHandler) ListMyOrders(
+	ctx context.Context,
+	req *connect.Request[jobv1.ListMyOrdersRequest],
+) (*connect.Response[jobv1.ListMyOrdersResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+	page, pageSize := extractPagination(req.Msg.Pagination)
+	status := ""
+	if req.Msg.StatusFilter != nil {
+		status = orderStatusFromProto(*req.Msg.StatusFilter)
+	}
+	orders, total, err := h.jobService.ListMyOrders(ctx, userID, status, page, pageSize)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.ListMyOrdersResponse{
+		Orders:     ordersToProto(orders),
+		Pagination: createPaginationResponse(page, pageSize, total),
+	}), nil
+}
+
 // ================== SMART MESSAGES ==================
 
 func (h *JobHandler) SendSmartMessage(
@@ -785,15 +825,15 @@ func (h *JobHandler) SearchJobs(
 		urgencyStr = jobUrgencyFromProto(*req.Msg.Urgency)
 	}
 
-	var budgetMin, budgetMax int64
-	if req.Msg.BudgetMin != nil {
-		budgetMin = *req.Msg.BudgetMin
+	var estimatedPriceMin, estimatedPriceMax int64
+	if req.Msg.EstimatedPriceMin != nil {
+		estimatedPriceMin = *req.Msg.EstimatedPriceMin
 	}
-	if req.Msg.BudgetMax != nil {
-		budgetMax = *req.Msg.BudgetMax
+	if req.Msg.EstimatedPriceMax != nil {
+		estimatedPriceMax = *req.Msg.EstimatedPriceMax
 	}
 
-	jobs, total, err := h.jobService.SearchJobs(ctx, req.Msg.Query, req.Msg.Tags, jobTypeStr, urgencyStr, budgetMin, budgetMax, page, pageSize)
+	jobs, total, err := h.jobService.SearchJobs(ctx, req.Msg.Query, req.Msg.Tags, jobTypeStr, urgencyStr, estimatedPriceMin, estimatedPriceMax, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}

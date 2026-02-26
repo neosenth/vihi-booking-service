@@ -70,6 +70,39 @@ func (h *InternalJobHandler) BatchGetJobsByVideoIds(
 	}), nil
 }
 
+func (h *InternalJobHandler) BatchGetBidStatesByBidder(
+	ctx context.Context,
+	req *connect.Request[jobv1.BatchGetBidStatesByBidderRequest],
+) (*connect.Response[jobv1.BatchGetBidStatesByBidderResponse], error) {
+	bidderID, err := uuid.Parse(req.Msg.BidderId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	jobIDs := make([]uuid.UUID, 0, len(req.Msg.JobIds))
+	for _, jid := range req.Msg.JobIds {
+		id, parseErr := uuid.Parse(jid)
+		if parseErr != nil {
+			continue
+		}
+		jobIDs = append(jobIDs, id)
+	}
+	m, err := h.jobService.BatchGetBidStatesByBidder(ctx, jobIDs, bidderID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	out := make(map[string]*jobv1.BidStateByJob, len(m))
+	for jobID, bidID := range m {
+		out[jobID.String()] = &jobv1.BidStateByJob{
+			JobId:  jobID.String(),
+			HasBid: bidID != uuid.Nil,
+			BidId:  bidID.String(),
+		}
+	}
+	return connect.NewResponse(&jobv1.BatchGetBidStatesByBidderResponse{
+		BidStates: out,
+	}), nil
+}
+
 func (h *InternalJobHandler) ValidateJobPostReservation(
 	ctx context.Context,
 	req *connect.Request[jobv1.ValidateJobPostReservationRequest],

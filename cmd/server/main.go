@@ -60,6 +60,7 @@ func main() {
 
 	// Initialize repositories
 	jobRepo := repository.NewJobRepository(db)
+	orderRepo := repository.NewOrderRepository(db)
 	bidRepo := repository.NewBidRepository(db)
 	quotaRepo := repository.NewQuotaRepository(db)
 	ratingRepo := repository.NewRatingRepository(db)
@@ -106,6 +107,7 @@ func main() {
 	// Initialize service
 	jobService := service.NewJobService(
 		jobRepo,
+		orderRepo,
 		bidRepo,
 		quotaRepo,
 		ratingRepo,

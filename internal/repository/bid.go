@@ -99,6 +99,38 @@ func (r *BidRepository) GetByJobAndBidder(ctx context.Context, jobID, bidderID u
 	return bid, nil
 }
 
+// BatchGetBidIDByJobsAndBidder returns existing bid IDs for a bidder keyed by job ID.
+func (r *BidRepository) BatchGetBidIDByJobsAndBidder(ctx context.Context, jobIDs []uuid.UUID, bidderID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+	if len(jobIDs) == 0 || bidderID == uuid.Nil {
+		return map[uuid.UUID]uuid.UUID{}, nil
+	}
+
+	query, args, err := sqlx.In(
+		`SELECT job_id, id FROM bids WHERE bidder_id = ? AND job_id IN (?)`,
+		bidderID,
+		jobIDs,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("build batch bid-state query: %w", err)
+	}
+	query = r.db.Rebind(query)
+
+	type row struct {
+		JobID uuid.UUID `db:"job_id"`
+		BidID uuid.UUID `db:"id"`
+	}
+	var rows []row
+	if err := r.db.SelectContext(ctx, &rows, query, args...); err != nil {
+		return nil, fmt.Errorf("batch get bid states: %w", err)
+	}
+
+	out := make(map[uuid.UUID]uuid.UUID, len(rows))
+	for _, r := range rows {
+		out[r.JobID] = r.BidID
+	}
+	return out, nil
+}
+
 // UpdateStatus updates a bid's status
 func (r *BidRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status string) error {
 	result, err := r.db.ExecContext(ctx, `UPDATE bids SET status = $2 WHERE id = $1`, id, status)

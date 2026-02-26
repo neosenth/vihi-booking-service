@@ -42,9 +42,9 @@ type Job struct {
 	JobType     string         `db:"job_type"`
 	Urgency     string         `db:"urgency"`
 
-	BudgetMin sql.NullInt64 `db:"budget_min"`
-	BudgetMax sql.NullInt64 `db:"budget_max"`
-	Currency  string        `db:"currency"`
+	EstimatedPrice sql.NullInt64 `db:"estimated_price"`
+	AcceptedPrice  sql.NullInt64 `db:"accepted_price"`
+	Currency       string        `db:"currency"`
 
 	LocationLat     sql.NullFloat64 `db:"location_lat"`
 	LocationLng     sql.NullFloat64 `db:"location_lng"`

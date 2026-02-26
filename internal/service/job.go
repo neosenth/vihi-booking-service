@@ -38,6 +38,7 @@ const (
 // JobService coordinates business logic for all job operations
 type JobService struct {
 	jobRepo          *repository.JobRepository
+	orderRepo        *repository.OrderRepository
 	bidRepo          *repository.BidRepository
 	quotaRepo        *repository.QuotaRepository
 	ratingRepo       *repository.RatingRepository
@@ -54,6 +55,7 @@ type JobService struct {
 // NewJobService creates a new job service
 func NewJobService(
 	jobRepo *repository.JobRepository,
+	orderRepo *repository.OrderRepository,
 	bidRepo *repository.BidRepository,
 	quotaRepo *repository.QuotaRepository,
 	ratingRepo *repository.RatingRepository,
@@ -68,6 +70,7 @@ func NewJobService(
 ) *JobService {
 	return &JobService{
 		jobRepo:          jobRepo,
+		orderRepo:        orderRepo,
 		bidRepo:          bidRepo,
 		quotaRepo:        quotaRepo,
 		ratingRepo:       ratingRepo,
@@ -578,13 +581,13 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 func (s *JobService) createJobCardSmartMessage(ctx context.Context, job *models.Job, bid *models.Bid, conversationID string, senderID uuid.UUID) {
 	// Build payload
 	payload := map[string]interface{}{
-		"job_id":     job.ID.String(),
-		"job_title":  job.Title,
-		"job_type":   job.JobType,
-		"budget_min": job.BudgetMin,
-		"budget_max": job.BudgetMax,
-		"currency":   job.Currency,
-		"bid_amount": bid.Amount,
+		"job_id":          job.ID.String(),
+		"job_title":       job.Title,
+		"job_type":        job.JobType,
+		"estimated_price": job.EstimatedPrice,
+		"accepted_price":  job.AcceptedPrice,
+		"currency":        job.Currency,
+		"bid_amount":      bid.Amount,
 	}
 	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
@@ -737,8 +740,12 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 		return nil, nil, errutil.ErrBidNotAccepted
 	}
 
-	// 2. Set job as hired
-	setJobResult, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'hired', hired_bid_id = $2, hired_user_id = $3 WHERE id = $1 AND status = 'open'`, job.ID, bidID, bid.BidderID)
+	// 2. Set job as hired and snapshot accepted price from hired bid amount.
+	setJobResult, err := tx.ExecContext(
+		ctx,
+		`UPDATE jobs SET status = 'hired', hired_bid_id = $2, hired_user_id = $3, accepted_price = $4 WHERE id = $1 AND status = 'open'`,
+		job.ID, bidID, bid.BidderID, bid.Amount,
+	)
 	if err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "set job hired")
 	}
@@ -772,6 +779,28 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 	job.Status = models.JobStatusHired
 	job.HiredBidID = uuid.NullUUID{UUID: bidID, Valid: true}
 	job.HiredUserID = uuid.NullUUID{UUID: bid.BidderID, Valid: true}
+	job.AcceptedPrice = sql.NullInt64{Int64: bid.Amount, Valid: true}
+
+	// Keep a dedicated order/contract row in sync with hire lifecycle.
+	if s.orderRepo != nil {
+		estimated := int64(0)
+		if job.EstimatedPrice.Valid {
+			estimated = job.EstimatedPrice.Int64
+		}
+		_, orderErr := s.orderRepo.UpsertActiveByJob(ctx, &models.JobOrder{
+			JobID:          job.ID,
+			PosterID:       job.PosterID,
+			WorkerID:       bid.BidderID,
+			HiredBidID:     bid.ID,
+			EstimatedPrice: estimated,
+			AcceptedPrice:  bid.Amount,
+			Currency:       bid.Currency,
+			Status:         models.OrderStatusActive,
+		})
+		if orderErr != nil {
+			log.Printf("[Order] WARNING: failed to upsert order for job %s: %v", job.ID, orderErr)
+		}
+	}
 
 	// 4. Send HIRE_CONFIRMATION smart message to the hired conversation
 	if bid.ConversationID.Valid {
@@ -919,6 +948,11 @@ func (s *JobService) CompleteJob(ctx context.Context, userID uuid.UUID, jobID uu
 
 	job.Status = models.JobStatusCompleted
 	job.CompletedAt = sql.NullTime{Time: time.Now(), Valid: true}
+	if s.orderRepo != nil {
+		if err := s.orderRepo.CloseByJobID(ctx, jobID, models.OrderStatusCompleted); err != nil {
+			log.Printf("[Order] WARNING: failed to complete order for job %s: %v", jobID, err)
+		}
+	}
 
 	workerID := ""
 	if job.HiredUserID.Valid {
@@ -961,6 +995,9 @@ func (s *JobService) CancelHiring(ctx context.Context, userID uuid.UUID, jobID u
 	if err := s.jobRepo.UpdateStatus(ctx, jobID, newStatus); err != nil {
 		return nil, false, errutil.WrapError(errutil.ErrInternal, "cancel hiring")
 	}
+	if err := s.jobRepo.ClearHired(ctx, jobID); err != nil {
+		return nil, false, errutil.WrapError(errutil.ErrInternal, "clear job hired")
+	}
 
 	// Record cancellation penalty for the poster (Phase 6: penalty system)
 	record := &models.CancellationRecord{
@@ -989,6 +1026,14 @@ func (s *JobService) CancelHiring(ctx context.Context, userID uuid.UUID, jobID u
 	})
 
 	job.Status = newStatus
+	job.HiredBidID = uuid.NullUUID{}
+	job.HiredUserID = uuid.NullUUID{}
+	job.AcceptedPrice = sql.NullInt64{}
+	if s.orderRepo != nil {
+		if err := s.orderRepo.CloseByJobID(ctx, jobID, models.OrderStatusCancelledByPoster); err != nil {
+			log.Printf("[Order] WARNING: failed to close order for poster cancel on job %s: %v", jobID, err)
+		}
+	}
 	log.Printf("[Job] Poster %s cancelled hiring on job %s (reopen=%v)", userID, jobID, reopenJob)
 	return job, reopenJob, nil
 }
@@ -1047,6 +1092,11 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 	if err := s.jobRepo.ClearHired(ctx, jobID); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "clear job hired")
 	}
+	if s.orderRepo != nil {
+		if err := s.orderRepo.CloseByJobID(ctx, jobID, models.OrderStatusCancelledByWorker); err != nil {
+			log.Printf("[Order] WARNING: failed to close order for worker cancel on job %s: %v", jobID, err)
+		}
+	}
 
 	// Return updated job
 	job, err = s.jobRepo.GetByID(ctx, jobID)
@@ -1083,12 +1133,12 @@ func (s *JobService) GetMyBidQuota(ctx context.Context, userID uuid.UUID) (*mode
 
 // ==================== DISCOVERY ====================
 
-// SearchJobs searches for open jobs
-func (s *JobService) SearchJobs(ctx context.Context, query string, tags []string, jobType, urgency string, budgetMin, budgetMax int64, page, pageSize int) ([]*models.Job, int64, error) {
-	if budgetMin > 0 && budgetMax > 0 && budgetMin > budgetMax {
+// SearchJobs searches for open jobs.
+func (s *JobService) SearchJobs(ctx context.Context, query string, tags []string, jobType, urgency string, estimatedPriceMin, estimatedPriceMax int64, page, pageSize int) ([]*models.Job, int64, error) {
+	if estimatedPriceMin > 0 && estimatedPriceMax > 0 && estimatedPriceMin > estimatedPriceMax {
 		return nil, 0, errutil.ErrInvalidInput
 	}
-	return s.jobRepo.SearchJobs(ctx, query, tags, jobType, urgency, budgetMin, budgetMax, page, pageSize)
+	return s.jobRepo.SearchJobs(ctx, query, tags, jobType, urgency, estimatedPriceMin, estimatedPriceMax, page, pageSize)
 }
 
 // GetNearbyJobs finds nearby open jobs
@@ -1504,6 +1554,34 @@ func (s *JobService) BatchGetJobsByVideoIDs(ctx context.Context, videoIDs []uuid
 	return s.jobRepo.BatchGetByVideoIDs(ctx, videoIDs)
 }
 
+// BatchGetBidStatesByBidder retrieves bid IDs by job for a bidder (internal).
+func (s *JobService) BatchGetBidStatesByBidder(ctx context.Context, jobIDs []uuid.UUID, bidderID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
+	return s.bidRepo.BatchGetBidIDByJobsAndBidder(ctx, jobIDs, bidderID)
+}
+
+// GetJobOrder fetches the order/contract row for a job.
+func (s *JobService) GetJobOrder(ctx context.Context, jobID uuid.UUID) (*models.JobOrder, error) {
+	if s.orderRepo == nil {
+		return nil, errutil.ErrUnavailable
+	}
+	order, err := s.orderRepo.GetByJobID(ctx, jobID)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "get job order")
+	}
+	if order == nil {
+		return nil, errutil.ErrNotFound
+	}
+	return order, nil
+}
+
+// ListMyOrders fetches orders where user is poster or worker.
+func (s *JobService) ListMyOrders(ctx context.Context, userID uuid.UUID, status string, page, pageSize int) ([]*models.JobOrder, int64, error) {
+	if s.orderRepo == nil {
+		return nil, 0, errutil.ErrUnavailable
+	}
+	return s.orderRepo.ListByUser(ctx, userID, status, page, pageSize)
+}
+
 // ==================== HELPERS ====================
 
 func (s *JobService) invalidateQuotaCache(ctx context.Context, identityKey string) {
@@ -1622,13 +1700,10 @@ func (s *JobService) validateJobForWrite(job *models.Job) error {
 		normalizedTags = append(normalizedTags, tag)
 	}
 	job.Tags = normalizedTags
-	if job.BudgetMin.Valid && job.BudgetMin.Int64 <= 0 {
+	if job.EstimatedPrice.Valid && job.EstimatedPrice.Int64 <= 0 {
 		return errutil.ErrInvalidInput
 	}
-	if job.BudgetMax.Valid && job.BudgetMax.Int64 <= 0 {
-		return errutil.ErrInvalidInput
-	}
-	if job.BudgetMin.Valid && job.BudgetMax.Valid && job.BudgetMin.Int64 > job.BudgetMax.Int64 {
+	if job.AcceptedPrice.Valid && job.AcceptedPrice.Int64 <= 0 {
 		return errutil.ErrInvalidInput
 	}
 	if job.LocationLat.Valid != job.LocationLng.Valid {

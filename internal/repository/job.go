@@ -27,7 +27,7 @@ func (r *JobRepository) Create(ctx context.Context, job *models.Job) (*models.Jo
 	query := `
 		INSERT INTO jobs (
 			video_id, poster_id, title, description, tags, job_type, urgency,
-			budget_min, budget_max, currency,
+			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			location,
 			deadline, job_start_by, job_end_by, estimated_duration,
@@ -44,7 +44,7 @@ func (r *JobRepository) Create(ctx context.Context, job *models.Job) (*models.Jo
 			$19
 		)
 		RETURNING id, video_id, poster_id, title, description, tags, job_type, urgency,
-			budget_min, budget_max, currency,
+			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
 			status, total_bid_count, accepted_bid_count, hired_bid_id, hired_user_id,
@@ -53,7 +53,7 @@ func (r *JobRepository) Create(ctx context.Context, job *models.Job) (*models.Jo
 	created := &models.Job{}
 	err := r.db.QueryRowxContext(ctx, query,
 		job.VideoID, job.PosterID, job.Title, job.Description, job.Tags, job.JobType, job.Urgency,
-		job.BudgetMin, job.BudgetMax, job.Currency,
+		job.EstimatedPrice, job.AcceptedPrice, job.Currency,
 		job.LocationLat, job.LocationLng, job.LocationName, job.ServiceRadiusKm,
 		job.Deadline, job.JobStartBy, job.JobEndBy, job.EstimatedDuration,
 		job.Status,
@@ -68,7 +68,7 @@ func (r *JobRepository) Create(ctx context.Context, job *models.Job) (*models.Jo
 func (r *JobRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Job, error) {
 	query := `
 		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
-			budget_min, budget_max, currency,
+			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
 			status, total_bid_count, accepted_bid_count, hired_bid_id, hired_user_id,
@@ -89,7 +89,7 @@ func (r *JobRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Job,
 func (r *JobRepository) GetByVideoID(ctx context.Context, videoID uuid.UUID) (*models.Job, error) {
 	query := `
 		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
-			budget_min, budget_max, currency,
+			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
 			status, total_bid_count, accepted_bid_count, hired_bid_id, hired_user_id,
@@ -115,8 +115,8 @@ func (r *JobRepository) Update(ctx context.Context, job *models.Job) (*models.Jo
 			tags = $4,
 			job_type = $5,
 			urgency = $6,
-			budget_min = $7,
-			budget_max = $8,
+			estimated_price = $7,
+			accepted_price = $8,
 			currency = $9,
 			location_lat = $10,
 			location_lng = $11,
@@ -132,7 +132,7 @@ func (r *JobRepository) Update(ctx context.Context, job *models.Job) (*models.Jo
 			estimated_duration = $17
 		WHERE id = $1 AND status = 'open'
 		RETURNING id, video_id, poster_id, title, description, tags, job_type, urgency,
-			budget_min, budget_max, currency,
+			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
 			status, total_bid_count, accepted_bid_count, hired_bid_id, hired_user_id,
@@ -141,7 +141,7 @@ func (r *JobRepository) Update(ctx context.Context, job *models.Job) (*models.Jo
 	updated := &models.Job{}
 	err := r.db.QueryRowxContext(ctx, query,
 		job.ID, job.Title, job.Description, job.Tags, job.JobType, job.Urgency,
-		job.BudgetMin, job.BudgetMax, job.Currency,
+		job.EstimatedPrice, job.AcceptedPrice, job.Currency,
 		job.LocationLat, job.LocationLng, job.LocationName, job.ServiceRadiusKm,
 		job.Deadline, job.JobStartBy, job.JobEndBy, job.EstimatedDuration,
 	).StructScan(updated)
@@ -177,9 +177,9 @@ func (r *JobRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status s
 }
 
 // SetHired sets hired_bid_id, hired_user_id, and status=hired
-func (r *JobRepository) SetHired(ctx context.Context, jobID, bidID, workerID uuid.UUID) error {
-	query := `UPDATE jobs SET status = 'hired', hired_bid_id = $2, hired_user_id = $3 WHERE id = $1 AND status = 'open'`
-	result, err := r.db.ExecContext(ctx, query, jobID, bidID, workerID)
+func (r *JobRepository) SetHired(ctx context.Context, jobID, bidID, workerID uuid.UUID, acceptedPrice int64) error {
+	query := `UPDATE jobs SET status = 'hired', hired_bid_id = $2, hired_user_id = $3, accepted_price = $4 WHERE id = $1 AND status = 'open'`
+	result, err := r.db.ExecContext(ctx, query, jobID, bidID, workerID, acceptedPrice)
 	if err != nil {
 		return fmt.Errorf("set job hired: %w", err)
 	}
@@ -192,7 +192,7 @@ func (r *JobRepository) SetHired(ctx context.Context, jobID, bidID, workerID uui
 
 // ClearHired clears hired state and sets job back to OPEN (e.g. when worker cancels after hire)
 func (r *JobRepository) ClearHired(ctx context.Context, jobID uuid.UUID) error {
-	query := `UPDATE jobs SET status = 'open', hired_bid_id = NULL, hired_user_id = NULL WHERE id = $1 AND status = 'hired'`
+	query := `UPDATE jobs SET status = 'open', hired_bid_id = NULL, hired_user_id = NULL, accepted_price = NULL WHERE id = $1 AND status = 'hired'`
 	result, err := r.db.ExecContext(ctx, query, jobID)
 	if err != nil {
 		return fmt.Errorf("clear job hired: %w", err)
@@ -234,7 +234,7 @@ func (r *JobRepository) ListByPosterID(ctx context.Context, posterID uuid.UUID, 
 	countQuery := `SELECT COUNT(*) FROM jobs WHERE poster_id = $1`
 	dataQuery := `
 		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
-			budget_min, budget_max, currency,
+			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
 			status, total_bid_count, accepted_bid_count, hired_bid_id, hired_user_id,
@@ -271,8 +271,8 @@ func (r *JobRepository) CountPostedByPosterSince(ctx context.Context, posterID u
 	return count, nil
 }
 
-// SearchJobs searches jobs by query, tags, type, urgency, budget range
-func (r *JobRepository) SearchJobs(ctx context.Context, query string, tags []string, jobType, urgency string, budgetMin, budgetMax int64, page, pageSize int) ([]*models.Job, int64, error) {
+// SearchJobs searches jobs by query, tags, type, urgency, estimated price range.
+func (r *JobRepository) SearchJobs(ctx context.Context, query string, tags []string, jobType, urgency string, estimatedPriceMin, estimatedPriceMax int64, page, pageSize int) ([]*models.Job, int64, error) {
 	var conditions []string
 	var args []interface{}
 	argIdx := 1
@@ -299,14 +299,14 @@ func (r *JobRepository) SearchJobs(ctx context.Context, query string, tags []str
 		args = append(args, urgency)
 		argIdx++
 	}
-	if budgetMin > 0 {
-		conditions = append(conditions, fmt.Sprintf("budget_max >= $%d", argIdx))
-		args = append(args, budgetMin)
+	if estimatedPriceMin > 0 {
+		conditions = append(conditions, fmt.Sprintf("estimated_price >= $%d", argIdx))
+		args = append(args, estimatedPriceMin)
 		argIdx++
 	}
-	if budgetMax > 0 {
-		conditions = append(conditions, fmt.Sprintf("budget_min <= $%d", argIdx))
-		args = append(args, budgetMax)
+	if estimatedPriceMax > 0 {
+		conditions = append(conditions, fmt.Sprintf("estimated_price <= $%d", argIdx))
+		args = append(args, estimatedPriceMax)
 		argIdx++
 	}
 
@@ -319,7 +319,7 @@ func (r *JobRepository) SearchJobs(ctx context.Context, query string, tags []str
 	}
 
 	selectCols := `id, video_id, poster_id, title, description, tags, job_type, urgency,
-		budget_min, budget_max, currency,
+		estimated_price, accepted_price, currency,
 		location_lat, location_lng, location_name, service_radius_km,
 		deadline, job_start_by, job_end_by, estimated_duration,
 		status, total_bid_count, accepted_bid_count, hired_bid_id, hired_user_id,
@@ -350,7 +350,7 @@ func (r *JobRepository) GetNearbyJobs(ctx context.Context, lat, lng, radiusKm fl
 
 	dataQ := `
 		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
-			budget_min, budget_max, currency,
+			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
 			status, total_bid_count, accepted_bid_count, hired_bid_id, hired_user_id,
@@ -376,7 +376,7 @@ func (r *JobRepository) BatchGetByVideoIDs(ctx context.Context, videoIDs []uuid.
 
 	query, args, err := sqlx.In(`
 		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
-			budget_min, budget_max, currency,
+			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
 			status, total_bid_count, accepted_bid_count, hired_bid_id, hired_user_id,
