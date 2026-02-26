@@ -160,9 +160,7 @@ func createJobRequestToModel(req *jobv1.CreateJobRequest) *models.Job {
 	if req.Currency != "" {
 		j.Currency = req.Currency
 	}
-	if req.EstimatedPrice > 0 {
-		j.EstimatedPrice = sql.NullInt64{Int64: req.EstimatedPrice, Valid: true}
-	}
+	j.EstimatedPrice = sql.NullInt64{Int64: req.EstimatedPrice, Valid: req.EstimatedPrice > 0}
 	if req.LocationLat != 0 {
 		j.LocationLat = sql.NullFloat64{Float64: req.LocationLat, Valid: true}
 	}

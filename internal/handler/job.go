@@ -537,11 +537,15 @@ func (h *JobHandler) GetJobOrder(
 	ctx context.Context,
 	req *connect.Request[jobv1.GetJobOrderRequest],
 ) (*connect.Response[jobv1.GetJobOrderResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
 	jobID, err := uuid.Parse(req.Msg.JobId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	order, err := h.jobService.GetJobOrder(ctx, jobID)
+	order, err := h.jobService.GetJobOrderForUser(ctx, userID, jobID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}

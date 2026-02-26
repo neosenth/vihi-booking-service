@@ -46,6 +46,7 @@ type JobService struct {
 	cancellationRepo *repository.CancellationRepository
 	userClient       *client.UserClient
 	chatClient       *client.ChatClient
+	videoClient      *client.VideoClient
 	s3Client         *s3storage.Client
 	redisClient      *redis.Client
 	jobProducer      *kafka.Producer
@@ -63,6 +64,7 @@ func NewJobService(
 	cancellationRepo *repository.CancellationRepository,
 	userClient *client.UserClient,
 	chatClient *client.ChatClient,
+	videoClient *client.VideoClient,
 	s3Client *s3storage.Client,
 	redisClient *redis.Client,
 	jobProducer *kafka.Producer,
@@ -78,6 +80,7 @@ func NewJobService(
 		cancellationRepo: cancellationRepo,
 		userClient:       userClient,
 		chatClient:       chatClient,
+		videoClient:      videoClient,
 		s3Client:         s3Client,
 		redisClient:      redisClient,
 		jobProducer:      jobProducer,
@@ -149,25 +152,6 @@ func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *model
 		return nil, errutil.ErrJobPostLimit
 	}
 
-	if reservationID != "" {
-		if err := s.consumeJobPostReservation(ctx, userID, reservationID); err != nil {
-			log.Printf(
-				"[JobCreate] reservation consume failed user=%s video=%s reservation=%s err=%v",
-				userID,
-				job.VideoID,
-				reservationID,
-				err,
-			)
-			return nil, err
-		}
-		log.Printf(
-			"[JobCreate] reservation consumed user=%s video=%s reservation=%s",
-			userID,
-			job.VideoID,
-			reservationID,
-		)
-	}
-
 	created, err := s.jobRepo.Create(ctx, job)
 	if err != nil {
 		log.Printf(
@@ -178,6 +162,28 @@ func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *model
 			err,
 		)
 		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("create job: %v", err))
+	}
+	// Consume reservation after successful DB create; if consume fails, compensate by deleting the created job.
+	if reservationID != "" {
+		if err := s.consumeJobPostReservation(ctx, userID, reservationID); err != nil {
+			log.Printf(
+				"[JobCreate] reservation consume failed after create user=%s job=%s reservation=%s err=%v",
+				userID,
+				created.ID,
+				reservationID,
+				err,
+			)
+			if delErr := s.jobRepo.DeleteByID(ctx, created.ID); delErr != nil {
+				log.Printf("[JobCreate] compensation delete failed for job %s: %v", created.ID, delErr)
+			}
+			return nil, err
+		}
+		log.Printf(
+			"[JobCreate] reservation consumed user=%s video=%s reservation=%s",
+			userID,
+			job.VideoID,
+			reservationID,
+		)
 	}
 
 	s.publishJobEvent(ctx, kafka.JobEventPayload{
@@ -256,6 +262,12 @@ func (s *JobService) CancelJob(ctx context.Context, userID uuid.UUID, jobID uuid
 	if err := s.jobRepo.UpdateStatus(ctx, jobID, models.JobStatusCancelled); err != nil {
 		return errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("cancel job: %v", err))
 	}
+	// Safety net: if an order exists due to legacy/inconsistent state, close it.
+	if s.orderRepo != nil {
+		if err := s.orderRepo.CloseByJobID(ctx, jobID, models.OrderStatusCancelledByPoster); err != nil {
+			log.Printf("[Order] WARNING: failed to close order on cancel job %s: %v", jobID, err)
+		}
+	}
 
 	s.publishJobEvent(ctx, kafka.JobEventPayload{
 		Event:       kafka.EventCancelled,
@@ -308,6 +320,9 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 	}
 	if job.Status != models.JobStatusOpen {
 		return nil, nil, errutil.ErrJobClosed
+	}
+	if err := s.ensureLinkedVideoAvailable(ctx, job); err != nil {
+		return nil, nil, err
 	}
 
 	// 2. Can't bid on own job
@@ -433,7 +448,8 @@ func (s *JobService) WithdrawBid(ctx context.Context, userID uuid.UUID, bidID uu
 	}
 
 	if identityKey != "" {
-		if err := s.quotaRepo.DecrementUsed(ctx, identityKey, bid.CreatedAt); err != nil {
+		refundKey := fmt.Sprintf("bid_withdraw:%s", bid.ID)
+		if err := s.refundQuotaWithRetry(ctx, refundKey, identityKey, bid.CreatedAt); err != nil {
 			log.Printf("[Quota] WARNING: failed to refund quota for bid %s: %v", bidID, err)
 		}
 		s.invalidateQuotaCache(ctx, identityKey)
@@ -490,6 +506,9 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 	}
 	if job.Status != models.JobStatusOpen {
 		return nil, errutil.ErrJobClosed
+	}
+	if err := s.ensureLinkedVideoAvailable(ctx, job); err != nil {
+		return nil, err
 	}
 	// Idempotent: repeated accept on an already accepted bid should return success.
 	if bid.Status == models.BidStatusAccepted {
@@ -672,7 +691,8 @@ func (s *JobService) RejectBid(ctx context.Context, userID uuid.UUID, bidID uuid
 		log.Printf("[Quota] WARNING: failed to resolve bidder identity for quota refund (bid %s): %v", bidID, err)
 	}
 	if identityKey != "" {
-		if err := s.quotaRepo.DecrementUsed(ctx, identityKey, bid.CreatedAt); err != nil {
+		refundKey := fmt.Sprintf("bid_reject:%s", bid.ID)
+		if err := s.refundQuotaWithRetry(ctx, refundKey, identityKey, bid.CreatedAt); err != nil {
 			log.Printf("[Quota] WARNING: failed to refund quota for rejected bid %s: %v", bidID, err)
 		}
 		s.invalidateQuotaCache(ctx, identityKey)
@@ -721,6 +741,9 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 	if job.Status != models.JobStatusOpen {
 		return nil, nil, errutil.ErrJobClosed
 	}
+	if err := s.ensureLinkedVideoAvailable(ctx, job); err != nil {
+		return nil, nil, err
+	}
 	if bid.Status != models.BidStatusAccepted {
 		return nil, nil, errutil.ErrBidNotAccepted
 	}
@@ -758,13 +781,46 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 	if err := tx.SelectContext(
 		ctx,
 		&rejected,
-		`UPDATE bids SET status = 'rejected'
-		 WHERE job_id = $1 AND id != $2 AND status IN ('pending', 'accepted')
-		 RETURNING id, bidder_id, created_at`,
+		`WITH to_reject AS (
+			SELECT id, bidder_id, created_at, status
+			FROM bids
+			WHERE job_id = $1 AND id != $2 AND status IN ('pending', 'accepted')
+			FOR UPDATE
+		)
+		UPDATE bids b
+		SET status = 'rejected'
+		FROM to_reject t
+		WHERE b.id = t.id
+		RETURNING t.id, t.bidder_id, t.created_at, t.status`,
 		job.ID,
 		bidID,
 	); err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "auto-reject bids")
+	}
+	acceptedDemotions := acceptedDemotionsCount(rejected, true)
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET accepted_bid_count = GREATEST(0, accepted_bid_count - $2) WHERE id = $1`, job.ID, acceptedDemotions); err != nil {
+		return nil, nil, errutil.WrapError(errutil.ErrInternal, "decrement accepted bid count")
+	}
+	estimated := int64(0)
+	if job.EstimatedPrice.Valid {
+		estimated = job.EstimatedPrice.Int64
+	}
+	if _, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO job_orders (job_id, poster_id, worker_id, hired_bid_id, estimated_price, accepted_price, currency, status)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		 ON CONFLICT (job_id) DO UPDATE SET
+		 poster_id = EXCLUDED.poster_id,
+		 worker_id = EXCLUDED.worker_id,
+		 hired_bid_id = EXCLUDED.hired_bid_id,
+		 estimated_price = EXCLUDED.estimated_price,
+		 accepted_price = EXCLUDED.accepted_price,
+		 currency = EXCLUDED.currency,
+		 status = EXCLUDED.status,
+		 closed_at = NULL`,
+		job.ID, job.PosterID, bid.BidderID, bid.ID, estimated, bid.Amount, bid.Currency, models.OrderStatusActive,
+	); err != nil {
+		return nil, nil, errutil.WrapError(errutil.ErrInternal, "upsert order")
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -780,27 +836,6 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 	job.HiredBidID = uuid.NullUUID{UUID: bidID, Valid: true}
 	job.HiredUserID = uuid.NullUUID{UUID: bid.BidderID, Valid: true}
 	job.AcceptedPrice = sql.NullInt64{Int64: bid.Amount, Valid: true}
-
-	// Keep a dedicated order/contract row in sync with hire lifecycle.
-	if s.orderRepo != nil {
-		estimated := int64(0)
-		if job.EstimatedPrice.Valid {
-			estimated = job.EstimatedPrice.Int64
-		}
-		_, orderErr := s.orderRepo.UpsertActiveByJob(ctx, &models.JobOrder{
-			JobID:          job.ID,
-			PosterID:       job.PosterID,
-			WorkerID:       bid.BidderID,
-			HiredBidID:     bid.ID,
-			EstimatedPrice: estimated,
-			AcceptedPrice:  bid.Amount,
-			Currency:       bid.Currency,
-			Status:         models.OrderStatusActive,
-		})
-		if orderErr != nil {
-			log.Printf("[Order] WARNING: failed to upsert order for job %s: %v", job.ID, orderErr)
-		}
-	}
 
 	// 4. Send HIRE_CONFIRMATION smart message to the hired conversation
 	if bid.ConversationID.Valid {
@@ -901,7 +936,8 @@ func (s *JobService) refundRejectedBidderQuotas(ctx context.Context, rejected []
 			log.Printf("[Quota] WARNING: missing quota identity for bidder %s while refunding bid %s", r.BidderID, r.ID)
 			continue
 		}
-		if err := s.quotaRepo.DecrementUsed(ctx, identityKey, r.CreatedAt); err != nil {
+		refundKey := fmt.Sprintf("auto_reject:%s", r.ID)
+		if err := s.refundQuotaWithRetry(ctx, refundKey, identityKey, r.CreatedAt); err != nil {
 			log.Printf("[Quota] WARNING: failed to refund quota for bid %s: %v", r.ID, err)
 			continue
 		}
@@ -917,7 +953,8 @@ func (s *JobService) refundBidderQuota(ctx context.Context, info models.Rejected
 		log.Printf("[Quota] WARNING: failed to resolve identity for bid %s (bidder %s): %v", info.ID, info.BidderID, err)
 		return
 	}
-	if err := s.quotaRepo.DecrementUsed(ctx, identityKey, info.CreatedAt); err != nil {
+	refundKey := fmt.Sprintf("auto_reject:%s", info.ID)
+	if err := s.refundQuotaWithRetry(ctx, refundKey, identityKey, info.CreatedAt); err != nil {
 		log.Printf("[Quota] WARNING: failed to refund quota for bid %s: %v", info.ID, err)
 		return
 	}
@@ -937,22 +974,37 @@ func (s *JobService) CompleteJob(ctx context.Context, userID uuid.UUID, jobID uu
 	if job.Status != models.JobStatusHired {
 		return nil, errutil.ErrJobNotHired
 	}
+	if err := s.ensureLinkedVideoAvailable(ctx, job); err != nil {
+		return nil, err
+	}
 	// Only poster or hired worker can complete
 	if job.PosterID != userID && (!job.HiredUserID.Valid || job.HiredUserID.UUID != userID) {
 		return nil, errutil.ErrNotParticipant
 	}
 
-	if err := s.jobRepo.UpdateStatus(ctx, jobID, models.JobStatusCompleted); err != nil {
+	tx, err := s.bidRepo.BeginTx(ctx)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "begin complete tx")
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'completed', completed_at = NOW() WHERE id = $1 AND status = 'hired'`, jobID)
+	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "complete job")
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		return nil, errutil.ErrJobNotHired
+	}
+	if s.orderRepo != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE job_orders SET status = $2, closed_at = NOW(), updated_at = NOW() WHERE job_id = $1 AND status = $3`, jobID, models.OrderStatusCompleted, models.OrderStatusActive); err != nil {
+			return nil, errutil.WrapError(errutil.ErrInternal, "complete order")
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "commit complete tx")
 	}
 
 	job.Status = models.JobStatusCompleted
 	job.CompletedAt = sql.NullTime{Time: time.Now(), Valid: true}
-	if s.orderRepo != nil {
-		if err := s.orderRepo.CloseByJobID(ctx, jobID, models.OrderStatusCompleted); err != nil {
-			log.Printf("[Order] WARNING: failed to complete order for job %s: %v", jobID, err)
-		}
-	}
 
 	workerID := ""
 	if job.HiredUserID.Valid {
@@ -992,11 +1044,29 @@ func (s *JobService) CancelHiring(ctx context.Context, userID uuid.UUID, jobID u
 		newStatus = models.JobStatusOpen
 	}
 
-	if err := s.jobRepo.UpdateStatus(ctx, jobID, newStatus); err != nil {
-		return nil, false, errutil.WrapError(errutil.ErrInternal, "cancel hiring")
+	tx, err := s.bidRepo.BeginTx(ctx)
+	if err != nil {
+		return nil, false, errutil.WrapError(errutil.ErrInternal, "begin cancel hiring tx")
 	}
-	if err := s.jobRepo.ClearHired(ctx, jobID); err != nil {
+	defer tx.Rollback()
+	// Poster-cancelled hire should unhire the bid as well.
+	if job.HiredBidID.Valid {
+		if _, err := tx.ExecContext(ctx, `UPDATE bids SET status = 'rejected' WHERE id = $1 AND status = 'hired'`, job.HiredBidID.UUID); err != nil {
+			return nil, false, errutil.WrapError(errutil.ErrInternal, "reset hired bid status")
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs
+		SET status = $2, hired_bid_id = NULL, hired_user_id = NULL, accepted_price = NULL
+		WHERE id = $1 AND status = 'hired'`, jobID, newStatus); err != nil {
 		return nil, false, errutil.WrapError(errutil.ErrInternal, "clear job hired")
+	}
+	if s.orderRepo != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE job_orders SET status = $2, closed_at = NOW(), updated_at = NOW() WHERE job_id = $1 AND status = $3`, jobID, models.OrderStatusCancelledByPoster, models.OrderStatusActive); err != nil {
+			return nil, false, errutil.WrapError(errutil.ErrInternal, "close order for poster cancel")
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, errutil.WrapError(errutil.ErrInternal, "commit cancel hiring tx")
 	}
 
 	// Record cancellation penalty for the poster (Phase 6: penalty system)
@@ -1029,11 +1099,6 @@ func (s *JobService) CancelHiring(ctx context.Context, userID uuid.UUID, jobID u
 	job.HiredBidID = uuid.NullUUID{}
 	job.HiredUserID = uuid.NullUUID{}
 	job.AcceptedPrice = sql.NullInt64{}
-	if s.orderRepo != nil {
-		if err := s.orderRepo.CloseByJobID(ctx, jobID, models.OrderStatusCancelledByPoster); err != nil {
-			log.Printf("[Order] WARNING: failed to close order for poster cancel on job %s: %v", jobID, err)
-		}
-	}
 	log.Printf("[Job] Poster %s cancelled hiring on job %s (reopen=%v)", userID, jobID, reopenJob)
 	return job, reopenJob, nil
 }
@@ -1082,7 +1147,8 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 	if err != nil {
 		log.Printf("[Quota] WARNING: failed to resolve worker identity for quota refund (job %s): %v", jobID, err)
 	} else if identityKey != "" {
-		if err := s.quotaRepo.DecrementUsed(ctx, identityKey, bid.CreatedAt); err != nil {
+		refundKey := fmt.Sprintf("worker_cancel:%s", bid.ID)
+		if err := s.refundQuotaWithRetry(ctx, refundKey, identityKey, bid.CreatedAt); err != nil {
 			log.Printf("[Quota] WARNING: failed to refund quota for worker cancel (job %s): %v", jobID, err)
 		}
 		s.invalidateQuotaCache(ctx, identityKey)
@@ -1113,6 +1179,95 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 	})
 	log.Printf("[Job] Worker %s cancelled after hire on job %s; job reopened", userID, jobID)
 	return job, nil
+}
+
+// HandleVideoDeleted applies lifecycle policy when a linked video is deleted.
+func (s *JobService) HandleVideoDeleted(ctx context.Context, videoID, actorID uuid.UUID) error {
+	job, err := s.jobRepo.GetByVideoID(ctx, videoID)
+	if err != nil {
+		return errutil.WrapError(errutil.ErrInternal, "get job by video")
+	}
+	if job == nil {
+		return nil
+	}
+
+	switch job.Status {
+	case models.JobStatusCompleted, models.JobStatusCancelled, models.JobStatusExpired:
+		log.Printf("[Lifecycle] video.deleted keeps historical job=%s status=%s video=%s", job.ID, job.Status, videoID)
+		return nil
+	case models.JobStatusOpen:
+		tx, err := s.bidRepo.BeginTx(ctx)
+		if err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "begin delete-open tx")
+		}
+		defer tx.Rollback()
+		var rejected []models.RejectedBidInfo
+		if err := tx.SelectContext(ctx, &rejected, `WITH to_reject AS (
+			SELECT id, bidder_id, created_at, status
+			FROM bids
+			WHERE job_id = $1 AND status IN ('pending', 'accepted')
+			FOR UPDATE
+		)
+		UPDATE bids b
+		SET status = 'rejected'
+		FROM to_reject t
+		WHERE b.id = t.id
+		RETURNING t.id, t.bidder_id, t.created_at, t.status`, job.ID); err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "reject bids on video delete")
+		}
+		acceptedDemotions := acceptedDemotionsCount(rejected, false)
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'cancelled', accepted_bid_count = GREATEST(0, accepted_bid_count - $2), cancelled_at = NOW() WHERE id = $1 AND status = 'open'`, job.ID, acceptedDemotions); err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "cancel open job on video delete")
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE job_orders SET status = $2, closed_at = NOW(), updated_at = NOW() WHERE job_id = $1 AND status = $3`, job.ID, models.OrderStatusCancelledByPoster, models.OrderStatusActive); err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "close order on video delete")
+		}
+		if err := tx.Commit(); err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "commit delete-open tx")
+		}
+		go s.refundRejectedBidderQuotas(context.Background(), rejected)
+	case models.JobStatusHired:
+		tx, err := s.bidRepo.BeginTx(ctx)
+		if err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "begin delete-hired tx")
+		}
+		defer tx.Rollback()
+		// Non-hired bids are refunded; hired bid is transitioned out of hired without refund.
+		var rejected []models.RejectedBidInfo
+		if err := tx.SelectContext(ctx, &rejected, `WITH to_reject AS (
+			SELECT id, bidder_id, created_at, status
+			FROM bids
+			WHERE job_id = $1 AND status IN ('pending', 'accepted')
+			FOR UPDATE
+		)
+		UPDATE bids b
+		SET status = 'rejected'
+		FROM to_reject t
+		WHERE b.id = t.id
+		RETURNING t.id, t.bidder_id, t.created_at, t.status`, job.ID); err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "reject non-hired bids on delete")
+		}
+		if job.HiredBidID.Valid {
+			if _, err := tx.ExecContext(ctx, `UPDATE bids SET status = 'rejected' WHERE id = $1 AND status = 'hired'`, job.HiredBidID.UUID); err != nil {
+				return errutil.WrapError(errutil.ErrInternal, "clear hired bid on delete")
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'cancelled', hired_bid_id = NULL, hired_user_id = NULL, accepted_price = NULL, accepted_bid_count = 0, cancelled_at = NOW() WHERE id = $1 AND status = 'hired'`, job.ID); err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "cancel hired job on delete")
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE job_orders SET status = $2, closed_at = NOW(), updated_at = NOW() WHERE job_id = $1 AND status = $3`, job.ID, models.OrderStatusCancelledByPoster, models.OrderStatusActive); err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "close active order on delete")
+		}
+		if err := tx.Commit(); err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "commit delete-hired tx")
+		}
+		go s.refundRejectedBidderQuotas(context.Background(), rejected)
+	default:
+		return nil
+	}
+
+	log.Printf("[Lifecycle] handled video.deleted job=%s video=%s status_before=%s actor=%s", job.ID, videoID, job.Status, actorID)
+	return nil
 }
 
 // ==================== QUOTA ====================
@@ -1554,6 +1709,33 @@ func (s *JobService) BatchGetJobsByVideoIDs(ctx context.Context, videoIDs []uuid
 	return s.jobRepo.BatchGetByVideoIDs(ctx, videoIDs)
 }
 
+func (s *JobService) ensureLinkedVideoAvailable(ctx context.Context, job *models.Job) error {
+	if s.videoClient == nil || job == nil || job.VideoID == uuid.Nil {
+		return nil
+	}
+	ok, err := s.videoClient.IsVideoAvailable(ctx, job.VideoID)
+	if err != nil {
+		return errutil.WrapError(errutil.ErrUnavailable, "verify linked video")
+	}
+	if !ok {
+		return errutil.ErrNotFound
+	}
+	return nil
+}
+
+func acceptedDemotionsCount(rejected []models.RejectedBidInfo, includeSelected bool) int {
+	out := 0
+	if includeSelected {
+		out = 1
+	}
+	for _, r := range rejected {
+		if r.Status == models.BidStatusAccepted {
+			out++
+		}
+	}
+	return out
+}
+
 // BatchGetBidStatesByBidder retrieves bid IDs by job for a bidder (internal).
 func (s *JobService) BatchGetBidStatesByBidder(ctx context.Context, jobIDs []uuid.UUID, bidderID uuid.UUID) (map[uuid.UUID]uuid.UUID, error) {
 	return s.bidRepo.BatchGetBidIDByJobsAndBidder(ctx, jobIDs, bidderID)
@@ -1574,6 +1756,18 @@ func (s *JobService) GetJobOrder(ctx context.Context, jobID uuid.UUID) (*models.
 	return order, nil
 }
 
+// GetJobOrderForUser fetches a job order and enforces participant access.
+func (s *JobService) GetJobOrderForUser(ctx context.Context, userID, jobID uuid.UUID) (*models.JobOrder, error) {
+	order, err := s.GetJobOrder(ctx, jobID)
+	if err != nil {
+		return nil, err
+	}
+	if order.PosterID != userID && order.WorkerID != userID {
+		return nil, errutil.ErrNotParticipant
+	}
+	return order, nil
+}
+
 // ListMyOrders fetches orders where user is poster or worker.
 func (s *JobService) ListMyOrders(ctx context.Context, userID uuid.UUID, status string, page, pageSize int) ([]*models.JobOrder, int64, error) {
 	if s.orderRepo == nil {
@@ -1585,8 +1779,46 @@ func (s *JobService) ListMyOrders(ctx context.Context, userID uuid.UUID, status 
 // ==================== HELPERS ====================
 
 func (s *JobService) invalidateQuotaCache(ctx context.Context, identityKey string) {
+	if s.redisClient == nil {
+		return
+	}
 	key := fmt.Sprintf("%s:quota:%s", s.cfg.Redis.KeyPrefix, identityKey)
 	s.redisClient.Del(ctx, key)
+}
+
+func (s *JobService) refundQuotaWithRetry(ctx context.Context, refundKey, identityKey string, consumedAt time.Time) error {
+	if identityKey == "" {
+		return nil
+	}
+	marker := fmt.Sprintf("%s:quota:refund:%s", s.cfg.Redis.KeyPrefix, refundKey)
+	shouldRun := true
+	if s.redisClient != nil {
+		ok, err := s.redisClient.SetNX(ctx, marker, "1", 7*24*time.Hour).Result()
+		if err != nil {
+			log.Printf("[Quota] WARNING: refund marker set failed key=%s err=%v", marker, err)
+		} else {
+			shouldRun = ok
+		}
+	}
+	if !shouldRun {
+		return nil
+	}
+
+	var lastErr error
+	backoff := 200 * time.Millisecond
+	for attempt := 1; attempt <= 3; attempt++ {
+		if err := s.quotaRepo.DecrementUsed(ctx, identityKey, consumedAt); err == nil {
+			return nil
+		} else {
+			lastErr = err
+		}
+		time.Sleep(backoff)
+		backoff *= 2
+	}
+	if s.redisClient != nil {
+		_ = s.redisClient.Del(ctx, marker).Err()
+	}
+	return lastErr
 }
 
 func (s *JobService) resolveQuotaIdentity(ctx context.Context, userID uuid.UUID) (string, error) {
@@ -1700,7 +1932,7 @@ func (s *JobService) validateJobForWrite(job *models.Job) error {
 		normalizedTags = append(normalizedTags, tag)
 	}
 	job.Tags = normalizedTags
-	if job.EstimatedPrice.Valid && job.EstimatedPrice.Int64 <= 0 {
+	if !job.EstimatedPrice.Valid || job.EstimatedPrice.Int64 <= 0 {
 		return errutil.ErrInvalidInput
 	}
 	if job.AcceptedPrice.Valid && job.AcceptedPrice.Int64 <= 0 {

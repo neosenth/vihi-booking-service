@@ -18,6 +18,7 @@ type Config struct {
 	Job         JobConfig
 	UserService UserServiceConfig
 	ChatService ChatServiceConfig
+	VideoService VideoServiceConfig
 }
 
 // ServiceConfig holds server settings
@@ -78,13 +79,15 @@ type RedisConfig struct {
 
 // KafkaConfig holds Kafka settings
 type KafkaConfig struct {
-	Brokers []string
-	Topics  KafkaTopics
+	Brokers       []string
+	ConsumerGroup string
+	Topics        KafkaTopics
 }
 
 // KafkaTopics defines the topics to produce to
 type KafkaTopics struct {
-	JobEvents string
+	JobEvents         string
+	VideoLifecycleRaw string
 }
 
 // JobConfig holds job-specific settings
@@ -108,6 +111,11 @@ type UserServiceConfig struct {
 
 // ChatServiceConfig holds the chat service connection settings
 type ChatServiceConfig struct {
+	BaseURL string
+}
+
+// VideoServiceConfig holds the video service connection settings.
+type VideoServiceConfig struct {
 	BaseURL string
 }
 
@@ -155,9 +163,11 @@ func Load() (*Config, error) {
 			UploadExpiry:    getEnvAsDurationOrDefault("S3_UPLOAD_EXPIRY", 24*time.Hour),
 		},
 		Kafka: KafkaConfig{
-			Brokers: getEnvAsSlice("KAFKA_BROKERS", []string{}, ","),
+			Brokers:       getEnvAsSlice("KAFKA_BROKERS", []string{}, ","),
+			ConsumerGroup: getEnvOrDefault("KAFKA_CONSUMER_GROUP", "vihi-job-service"),
 			Topics: KafkaTopics{
-				JobEvents: getEnvOrDefault("KAFKA_TOPIC_JOB_EVENTS", "vihi.job.events.v1"),
+				JobEvents:         getEnvOrDefault("KAFKA_TOPIC_JOB_EVENTS", "vihi.job.events.v1"),
+				VideoLifecycleRaw: getEnvOrDefault("KAFKA_TOPIC_VIDEO_LIFECYCLE", "vihi.video.events.v1"),
 			},
 		},
 		Job: JobConfig{
@@ -177,6 +187,9 @@ func Load() (*Config, error) {
 		},
 		ChatService: ChatServiceConfig{
 			BaseURL: getEnvOrDefault("CHAT_SERVICE_BASE_URL", "http://vihi-chat-service:8005"),
+		},
+		VideoService: VideoServiceConfig{
+			BaseURL: getEnvOrDefault("VIDEO_SERVICE_BASE_URL", "http://vihi-video-service:8008"),
 		},
 	}
 

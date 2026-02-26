@@ -162,7 +162,7 @@ func (r *BidRepository) RejectAllPendingAndAccepted(ctx context.Context, jobID u
 	query := `
 		UPDATE bids SET status = 'rejected'
 		WHERE job_id = $1 AND id != $2 AND status IN ('pending', 'accepted')
-		RETURNING id, bidder_id, created_at`
+		RETURNING id, bidder_id, created_at, status`
 
 	var rejected []models.RejectedBidInfo
 	if err := r.db.SelectContext(ctx, &rejected, query, jobID, exceptBidID); err != nil {

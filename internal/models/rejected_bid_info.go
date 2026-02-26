@@ -12,4 +12,5 @@ type RejectedBidInfo struct {
 	ID        uuid.UUID `db:"id"`
 	BidderID  uuid.UUID `db:"bidder_id"`
 	CreatedAt time.Time `db:"created_at"`
+	Status    string    `db:"status"`
 }

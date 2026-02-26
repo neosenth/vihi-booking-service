@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect"
 	"connectrpc.com/grpcreflect"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/client"
+	"git.xsenth.com/neosenth/vihi-job-service/internal/consumer"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/config"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/handler"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/middleware"
@@ -75,6 +76,10 @@ func main() {
 	chatClient := client.NewChatClient(cfg.ChatService.BaseURL, 5*time.Second)
 	log.Printf("Chat service client initialized: %s", cfg.ChatService.BaseURL)
 
+	// Initialize video client (for linked video availability checks)
+	videoClient := client.NewVideoClient(cfg.VideoService.BaseURL, 5*time.Second)
+	log.Printf("Video service client initialized: %s", cfg.VideoService.BaseURL)
+
 	// Initialize S3 client (for direct review-media uploads)
 	s3Client, err := s3storage.NewClient(s3storage.ClientConfig{
 		Endpoint:        cfg.S3.Endpoint,
@@ -115,6 +120,7 @@ func main() {
 		cancellationRepo,
 		userClient,
 		chatClient,
+		videoClient,
 		s3Client,
 		redisClient,
 		jobProducer,
@@ -124,6 +130,15 @@ func main() {
 	// Initialize handlers
 	jobHandler := handler.NewJobHandler(jobService)
 	internalHandler := handler.NewInternalJobHandler(jobService)
+
+	var eventsConsumer *consumer.EventsConsumer
+	if len(cfg.Kafka.Brokers) > 0 && cfg.Kafka.Topics.VideoLifecycleRaw != "" {
+		eventsConsumer = consumer.NewEventsConsumer(&cfg.Kafka, jobService)
+		eventsConsumer.Start()
+		log.Printf("Video lifecycle consumer started: topic=%s group=%s", cfg.Kafka.Topics.VideoLifecycleRaw, cfg.Kafka.ConsumerGroup)
+	} else {
+		log.Printf("Video lifecycle consumer disabled (brokers=%d topic=%q)", len(cfg.Kafka.Brokers), cfg.Kafka.Topics.VideoLifecycleRaw)
+	}
 
 	// Create interceptors
 	interceptors := connect.WithInterceptors(
@@ -205,6 +220,11 @@ func main() {
 
 	log.Println("Shutting down server...")
 	cronCancel() // stop expiry cron
+	if eventsConsumer != nil {
+		if err := eventsConsumer.Stop(); err != nil {
+			log.Printf("Video lifecycle consumer stop failed: %v", err)
+		}
+	}
 
 	// Graceful shutdown with timeout
 	ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)

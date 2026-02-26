@@ -204,6 +204,22 @@ func (r *JobRepository) ClearHired(ctx context.Context, jobID uuid.UUID) error {
 	return nil
 }
 
+// ClearHiredWithStatus clears hired state and sets the explicit target status.
+func (r *JobRepository) ClearHiredWithStatus(ctx context.Context, jobID uuid.UUID, status string) error {
+	query := `UPDATE jobs
+		SET status = $2, hired_bid_id = NULL, hired_user_id = NULL, accepted_price = NULL
+		WHERE id = $1 AND status = 'hired'`
+	result, err := r.db.ExecContext(ctx, query, jobID, status)
+	if err != nil {
+		return fmt.Errorf("clear job hired with status: %w", err)
+	}
+	rows, _ := result.RowsAffected()
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 // ExpireJobsWithDeadlineBefore sets status to expired for all open jobs with deadline < before.
 // Returns the number of jobs expired. Bid quota is not refunded on expiry (per product spec).
 func (r *JobRepository) ExpireJobsWithDeadlineBefore(ctx context.Context, before time.Time) (int64, error) {
@@ -225,6 +241,24 @@ func (r *JobRepository) IncrementBidCount(ctx context.Context, jobID uuid.UUID) 
 func (r *JobRepository) IncrementAcceptedBidCount(ctx context.Context, jobID uuid.UUID) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE jobs SET accepted_bid_count = accepted_bid_count + 1 WHERE id = $1`, jobID)
 	return err
+}
+
+// DecrementAcceptedBidCountBy decrements accepted_bid_count by count, floored at 0.
+func (r *JobRepository) DecrementAcceptedBidCountBy(ctx context.Context, jobID uuid.UUID, count int) error {
+	if count <= 0 {
+		return nil
+	}
+	_, err := r.db.ExecContext(ctx, `UPDATE jobs SET accepted_bid_count = GREATEST(0, accepted_bid_count - $2) WHERE id = $1`, jobID, count)
+	return err
+}
+
+// DeleteByID hard-deletes a job row. Intended for compensating create failures.
+func (r *JobRepository) DeleteByID(ctx context.Context, id uuid.UUID) error {
+	_, err := r.db.ExecContext(ctx, `DELETE FROM jobs WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete job: %w", err)
+	}
+	return nil
 }
 
 // ListByPosterID lists jobs for a poster with optional status filter
