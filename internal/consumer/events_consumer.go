@@ -3,14 +3,14 @@ package consumer
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log"
+	"strings"
 	"time"
 
 	"git.xsenth.com/neosenth/vihi-job-service/internal/config"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/service"
 	"github.com/google/uuid"
-	"github.com/segmentio/kafka-go"
+	"github.com/nats-io/nats.go"
 )
 
 type cloudEventEnvelope struct {
@@ -24,32 +24,70 @@ type videoDeletedEvent struct {
 }
 
 type EventsConsumer struct {
-	reader     *kafka.Reader
+	nc         *nats.Conn
+	sub        *nats.Subscription
 	jobService *service.JobService
 	stopChan   chan struct{}
 }
 
-func NewEventsConsumer(cfg *config.KafkaConfig, jobService *service.JobService) *EventsConsumer {
+func NewEventsConsumer(cfg *config.NATSConfig, jobService *service.JobService) *EventsConsumer {
+	c := &EventsConsumer{
+		jobService: jobService,
+		stopChan:   make(chan struct{}),
+	}
+	if len(cfg.Servers) == 0 || strings.TrimSpace(strings.Join(cfg.Servers, ",")) == "" || strings.TrimSpace(cfg.AuthToken) == "" {
+		return c
+	}
+	nc, err := nats.Connect(strings.Join(cfg.Servers, ","), nats.Token(cfg.AuthToken), nats.Name("vihi-job-service-consumer"))
+	if err != nil {
+		log.Printf("[JobConsumer] connect NATS failed: %v", err)
+		return c
+	}
+	js, err := nc.JetStream()
+	if err != nil {
+		log.Printf("[JobConsumer] create JetStream context failed: %v", err)
+		nc.Close()
+		return c
+	}
+	durable := deriveDurableName(cfg.Durable, cfg.Subjects.VideoLifecycleRaw)
+	sub, err := js.PullSubscribe(
+		cfg.Subjects.VideoLifecycleRaw,
+		durable,
+		nats.BindStream("VIDEO_EVENTS"),
+		nats.ManualAck(),
+		nats.AckExplicit(),
+		nats.AckWait(30*time.Second),
+		nats.MaxDeliver(5),
+	)
+	if err != nil {
+		log.Printf("[JobConsumer] pull subscribe failed: %v", err)
+		nc.Close()
+		return c
+	}
 	return &EventsConsumer{
-		reader: kafka.NewReader(kafka.ReaderConfig{
-			Brokers:        cfg.Brokers,
-			GroupID:        cfg.ConsumerGroup,
-			Topic:          cfg.Topics.VideoLifecycleRaw,
-			CommitInterval: time.Second,
-			StartOffset:    kafka.FirstOffset,
-		}),
+		nc:         nc,
+		sub:        sub,
 		jobService: jobService,
 		stopChan:   make(chan struct{}),
 	}
 }
 
 func (c *EventsConsumer) Start() {
+	if c.sub == nil {
+		return
+	}
 	go c.consumeLoop()
 }
 
 func (c *EventsConsumer) Stop() error {
 	close(c.stopChan)
-	return c.reader.Close()
+	if c.sub != nil {
+		_ = c.sub.Drain()
+	}
+	if c.nc != nil {
+		c.nc.Close()
+	}
+	return nil
 }
 
 func (c *EventsConsumer) consumeLoop() {
@@ -58,11 +96,9 @@ func (c *EventsConsumer) consumeLoop() {
 		case <-c.stopChan:
 			return
 		default:
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			msg, err := c.reader.FetchMessage(ctx)
-			cancel()
+			msgs, err := c.sub.Fetch(1, nats.MaxWait(2*time.Second))
 			if err != nil {
-				if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				if err == nats.ErrTimeout || err == context.DeadlineExceeded || err == context.Canceled {
 					continue
 				}
 				log.Printf("[JobConsumer] fetch message error: %v", err)
@@ -70,15 +106,30 @@ func (c *EventsConsumer) consumeLoop() {
 				continue
 			}
 
-			if err := c.handleCloudEvent(context.Background(), msg.Value); err != nil {
-				log.Printf("[JobConsumer] event handling error (will retry): %v", err)
-				time.Sleep(500 * time.Millisecond)
-				continue
-			}
-			if err := c.reader.CommitMessages(context.Background(), msg); err != nil {
-				log.Printf("[JobConsumer] commit error: %v", err)
+			for _, msg := range msgs {
+				if err := c.handleCloudEvent(context.Background(), msg.Data); err != nil {
+					log.Printf("[JobConsumer] event handling error (will retry): %v", err)
+					time.Sleep(500 * time.Millisecond)
+					continue
+				}
+				if err := msg.Ack(); err != nil {
+					log.Printf("[JobConsumer] ack error: %v", err)
+				}
 			}
 		}
+	}
+}
+
+func deriveDurableName(base, subject string) string {
+	switch subject {
+	case "vihi.user.events.v1":
+		return base + "-user"
+	case "vihi.chat.events.v1":
+		return base + "-chat"
+	case "vihi.job.events.v1":
+		return base + "-job"
+	default:
+		return base
 	}
 }
 

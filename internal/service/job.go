@@ -17,7 +17,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-job-service/pkg/errutil"
-	"git.xsenth.com/neosenth/vihi-job-service/pkg/kafka"
+	natspkg "git.xsenth.com/neosenth/vihi-job-service/pkg/nats"
 	s3storage "git.xsenth.com/neosenth/vihi-job-service/pkg/s3"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
@@ -49,7 +49,7 @@ type JobService struct {
 	videoClient      *client.VideoClient
 	s3Client         *s3storage.Client
 	redisClient      *redis.Client
-	jobProducer      *kafka.Producer
+	jobProducer      *natspkg.Producer
 	cfg              *config.Config
 }
 
@@ -67,7 +67,7 @@ func NewJobService(
 	videoClient *client.VideoClient,
 	s3Client *s3storage.Client,
 	redisClient *redis.Client,
-	jobProducer *kafka.Producer,
+	jobProducer *natspkg.Producer,
 	cfg *config.Config,
 ) *JobService {
 	return &JobService{
@@ -88,12 +88,12 @@ func NewJobService(
 	}
 }
 
-// publishJobEvent sends a job event to Kafka (best-effort, non-blocking)
-func (s *JobService) publishJobEvent(ctx context.Context, payload kafka.JobEventPayload) {
+// publishJobEvent sends a job event to NATS (best-effort, non-blocking)
+func (s *JobService) publishJobEvent(ctx context.Context, payload natspkg.JobEventPayload) {
 	if s.jobProducer == nil {
 		return
 	}
-	go func(p kafka.JobEventPayload) {
+	go func(p natspkg.JobEventPayload) {
 		if p.ActorID != "" && p.ActorUsername == "" && p.ActorAvatarURL == "" && s.userClient != nil {
 			if actorID, err := uuid.Parse(p.ActorID); err == nil && actorID != uuid.Nil {
 				lookupCtx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
@@ -186,8 +186,8 @@ func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *model
 		)
 	}
 
-	s.publishJobEvent(ctx, kafka.JobEventPayload{
-		Event:    kafka.EventCreated,
+	s.publishJobEvent(ctx, natspkg.JobEventPayload{
+		Event:    natspkg.EventCreated,
 		JobID:    created.ID.String(),
 		PosterID: created.PosterID.String(),
 		JobTitle: created.Title,
@@ -234,8 +234,8 @@ func (s *JobService) UpdateJob(ctx context.Context, userID uuid.UUID, job *model
 	if updated == nil {
 		return nil, errutil.ErrJobClosed
 	}
-	s.publishJobEvent(ctx, kafka.JobEventPayload{
-		Event:    kafka.EventUpdated,
+	s.publishJobEvent(ctx, natspkg.JobEventPayload{
+		Event:    natspkg.EventUpdated,
 		JobID:    updated.ID.String(),
 		PosterID: updated.PosterID.String(),
 		JobTitle: updated.Title,
@@ -269,8 +269,8 @@ func (s *JobService) CancelJob(ctx context.Context, userID uuid.UUID, jobID uuid
 		}
 	}
 
-	s.publishJobEvent(ctx, kafka.JobEventPayload{
-		Event:       kafka.EventCancelled,
+	s.publishJobEvent(ctx, natspkg.JobEventPayload{
+		Event:       natspkg.EventCancelled,
 		JobID:       job.ID.String(),
 		PosterID:    job.PosterID.String(),
 		JobTitle:    job.Title,
@@ -408,8 +408,8 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 	}
 
 	log.Printf("[Bid] User %s placed bid %s on job %s (amount=%d)", userID, created.ID, bid.JobID, bid.Amount)
-	s.publishJobEvent(ctx, kafka.JobEventPayload{
-		Event:    kafka.EventBidPlaced,
+	s.publishJobEvent(ctx, natspkg.JobEventPayload{
+		Event:    natspkg.EventBidPlaced,
 		JobID:    job.ID.String(),
 		BidID:    created.ID.String(),
 		ActorID:  userID.String(),
@@ -583,8 +583,8 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 
 	bid.Status = models.BidStatusAccepted
 	log.Printf("[Bid] Poster %s accepted bid %s on job %s (conversation=%s)", userID, bidID, job.ID, conversationID)
-	s.publishJobEvent(ctx, kafka.JobEventPayload{
-		Event:          kafka.EventBidAccepted,
+	s.publishJobEvent(ctx, natspkg.JobEventPayload{
+		Event:          natspkg.EventBidAccepted,
 		JobID:          job.ID.String(),
 		BidID:          bid.ID.String(),
 		ConversationID: conversationID,
@@ -699,8 +699,8 @@ func (s *JobService) RejectBid(ctx context.Context, userID uuid.UUID, bidID uuid
 	}
 
 	log.Printf("[Bid] Poster %s rejected bid %s", userID, bidID)
-	s.publishJobEvent(ctx, kafka.JobEventPayload{
-		Event:         kafka.EventBidRejected,
+	s.publishJobEvent(ctx, natspkg.JobEventPayload{
+		Event:         natspkg.EventBidRejected,
 		JobID:         job.ID.String(),
 		BidID:         bid.ID.String(),
 		ActorID:       userID.String(),
@@ -846,8 +846,8 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 	for _, r := range rejected {
 		rejectedIDs = append(rejectedIDs, r.BidderID.String())
 	}
-	s.publishJobEvent(ctx, kafka.JobEventPayload{
-		Event:             kafka.EventHired,
+	s.publishJobEvent(ctx, natspkg.JobEventPayload{
+		Event:             natspkg.EventHired,
 		JobID:             job.ID.String(),
 		BidID:             bid.ID.String(),
 		PosterID:          job.PosterID.String(),
@@ -1010,8 +1010,8 @@ func (s *JobService) CompleteJob(ctx context.Context, userID uuid.UUID, jobID uu
 	if job.HiredUserID.Valid {
 		workerID = job.HiredUserID.UUID.String()
 	}
-	s.publishJobEvent(ctx, kafka.JobEventPayload{
-		Event:    kafka.EventCompleted,
+	s.publishJobEvent(ctx, natspkg.JobEventPayload{
+		Event:    natspkg.EventCompleted,
 		JobID:    job.ID.String(),
 		PosterID: job.PosterID.String(),
 		WorkerID: workerID,
@@ -1086,8 +1086,8 @@ func (s *JobService) CancelHiring(ctx context.Context, userID uuid.UUID, jobID u
 	if job.HiredUserID.Valid {
 		workerID = job.HiredUserID.UUID.String()
 	}
-	s.publishJobEvent(ctx, kafka.JobEventPayload{
-		Event:       kafka.EventCancelled,
+	s.publishJobEvent(ctx, natspkg.JobEventPayload{
+		Event:       natspkg.EventCancelled,
 		JobID:       job.ID.String(),
 		PosterID:    job.PosterID.String(),
 		WorkerID:    workerID,
@@ -1169,8 +1169,8 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 	if err != nil || job == nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "get job after clear hired")
 	}
-	s.publishJobEvent(ctx, kafka.JobEventPayload{
-		Event:       kafka.EventCancelled,
+	s.publishJobEvent(ctx, natspkg.JobEventPayload{
+		Event:       natspkg.EventCancelled,
 		JobID:       jobID.String(),
 		PosterID:    job.PosterID.String(),
 		WorkerID:    userID.String(),

@@ -19,7 +19,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-job-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/service"
-	"git.xsenth.com/neosenth/vihi-job-service/pkg/kafka"
+	natspkg "git.xsenth.com/neosenth/vihi-job-service/pkg/nats"
 	s3storage "git.xsenth.com/neosenth/vihi-job-service/pkg/s3"
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
@@ -95,18 +95,18 @@ func main() {
 		log.Fatalf("Failed to initialize S3 client: %v", err)
 	}
 
-	// Optional Kafka producer for job events (notifications)
-	var jobProducer *kafka.Producer
-	if len(cfg.Kafka.Brokers) > 0 && cfg.Kafka.Topics.JobEvents != "" {
+	// Optional NATS producer for job events (notifications)
+	var jobProducer *natspkg.Producer
+	if len(cfg.NATS.Servers) > 0 && cfg.NATS.Subjects.JobEvents != "" {
 		var err error
-		jobProducer, err = kafka.NewProducer(cfg.Kafka.Brokers, cfg.Kafka.Topics.JobEvents)
+		jobProducer, err = natspkg.NewProducer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.Subjects.JobEvents)
 		if err != nil {
-			log.Fatalf("Failed to create job events Kafka producer: %v", err)
+			log.Fatalf("Failed to create job events NATS producer: %v", err)
 		}
 		defer jobProducer.Close()
-		log.Printf("Job events Kafka producer initialized: topic=%s", cfg.Kafka.Topics.JobEvents)
+		log.Printf("Job events NATS producer initialized: subject=%s", cfg.NATS.Subjects.JobEvents)
 	} else {
-		log.Println("Kafka not configured; job event notifications disabled")
+		log.Println("NATS not configured; job event notifications disabled")
 	}
 
 	// Initialize service
@@ -132,12 +132,12 @@ func main() {
 	internalHandler := handler.NewInternalJobHandler(jobService)
 
 	var eventsConsumer *consumer.EventsConsumer
-	if len(cfg.Kafka.Brokers) > 0 && cfg.Kafka.Topics.VideoLifecycleRaw != "" {
-		eventsConsumer = consumer.NewEventsConsumer(&cfg.Kafka, jobService)
+	if len(cfg.NATS.Servers) > 0 && cfg.NATS.Subjects.VideoLifecycleRaw != "" {
+		eventsConsumer = consumer.NewEventsConsumer(&cfg.NATS, jobService)
 		eventsConsumer.Start()
-		log.Printf("Video lifecycle consumer started: topic=%s group=%s", cfg.Kafka.Topics.VideoLifecycleRaw, cfg.Kafka.ConsumerGroup)
+		log.Printf("Video lifecycle consumer started: subject=%s durable=%s", cfg.NATS.Subjects.VideoLifecycleRaw, cfg.NATS.Durable)
 	} else {
-		log.Printf("Video lifecycle consumer disabled (brokers=%d topic=%q)", len(cfg.Kafka.Brokers), cfg.Kafka.Topics.VideoLifecycleRaw)
+		log.Printf("Video lifecycle consumer disabled (servers=%d subject=%q)", len(cfg.NATS.Servers), cfg.NATS.Subjects.VideoLifecycleRaw)
 	}
 
 	// Create interceptors

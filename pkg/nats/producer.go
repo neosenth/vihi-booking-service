@@ -1,13 +1,13 @@
-package kafka
+package nats
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
 	"log"
-	"time"
+	"strings"
 
-	"github.com/segmentio/kafka-go"
+	"github.com/nats-io/nats.go"
 )
 
 // Event types for vihi.job.events.v1 (consumed by notification-service)
@@ -44,51 +44,68 @@ type JobEventPayload struct {
 	CancelledBy       string   `json:"cancelled_by"`
 }
 
-// Producer publishes job events to Kafka for notification (and future feed) consumers
+// Producer publishes job events to NATS for notification (and future feed) consumers
 type Producer struct {
-	writer *kafka.Writer
-	topic  string
+	nc    *nats.Conn
+	js    nats.JetStreamContext
+	subject string
 }
 
-// NewProducer creates a Kafka producer for job events
-func NewProducer(brokers []string, topic string) (*Producer, error) {
-	if len(brokers) == 0 || topic == "" {
-		return nil, fmt.Errorf("kafka brokers and topic required")
+// NewProducer creates a NATS producer for job events
+func NewProducer(servers []string, authToken, subject string) (*Producer, error) {
+	if len(servers) == 0 || subject == "" {
+		return nil, fmt.Errorf("NATS server URL and subject required")
+	}
+	natsServers := strings.Join(servers, ",")
+	if natsServers == "" {
+		return nil, fmt.Errorf("NATS server URL is empty")
+	}
+	if strings.TrimSpace(authToken) == "" {
+		return nil, fmt.Errorf("NATS auth token is empty")
+	}
+	nc, err := nats.Connect(natsServers, nats.Token(authToken), nats.Name("vihi-job-service-producer"))
+	if err != nil {
+		return nil, fmt.Errorf("connect NATS: %w", err)
+	}
+	js, err := nc.JetStream()
+	if err != nil {
+		nc.Close()
+		return nil, fmt.Errorf("create JetStream context: %w", err)
 	}
 	return &Producer{
-		writer: &kafka.Writer{
-			Addr:         kafka.TCP(brokers...),
-			Topic:        topic,
-			Balancer:     &kafka.LeastBytes{},
-			BatchTimeout: 10 * time.Millisecond,
-		},
-		topic: topic,
+		nc:    nc,
+		js:    js,
+		subject: subject,
 	}, nil
 }
 
-// Publish sends a job event to Kafka. Failures are logged but not returned (best-effort).
+// Publish sends a job event to NATS. Failures are logged but not returned (best-effort).
 func (p *Producer) Publish(ctx context.Context, payload JobEventPayload) {
-	if p == nil || p.writer == nil {
+	if p == nil || p.js == nil {
 		return
 	}
 	value, err := json.Marshal(payload)
 	if err != nil {
-		log.Printf("[job-kafka] marshal event %s: %v", payload.Event, err)
+		log.Printf("[job-nats] marshal event %s: %v", payload.Event, err)
 		return
 	}
-	msg := kafka.Message{
-		Key:   []byte(payload.JobID),
-		Value: value,
+	natsMsg := &nats.Msg{
+		Subject: p.subject,
+		Data:    value,
+		Header: nats.Header{
+			"X-Message-Key": []string{payload.JobID},
+		},
 	}
-	if err := p.writer.WriteMessages(ctx, msg); err != nil {
-		log.Printf("[job-kafka] publish %s job_id=%s: %v", payload.Event, payload.JobID, err)
+	if _, err := p.js.PublishMsg(natsMsg, nats.Context(ctx)); err != nil {
+		log.Printf("[job-nats] publish %s job_id=%s: %v", payload.Event, payload.JobID, err)
 	}
 }
 
-// Close closes the Kafka writer
+// Close closes the NATS connection
 func (p *Producer) Close() error {
-	if p == nil || p.writer == nil {
+	if p == nil || p.nc == nil {
 		return nil
 	}
-	return p.writer.Close()
+	p.nc.Close()
+	return nil
 }

@@ -14,7 +14,7 @@ type Config struct {
 	Database    DatabaseConfig
 	Redis       RedisConfig
 	S3          S3Config
-	Kafka       KafkaConfig
+	NATS        NATSConfig
 	Job         JobConfig
 	UserService UserServiceConfig
 	ChatService ChatServiceConfig
@@ -77,15 +77,16 @@ type RedisConfig struct {
 	MinIdleConns     int
 }
 
-// KafkaConfig holds Kafka settings
-type KafkaConfig struct {
-	Brokers       []string
-	ConsumerGroup string
-	Topics        KafkaTopics
+// NATSConfig holds NATS settings
+type NATSConfig struct {
+	Servers       []string
+	AuthToken     string
+	Durable       string
+	Subjects      NATSSubjects
 }
 
-// KafkaTopics defines the topics to produce to
-type KafkaTopics struct {
+// NATSSubjects defines the NATS subjects to produce to
+type NATSSubjects struct {
 	JobEvents         string
 	VideoLifecycleRaw string
 }
@@ -162,12 +163,13 @@ func Load() (*Config, error) {
 			UseSSL:          getEnvAsBoolOrDefault("S3_USE_SSL", false),
 			UploadExpiry:    getEnvAsDurationOrDefault("S3_UPLOAD_EXPIRY", 24*time.Hour),
 		},
-		Kafka: KafkaConfig{
-			Brokers:       getEnvAsSlice("KAFKA_BROKERS", []string{}, ","),
-			ConsumerGroup: getEnvOrDefault("KAFKA_CONSUMER_GROUP", "vihi-job-service"),
-			Topics: KafkaTopics{
-				JobEvents:         getEnvOrDefault("KAFKA_TOPIC_JOB_EVENTS", "vihi.job.events.v1"),
-				VideoLifecycleRaw: getEnvOrDefault("KAFKA_TOPIC_VIDEO_LIFECYCLE", "vihi.video.events.v1"),
+		NATS: NATSConfig{
+			Servers:       getEnvAsSlice("NATS_SERVERS", []string{}, ","),
+			AuthToken:     getEnvOrDefault("NATS_AUTH_TOKEN", ""),
+			Durable:       getEnvOrDefault("NATS_DURABLE", "vihi-job-service"),
+			Subjects: NATSSubjects{
+				JobEvents:         getEnvOrDefault("NATS_SUBJECT_JOB_EVENTS", "vihi.job.events.v1"),
+				VideoLifecycleRaw: getEnvOrDefault("NATS_SUBJECT_VIDEO_LIFECYCLE", "vihi.video.lifecycle.events.v1"),
 			},
 		},
 		Job: JobConfig{
@@ -211,12 +213,15 @@ func (c *Config) Validate() error {
 	if c.Redis.Mode == "sentinel" && len(c.Redis.SentinelAddrs) == 0 {
 		return fmt.Errorf("REDIS_SENTINEL_ADDRS is required when REDIS_MODE=sentinel")
 	}
-	// Kafka is optional; when configured, validate broker list
-	if len(c.Kafka.Brokers) > 0 {
-		for i, b := range c.Kafka.Brokers {
+	// NATS is optional; when configured, validate broker list
+	if len(c.NATS.Servers) > 0 {
+		for i, b := range c.NATS.Servers {
 			if strings.TrimSpace(b) == "" {
-				return fmt.Errorf("KAFKA_BROKERS contains empty broker at index %d", i)
+				return fmt.Errorf("NATS_SERVERS contains empty broker at index %d", i)
 			}
+		}
+		if strings.TrimSpace(c.NATS.AuthToken) == "" {
+			return fmt.Errorf("NATS_AUTH_TOKEN is required when NATS_SERVERS is configured")
 		}
 	}
 	if c.Job.DefaultBidQuota < 1 {
