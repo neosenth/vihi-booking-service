@@ -6,6 +6,7 @@ import (
 
 	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-job-service/internal/service"
 	"github.com/google/uuid"
 )
 
@@ -421,6 +422,34 @@ func ordersToProto(orders []*models.JobOrder) []*jobv1.JobOrder {
 		out = append(out, orderToProto(o))
 	}
 	return out
+}
+
+// chatJobRibbonEntryToProto converts service ChatJobRibbonEntry to proto ChatJobRibbonItem.
+func chatJobRibbonEntryToProto(e *service.ChatJobRibbonEntry) *jobv1.ChatJobRibbonItem {
+	if e == nil {
+		return nil
+	}
+	return &jobv1.ChatJobRibbonItem{
+		JobId:              e.JobID,
+		BidId:              e.BidID,
+		Title:              e.Title,
+		Description:        e.Description,
+		TruncatedDescription: e.TruncatedDesc,
+		StatusLabel:        e.StatusLabel,
+		MediaUrl:           e.MediaURL,
+		VideoId:            e.VideoID,
+		IsUrgent:           e.IsUrgent,
+		LocationName:       e.LocationName,
+		ScheduledTime:      e.ScheduledTime,
+		Price:              e.Price,
+		Currency:           e.Currency,
+		CanCancel:          e.CanCancel,
+		CanStart:           e.CanStart,
+		CanMarkDone:        e.CanMarkDone,
+		CanHire:            e.CanHire,
+		CanReject:          e.CanReject,
+		IsPoster:           e.IsPoster,
+	}
 }
 
 // ================== SMART MESSAGE CONVERTERS ==================

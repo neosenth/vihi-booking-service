@@ -202,6 +202,26 @@ func (r *BidRepository) ListByJobID(ctx context.Context, jobID uuid.UUID, status
 	return bids, total, nil
 }
 
+// ListByConversationID lists bids for a conversation with status in accepted or hired.
+// Used for chat job ribbon: one bid per job per conversation.
+// Limited to 50 to prevent unbounded result sets.
+const maxBidsPerConversation = 50
+
+func (r *BidRepository) ListByConversationID(ctx context.Context, conversationID uuid.UUID) ([]*models.Bid, error) {
+	query := `
+		SELECT id, job_id, bidder_id, amount, currency, pitch, start_date, completion_date,
+			status, conversation_id, created_at, updated_at
+		FROM bids
+		WHERE conversation_id = $1 AND status IN ('accepted', 'hired')
+		ORDER BY created_at DESC
+		LIMIT $2`
+	var bids []*models.Bid
+	if err := r.db.SelectContext(ctx, &bids, query, conversationID, maxBidsPerConversation); err != nil {
+		return nil, fmt.Errorf("list bids by conversation: %w", err)
+	}
+	return bids, nil
+}
+
 // ListByBidderID lists bids placed by a user with optional status filter
 func (r *BidRepository) ListByBidderID(ctx context.Context, bidderID uuid.UUID, status string, page, pageSize int) ([]*models.Bid, int64, error) {
 	var countArgs []interface{}

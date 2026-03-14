@@ -54,6 +54,31 @@ func (r *OrderRepository) GetByJobID(ctx context.Context, jobID uuid.UUID) (*mod
 	return out, nil
 }
 
+// BatchGetByJobIDs retrieves orders by multiple job IDs (for ListActiveJobsForConversation).
+func (r *OrderRepository) BatchGetByJobIDs(ctx context.Context, jobIDs []uuid.UUID) (map[uuid.UUID]*models.JobOrder, error) {
+	if len(jobIDs) == 0 {
+		return make(map[uuid.UUID]*models.JobOrder), nil
+	}
+	query, args, err := sqlx.In(`
+		SELECT id, job_id, poster_id, worker_id, hired_bid_id,
+			estimated_price, accepted_price, currency, status,
+			created_at, updated_at, closed_at
+		FROM job_orders WHERE job_id IN (?)`, jobIDs)
+	if err != nil {
+		return nil, fmt.Errorf("batch get orders: %w", err)
+	}
+	query = r.db.Rebind(query)
+	var orders []*models.JobOrder
+	if err := r.db.SelectContext(ctx, &orders, query, args...); err != nil {
+		return nil, fmt.Errorf("batch get orders: %w", err)
+	}
+	result := make(map[uuid.UUID]*models.JobOrder, len(orders))
+	for _, o := range orders {
+		result[o.JobID] = o
+	}
+	return result, nil
+}
+
 func (r *OrderRepository) ListByUser(ctx context.Context, userID uuid.UUID, status string, page, pageSize int) ([]*models.JobOrder, int64, error) {
 	countArgs := []interface{}{userID}
 	countQ := `SELECT COUNT(*) FROM job_orders WHERE (poster_id = $1 OR worker_id = $1)`

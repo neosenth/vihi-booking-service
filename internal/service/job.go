@@ -1781,6 +1781,172 @@ func (s *JobService) ListMyOrders(ctx context.Context, userID uuid.UUID, status 
 	return s.orderRepo.ListByUser(ctx, userID, status, page, pageSize)
 }
 
+// ChatJobRibbonEntry holds data for one job ribbon item in chat (one per job).
+type ChatJobRibbonEntry struct {
+	JobID         string
+	BidID         string
+	Title         string
+	Description   string
+	TruncatedDesc string
+	StatusLabel   string
+	MediaURL      string
+	VideoID       string
+	IsUrgent      bool
+	LocationName  string
+	ScheduledTime int64
+	Price         int64
+	Currency      string
+	CanCancel     bool
+	CanStart      bool
+	CanMarkDone   bool
+	CanHire       bool
+	CanReject     bool
+	IsPoster      bool
+}
+
+const (
+	statusLabelJobHiringPending = "Job Hiring Pending"
+	statusLabelJobStartPending  = "Job start pending"
+	statusLabelJobInProgress    = "Job in progress"
+	statusLabelJobCompleted     = "Job Completed"
+	maxTruncatedDescLen         = 45
+)
+
+// ListActiveJobsForConversation returns ribbon items for active jobs/bids in a conversation.
+// One entry per job; deduplicated by job_id. User must be poster or bidder for each job.
+func (s *JobService) ListActiveJobsForConversation(ctx context.Context, userID uuid.UUID, conversationID uuid.UUID) ([]*ChatJobRibbonEntry, error) {
+	bids, err := s.bidRepo.ListByConversationID(ctx, conversationID)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("list bids by conversation: %v", err))
+	}
+	if len(bids) == 0 {
+		return []*ChatJobRibbonEntry{}, nil
+	}
+
+	// Deduplicate by job_id (prefer hired over accepted)
+	jobToBid := make(map[uuid.UUID]*models.Bid)
+	for _, b := range bids {
+		existing := jobToBid[b.JobID]
+		if existing == nil || (b.Status == models.BidStatusHired && existing.Status != models.BidStatusHired) {
+			jobToBid[b.JobID] = b
+		}
+	}
+
+	// Batch fetch jobs and orders to avoid N+1
+	jobIDs := make([]uuid.UUID, 0, len(jobToBid))
+	for jid := range jobToBid {
+		jobIDs = append(jobIDs, jid)
+	}
+	jobsMap, err := s.jobRepo.BatchGetByJobIDs(ctx, jobIDs)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("batch get jobs: %v", err))
+	}
+	ordersMap, err := s.orderRepo.BatchGetByJobIDs(ctx, jobIDs)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("batch get orders: %v", err))
+	}
+
+	var out []*ChatJobRibbonEntry
+	for _, bid := range jobToBid {
+		job := jobsMap[bid.JobID]
+		if job == nil {
+			continue
+		}
+		isPoster := job.PosterID == userID
+		isBidder := bid.BidderID == userID
+		if !isPoster && !isBidder {
+			continue
+		}
+
+		// Skip completed/cancelled/expired jobs
+		switch job.Status {
+		case models.JobStatusCompleted, models.JobStatusCancelled, models.JobStatusExpired:
+			continue
+		}
+
+		entry := &ChatJobRibbonEntry{
+			JobID:        job.ID.String(),
+			BidID:        bid.ID.String(),
+			Title:        job.Title,
+			Description:  job.Description.String,
+			IsUrgent:     job.Urgency == models.JobUrgencyUrgent,
+			LocationName: job.LocationName.String,
+			Currency:     job.Currency,
+			IsPoster:     isPoster,
+			VideoID:      job.VideoID.String(),
+		}
+
+		// Truncate description
+		if len(entry.Description) > maxTruncatedDescLen {
+			entry.TruncatedDesc = entry.Description[:maxTruncatedDescLen] + "..."
+		} else {
+			entry.TruncatedDesc = entry.Description
+		}
+
+		// Price from bid (accepted) or job (hired)
+		if job.AcceptedPrice.Valid {
+			entry.Price = job.AcceptedPrice.Int64
+		} else {
+			entry.Price = bid.Amount
+		}
+
+		// Scheduled time from job
+		if job.JobStartBy.Valid {
+			entry.ScheduledTime = job.JobStartBy.Time.UnixMilli()
+		}
+
+		if bid.Status == models.BidStatusHired {
+			// Order exists; check order status
+			order := ordersMap[bid.JobID]
+			if order != nil {
+				switch order.Status {
+				case models.OrderStatusCompleted:
+					entry.StatusLabel = statusLabelJobCompleted
+					entry.CanCancel = false
+					entry.CanStart = false
+					entry.CanMarkDone = false
+					entry.CanHire = false
+					entry.CanReject = false
+					// Include completed for ribbon display; frontend may filter
+				case models.OrderStatusActive:
+					entry.StatusLabel = statusLabelJobStartPending
+					entry.CanCancel = true
+					entry.CanStart = isBidder
+					entry.CanMarkDone = isBidder
+					entry.CanHire = false
+					entry.CanReject = false
+				default:
+					// Cancelled - skip
+					continue
+				}
+			} else {
+				entry.StatusLabel = statusLabelJobStartPending
+				entry.CanCancel = true
+				entry.CanStart = isBidder
+				entry.CanMarkDone = isBidder
+				entry.CanHire = false
+				entry.CanReject = false
+			}
+		} else {
+			// Bid accepted, not hired - Job Hiring Pending
+			entry.StatusLabel = statusLabelJobHiringPending
+			entry.CanCancel = false
+			entry.CanStart = false
+			entry.CanMarkDone = false
+			entry.CanHire = isPoster
+			entry.CanReject = isPoster
+		}
+
+		// Skip completed for active ribbon (optional: include if we want "Job Completed" in ribbon)
+		if entry.StatusLabel == statusLabelJobCompleted {
+			continue
+		}
+
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
 // ==================== HELPERS ====================
 
 func (s *JobService) invalidateQuotaCache(ctx context.Context, identityKey string) {

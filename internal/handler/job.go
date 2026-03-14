@@ -577,6 +577,31 @@ func (h *JobHandler) ListMyOrders(
 	}), nil
 }
 
+func (h *JobHandler) ListActiveJobsForConversation(
+	ctx context.Context,
+	req *connect.Request[jobv1.ListActiveJobsForConversationRequest],
+) (*connect.Response[jobv1.ListActiveJobsForConversationResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+	conversationID, err := uuid.Parse(req.Msg.ConversationId)
+	if err != nil || req.Msg.ConversationId == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid conversation_id"))
+	}
+	entries, err := h.jobService.ListActiveJobsForConversation(ctx, userID, conversationID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	items := make([]*jobv1.ChatJobRibbonItem, 0, len(entries))
+	for _, e := range entries {
+		items = append(items, chatJobRibbonEntryToProto(e))
+	}
+	return connect.NewResponse(&jobv1.ListActiveJobsForConversationResponse{
+		Items: items,
+	}), nil
+}
+
 // ================== SMART MESSAGES ==================
 
 func (h *JobHandler) SendSmartMessage(
