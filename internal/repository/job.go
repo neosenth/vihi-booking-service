@@ -432,3 +432,34 @@ func (r *JobRepository) BatchGetByVideoIDs(ctx context.Context, videoIDs []uuid.
 	}
 	return result, nil
 }
+
+// BatchGetByJobIDs retrieves jobs by multiple job IDs
+func (r *JobRepository) BatchGetByJobIDs(ctx context.Context, jobIDs []uuid.UUID) (map[uuid.UUID]*models.Job, error) {
+	if len(jobIDs) == 0 {
+		return make(map[uuid.UUID]*models.Job), nil
+	}
+
+	query, args, err := sqlx.In(`
+		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
+			estimated_price, accepted_price, currency,
+			location_lat, location_lng, location_name, service_radius_km,
+			deadline, job_start_by, job_end_by, estimated_duration,
+			status, total_bid_count, accepted_bid_count, hired_bid_id, hired_user_id,
+			created_at, updated_at, completed_at, cancelled_at
+		FROM jobs WHERE id IN (?)`, jobIDs)
+	if err != nil {
+		return nil, fmt.Errorf("batch get jobs by job ids: %w", err)
+	}
+	query = r.db.Rebind(query)
+
+	var jobs []*models.Job
+	if err := r.db.SelectContext(ctx, &jobs, query, args...); err != nil {
+		return nil, fmt.Errorf("batch get jobs: %w", err)
+	}
+
+	result := make(map[uuid.UUID]*models.Job, len(jobs))
+	for _, j := range jobs {
+		result[j.ID] = j
+	}
+	return result, nil
+}

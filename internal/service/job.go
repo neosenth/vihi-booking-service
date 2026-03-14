@@ -1709,6 +1709,11 @@ func (s *JobService) BatchGetJobsByVideoIDs(ctx context.Context, videoIDs []uuid
 	return s.jobRepo.BatchGetByVideoIDs(ctx, videoIDs)
 }
 
+// BatchGetJobsByJobIDs retrieves jobs by multiple job IDs (internal, for GetJobDoneFeed)
+func (s *JobService) BatchGetJobsByJobIDs(ctx context.Context, jobIDs []uuid.UUID) (map[uuid.UUID]*models.Job, error) {
+	return s.jobRepo.BatchGetByJobIDs(ctx, jobIDs)
+}
+
 func (s *JobService) ensureLinkedVideoAvailable(ctx context.Context, job *models.Job) error {
 	if s.videoClient == nil || job == nil || job.VideoID == uuid.Nil {
 		return nil

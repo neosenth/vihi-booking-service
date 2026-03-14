@@ -136,6 +136,9 @@ func Load() (*Config, error) {
 				"/job.v1.InternalJobService/BatchGetJobsByVideoIds":     true,
 				"/job.v1.InternalJobService/BatchGetBidStatesByBidder":  true,
 				"/job.v1.InternalJobService/ValidateJobPostReservation": true,
+				"/job.v1.InternalJobService/ListMyPostedJobs":           true, // feed-service GetJobPostedFeed
+				"/job.v1.InternalJobService/ListMyOrders":               true, // feed-service GetJobDoneFeed
+				"/job.v1.InternalJobService/BatchGetJobsByJobIds":       true, // feed-service GetJobDoneFeed
 			},
 			EnableReflection: getEnvAsBoolOrDefault("SERVICE_ENABLE_REFLECTION", true),
 			MediaAuthSecret:  getEnvOrDefault("MEDIA_CDN_AUTH_SECRET", ""),

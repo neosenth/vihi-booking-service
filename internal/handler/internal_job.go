@@ -126,3 +126,74 @@ func (h *InternalJobHandler) ValidateJobPostReservation(
 	}
 	return connect.NewResponse(resp), nil
 }
+
+func (h *InternalJobHandler) ListMyPostedJobs(
+	ctx context.Context,
+	req *connect.Request[jobv1.ListMyPostedJobsInternalRequest],
+) (*connect.Response[jobv1.ListMyPostedJobsResponse], error) {
+	userID, err := uuid.Parse(req.Msg.GetUserId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	page, pageSize := extractPagination(req.Msg.GetPagination())
+	statusFilter := ""
+	if req.Msg.StatusFilter != nil {
+		statusFilter = jobStatusFromProto(*req.Msg.StatusFilter)
+	}
+	jobs, total, err := h.jobService.ListMyPostedJobs(ctx, userID, statusFilter, page, pageSize)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.ListMyPostedJobsResponse{
+		Jobs:       jobsToProto(jobs),
+		Pagination: createPaginationResponse(page, pageSize, total),
+	}), nil
+}
+
+func (h *InternalJobHandler) ListMyOrders(
+	ctx context.Context,
+	req *connect.Request[jobv1.ListMyOrdersInternalRequest],
+) (*connect.Response[jobv1.ListMyOrdersResponse], error) {
+	userID, err := uuid.Parse(req.Msg.GetUserId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	page, pageSize := extractPagination(req.Msg.GetPagination())
+	status := ""
+	if req.Msg.StatusFilter != nil {
+		status = orderStatusFromProto(*req.Msg.StatusFilter)
+	}
+	orders, total, err := h.jobService.ListMyOrders(ctx, userID, status, page, pageSize)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.ListMyOrdersResponse{
+		Orders:     ordersToProto(orders),
+		Pagination: createPaginationResponse(page, pageSize, total),
+	}), nil
+}
+
+func (h *InternalJobHandler) BatchGetJobsByJobIds(
+	ctx context.Context,
+	req *connect.Request[jobv1.BatchGetJobsByJobIdsRequest],
+) (*connect.Response[jobv1.BatchGetJobsByJobIdsResponse], error) {
+	jobIDs := make([]uuid.UUID, 0, len(req.Msg.JobIds))
+	for _, jid := range req.Msg.JobIds {
+		id, err := uuid.Parse(jid)
+		if err != nil {
+			continue
+		}
+		jobIDs = append(jobIDs, id)
+	}
+	jobsMap, err := h.jobService.BatchGetJobsByJobIDs(ctx, jobIDs)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	result := make(map[string]*jobv1.Job, len(jobsMap))
+	for jid, j := range jobsMap {
+		result[jid.String()] = jobToProto(j)
+	}
+	return connect.NewResponse(&jobv1.BatchGetJobsByJobIdsResponse{
+		Jobs: result,
+	}), nil
+}
