@@ -21,6 +21,7 @@ const (
 	EventCompleted     = "job.completed"
 	EventCancelled     = "job.cancelled"
 	EventQuotaRefunded = "job.quota_refunded"
+	EventBidWithdrawn  = "job.bid.withdrawn"
 )
 
 // JobEventPayload is the JSON payload for job events (must match notification-service consumer)

@@ -459,6 +459,20 @@ func (s *JobService) WithdrawBid(ctx context.Context, userID uuid.UUID, bidID uu
 	if identityKey != "" {
 		quota, _ = s.quotaRepo.GetOrCreate(ctx, identityKey, s.cfg.Job.DefaultBidQuota)
 	}
+
+	// Emit event to inform notification-service
+	job, err := s.jobRepo.GetByID(ctx, bid.JobID)
+	if err == nil && job != nil {
+		s.publishJobEvent(ctx, natspkg.JobEventPayload{
+			Event:    natspkg.EventBidWithdrawn,
+			JobID:    bid.JobID.String(),
+			BidID:    bid.ID.String(),
+			ActorID:  userID.String(),
+			BidderID: userID.String(),
+			PosterID: job.PosterID.String(),
+		})
+	}
+
 	log.Printf("[Bid] User %s withdrew bid %s", userID, bidID)
 	return quota, nil
 }
