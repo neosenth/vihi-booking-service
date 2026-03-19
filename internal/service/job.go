@@ -112,6 +112,19 @@ func (s *JobService) publishJobEvent(ctx context.Context, payload natspkg.JobEve
 	}(payload)
 }
 
+// jobVideoThumbnailURL resolves the linked video's thumbnail for NATS payloads (alerts, rich notifications).
+func (s *JobService) jobVideoThumbnailURL(ctx context.Context, videoID uuid.UUID) string {
+	if s.videoClient == nil || videoID == uuid.Nil {
+		return ""
+	}
+	u, err := s.videoClient.ThumbnailURLForVideo(ctx, videoID)
+	if err != nil {
+		log.Printf("[job-nats] thumbnail lookup video=%s: %v", videoID, err)
+		return ""
+	}
+	return u
+}
+
 // ==================== JOB CRUD ====================
 
 // CreateJob creates a new job posting.
@@ -187,10 +200,11 @@ func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *model
 	}
 
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:    natspkg.EventCreated,
-		JobID:    created.ID.String(),
-		PosterID: created.PosterID.String(),
-		JobTitle: created.Title,
+		Event:        natspkg.EventCreated,
+		JobID:        created.ID.String(),
+		PosterID:     created.PosterID.String(),
+		JobTitle:     created.Title,
+		ThumbnailURL: s.jobVideoThumbnailURL(ctx, created.VideoID),
 	})
 	log.Printf("[Job] Created job %s for video %s by user %s", created.ID, created.VideoID, userID)
 	return created, nil
@@ -235,10 +249,11 @@ func (s *JobService) UpdateJob(ctx context.Context, userID uuid.UUID, job *model
 		return nil, errutil.ErrJobClosed
 	}
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:    natspkg.EventUpdated,
-		JobID:    updated.ID.String(),
-		PosterID: updated.PosterID.String(),
-		JobTitle: updated.Title,
+		Event:        natspkg.EventUpdated,
+		JobID:        updated.ID.String(),
+		PosterID:     updated.PosterID.String(),
+		JobTitle:     updated.Title,
+		ThumbnailURL: s.jobVideoThumbnailURL(ctx, updated.VideoID),
 	})
 	return updated, nil
 }
@@ -270,11 +285,12 @@ func (s *JobService) CancelJob(ctx context.Context, userID uuid.UUID, jobID uuid
 	}
 
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:       natspkg.EventCancelled,
-		JobID:       job.ID.String(),
-		PosterID:    job.PosterID.String(),
-		JobTitle:    job.Title,
-		CancelledBy: "poster",
+		Event:        natspkg.EventCancelled,
+		JobID:        job.ID.String(),
+		PosterID:     job.PosterID.String(),
+		JobTitle:     job.Title,
+		CancelledBy:  "poster",
+		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 	log.Printf("[Job] Cancelled job %s by user %s", jobID, userID)
 	return nil
@@ -409,14 +425,15 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 
 	log.Printf("[Bid] User %s placed bid %s on job %s (amount=%d)", userID, created.ID, bid.JobID, bid.Amount)
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:    natspkg.EventBidPlaced,
-		JobID:    job.ID.String(),
-		BidID:    created.ID.String(),
-		ActorID:  userID.String(),
-		PosterID: job.PosterID.String(),
-		BidderID: userID.String(),
-		JobTitle: job.Title,
-		Amount:   created.Amount,
+		Event:        natspkg.EventBidPlaced,
+		JobID:        job.ID.String(),
+		BidID:        created.ID.String(),
+		ActorID:      userID.String(),
+		PosterID:     job.PosterID.String(),
+		BidderID:     userID.String(),
+		JobTitle:     job.Title,
+		Amount:       created.Amount,
+		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 	return created, updatedQuota, nil
 }
@@ -464,12 +481,13 @@ func (s *JobService) WithdrawBid(ctx context.Context, userID uuid.UUID, bidID uu
 	job, err := s.jobRepo.GetByID(ctx, bid.JobID)
 	if err == nil && job != nil {
 		s.publishJobEvent(ctx, natspkg.JobEventPayload{
-			Event:    natspkg.EventBidWithdrawn,
-			JobID:    bid.JobID.String(),
-			BidID:    bid.ID.String(),
-			ActorID:  userID.String(),
-			BidderID: userID.String(),
-			PosterID: job.PosterID.String(),
+			Event:        natspkg.EventBidWithdrawn,
+			JobID:        bid.JobID.String(),
+			BidID:        bid.ID.String(),
+			ActorID:      userID.String(),
+			BidderID:     userID.String(),
+			PosterID:     job.PosterID.String(),
+			ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
 		})
 	}
 
@@ -606,6 +624,7 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 		PosterID:       job.PosterID.String(),
 		BidderID:       bid.BidderID.String(),
 		JobTitle:       job.Title,
+		ThumbnailURL:   s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 	return bid, nil
 }
@@ -722,6 +741,7 @@ func (s *JobService) RejectBid(ctx context.Context, userID uuid.UUID, bidID uuid
 		BidderID:      bid.BidderID.String(),
 		JobTitle:      job.Title,
 		QuotaRefunded: true,
+		ThumbnailURL:  s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 	return nil
 }
@@ -868,6 +888,7 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 		HiredUserID:       bid.BidderID.String(),
 		JobTitle:          job.Title,
 		RejectedBidderIDs: rejectedIDs,
+		ThumbnailURL:      s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 
 	log.Printf("[Job] Poster %s hired bidder %s (bid %s) for job %s", userID, bid.BidderID, bidID, job.ID)
@@ -1025,11 +1046,12 @@ func (s *JobService) CompleteJob(ctx context.Context, userID uuid.UUID, jobID uu
 		workerID = job.HiredUserID.UUID.String()
 	}
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:    natspkg.EventCompleted,
-		JobID:    job.ID.String(),
-		PosterID: job.PosterID.String(),
-		WorkerID: workerID,
-		JobTitle: job.Title,
+		Event:        natspkg.EventCompleted,
+		JobID:        job.ID.String(),
+		PosterID:     job.PosterID.String(),
+		WorkerID:     workerID,
+		JobTitle:     job.Title,
+		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 
 	log.Printf("[Job] Job %s completed by user %s", jobID, userID)
@@ -1101,12 +1123,13 @@ func (s *JobService) CancelHiring(ctx context.Context, userID uuid.UUID, jobID u
 		workerID = job.HiredUserID.UUID.String()
 	}
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:       natspkg.EventCancelled,
-		JobID:       job.ID.String(),
-		PosterID:    job.PosterID.String(),
-		WorkerID:    workerID,
-		JobTitle:    job.Title,
-		CancelledBy: "poster",
+		Event:        natspkg.EventCancelled,
+		JobID:        job.ID.String(),
+		PosterID:     job.PosterID.String(),
+		WorkerID:     workerID,
+		JobTitle:     job.Title,
+		CancelledBy:  "poster",
+		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 
 	job.Status = newStatus
@@ -1184,12 +1207,13 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 		return nil, errutil.WrapError(errutil.ErrInternal, "get job after clear hired")
 	}
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:       natspkg.EventCancelled,
-		JobID:       jobID.String(),
-		PosterID:    job.PosterID.String(),
-		WorkerID:    userID.String(),
-		JobTitle:    job.Title,
-		CancelledBy: "worker",
+		Event:        natspkg.EventCancelled,
+		JobID:        jobID.String(),
+		PosterID:     job.PosterID.String(),
+		WorkerID:     userID.String(),
+		JobTitle:     job.Title,
+		CancelledBy:  "worker",
+		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 	log.Printf("[Job] Worker %s cancelled after hire on job %s; job reopened", userID, jobID)
 	return job, nil
