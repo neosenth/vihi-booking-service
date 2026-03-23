@@ -16,6 +16,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-job-service/internal/config"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/repository"
+	"git.xsenth.com/neosenth/vihi-job-service/internal/smartpayload"
 	"git.xsenth.com/neosenth/vihi-job-service/pkg/errutil"
 	natspkg "git.xsenth.com/neosenth/vihi-job-service/pkg/nats"
 	s3storage "git.xsenth.com/neosenth/vihi-job-service/pkg/s3"
@@ -610,6 +611,7 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 
 	// 4. Persist JOB_CARD smart message
 	if conversationID != "" {
+		s.emitBidAcceptedSmartMessage(ctx, job, bid, conversationID, userID)
 		s.createJobCardSmartMessage(ctx, job, bid, conversationID, userID)
 	}
 
@@ -627,67 +629,6 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 		ThumbnailURL:   s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 	return bid, nil
-}
-
-// createJobCardSmartMessage persists a JOB_CARD smart message and sends it into the chat.
-func (s *JobService) createJobCardSmartMessage(ctx context.Context, job *models.Job, bid *models.Bid, conversationID string, senderID uuid.UUID) {
-	// Build payload
-	payload := map[string]interface{}{
-		"job_id":          job.ID.String(),
-		"job_title":       job.Title,
-		"job_type":        job.JobType,
-		"estimated_price": job.EstimatedPrice,
-		"accepted_price":  job.AcceptedPrice,
-		"currency":        job.Currency,
-		"bid_amount":      bid.Amount,
-	}
-	payloadBytes, err := json.Marshal(payload)
-	if err != nil {
-		log.Printf("[SmartMsg] WARNING: failed to marshal JOB_CARD payload: %v", err)
-		return
-	}
-
-	convUUID, _ := uuid.Parse(conversationID)
-
-	// Send smart message into the chat (MESSAGE_TYPE_SMART so clients can render job card)
-	chatContent := fmt.Sprintf("📋 Job Card: %s — Bid ₹%d", job.Title, bid.Amount)
-	chatMsgID, err := s.chatClient.SendSmartMessage(
-		ctx,
-		conversationID,
-		senderID.String(),
-		bid.BidderID.String(),
-		models.SmartMessageTypeJobCard,
-		string(payloadBytes),
-		job.ID.String(),
-	)
-	if err != nil {
-		log.Printf("[SmartMsg] WARNING: failed to send JOB_CARD smart message: %v", err)
-	}
-	// Fallback: send as text if smart message fails (e.g. chat service not yet updated)
-	if chatMsgID == "" {
-		chatMsgID, _ = s.chatClient.SendTextMessage(ctx, conversationID, senderID.String(), bid.BidderID.String(), chatContent)
-	}
-
-	var chatMsgUUID uuid.NullUUID
-	if chatMsgID != "" {
-		if parsed, parseErr := uuid.Parse(chatMsgID); parseErr == nil {
-			chatMsgUUID = uuid.NullUUID{UUID: parsed, Valid: true}
-		}
-	}
-
-	smartMsg := &models.SmartMessage{
-		JobID:          job.ID,
-		ConversationID: convUUID,
-		ChatMessageID:  chatMsgUUID,
-		Type:           models.SmartMessageTypeJobCard,
-		SenderID:       senderID,
-		Payload:        models.JSONB(payloadBytes),
-		Status:         sql.NullString{String: models.SmartMessageStatusPending, Valid: true},
-	}
-
-	if _, err := s.smartMsgRepo.Create(ctx, smartMsg); err != nil {
-		log.Printf("[SmartMsg] WARNING: failed to persist JOB_CARD smart message: %v", err)
-	}
 }
 
 // RejectBid rejects a bid (poster only, refunds quota to bidder)
@@ -895,57 +836,6 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 	return job, bid, nil
 }
 
-// sendHireConfirmationSmartMessage sends HIRE_CONFIRMATION to the hired bid's conversation and persists the smart message.
-func (s *JobService) sendHireConfirmationSmartMessage(ctx context.Context, job *models.Job, bid *models.Bid, senderID uuid.UUID) {
-	conversationID := bid.ConversationID.UUID.String()
-	payload := map[string]interface{}{
-		"job_id":        job.ID.String(),
-		"job_title":     job.Title,
-		"bid_id":        bid.ID.String(),
-		"hired_user_id": bid.BidderID.String(),
-		"amount":        bid.Amount,
-		"currency":      bid.Currency,
-	}
-	payloadBytes, err := json.Marshal(payload)
-	if err != nil {
-		log.Printf("[SmartMsg] WARNING: failed to marshal HIRE_CONFIRMATION payload: %v", err)
-		return
-	}
-
-	chatMsgID, err := s.chatClient.SendSmartMessage(
-		ctx,
-		conversationID,
-		senderID.String(),
-		bid.BidderID.String(),
-		models.SmartMessageTypeHireConfirmation,
-		string(payloadBytes),
-		job.ID.String(),
-	)
-	if err != nil {
-		log.Printf("[SmartMsg] WARNING: failed to send HIRE_CONFIRMATION: %v", err)
-		return
-	}
-
-	var chatMsgUUID uuid.NullUUID
-	if chatMsgID != "" {
-		if parsed, parseErr := uuid.Parse(chatMsgID); parseErr == nil {
-			chatMsgUUID = uuid.NullUUID{UUID: parsed, Valid: true}
-		}
-	}
-	smartMsg := &models.SmartMessage{
-		JobID:          job.ID,
-		ConversationID: bid.ConversationID.UUID,
-		ChatMessageID:  chatMsgUUID,
-		Type:           models.SmartMessageTypeHireConfirmation,
-		SenderID:       senderID,
-		Payload:        models.JSONB(payloadBytes),
-		Status:         sql.NullString{String: models.SmartMessageStatusPending, Valid: true},
-	}
-	if _, err := s.smartMsgRepo.Create(ctx, smartMsg); err != nil {
-		log.Printf("[SmartMsg] WARNING: failed to persist HIRE_CONFIRMATION: %v", err)
-	}
-}
-
 // refundRejectedBidderQuotas refunds quota for rejected bids using a single batch user lookup.
 func (s *JobService) refundRejectedBidderQuotas(ctx context.Context, rejected []models.RejectedBidInfo) {
 	if len(rejected) == 0 {
@@ -1016,46 +906,14 @@ func (s *JobService) CompleteJob(ctx context.Context, userID uuid.UUID, jobID uu
 	if job.PosterID != userID && (!job.HiredUserID.Valid || job.HiredUserID.UUID != userID) {
 		return nil, errutil.ErrNotParticipant
 	}
-
-	tx, err := s.bidRepo.BeginTx(ctx)
+	order, conversationID, _, err := s.loadOrderAndConversation(ctx, job)
 	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "begin complete tx")
+		return nil, errutil.WrapError(errutil.ErrInternal, "load order")
 	}
-	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'completed', completed_at = NOW() WHERE id = $1 AND status = 'hired'`, jobID)
-	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "complete job")
+	if job.HiredUserID.Valid && job.HiredUserID.UUID == userID && order.HappyCode.Valid && strings.TrimSpace(order.HappyCode.String) != "" {
+		return nil, errutil.ErrHappyCodeRequired
 	}
-	if rows, _ := res.RowsAffected(); rows == 0 {
-		return nil, errutil.ErrJobNotHired
-	}
-	if s.orderRepo != nil {
-		if _, err := tx.ExecContext(ctx, `UPDATE job_orders SET status = $2, closed_at = NOW(), updated_at = NOW() WHERE job_id = $1 AND status = $3`, jobID, models.OrderStatusCompleted, models.OrderStatusActive); err != nil {
-			return nil, errutil.WrapError(errutil.ErrInternal, "complete order")
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "commit complete tx")
-	}
-
-	job.Status = models.JobStatusCompleted
-	job.CompletedAt = sql.NullTime{Time: time.Now(), Valid: true}
-
-	workerID := ""
-	if job.HiredUserID.Valid {
-		workerID = job.HiredUserID.UUID.String()
-	}
-	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:        natspkg.EventCompleted,
-		JobID:        job.ID.String(),
-		PosterID:     job.PosterID.String(),
-		WorkerID:     workerID,
-		JobTitle:     job.Title,
-		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
-	})
-
-	log.Printf("[Job] Job %s completed by user %s", jobID, userID)
-	return job, nil
+	return s.completeJobAndEmit(ctx, userID, job, order, conversationID)
 }
 
 // CancelHiring cancels a hire (poster only, with optional reopen)
@@ -1073,6 +931,13 @@ func (s *JobService) CancelHiring(ctx context.Context, userID uuid.UUID, jobID u
 	// Only poster can cancel hiring
 	if job.PosterID != userID {
 		return nil, false, errutil.ErrNotJobPoster
+	}
+
+	var order *models.JobOrder
+	var conversationID uuid.UUID
+	if loadedOrder, loadedConversationID, _, loadErr := s.loadOrderAndConversation(ctx, job); loadErr == nil {
+		order = loadedOrder
+		conversationID = loadedConversationID
 	}
 
 	newStatus := models.JobStatusCancelled
@@ -1136,6 +1001,18 @@ func (s *JobService) CancelHiring(ctx context.Context, userID uuid.UUID, jobID u
 	job.HiredBidID = uuid.NullUUID{}
 	job.HiredUserID = uuid.NullUUID{}
 	job.AcceptedPrice = sql.NullInt64{}
+	if conversationID != uuid.Nil {
+		s.patchSmartMessages(
+			ctx,
+			job.ID,
+			[]string{lifecycleKeyHireConfirmation, lifecycleKeyHappyCodePoster, lifecycleKeyHappyCodeWorker},
+			smartpayload.StateDenied,
+			[]smartpayload.Action{},
+		)
+		if order != nil {
+			s.emitJobCancelledSmartMessage(ctx, job, conversationID, order, userID, "poster")
+		}
+	}
 	log.Printf("[Job] Poster %s cancelled hiring on job %s (reopen=%v)", userID, jobID, reopenJob)
 	return job, reopenJob, nil
 }
@@ -1161,6 +1038,10 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 	bid, err := s.bidRepo.GetByID(ctx, bidID)
 	if err != nil || bid == nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "get hired bid")
+	}
+	var order *models.JobOrder
+	if loadedOrder, loadErr := s.orderRepo.GetByJobID(ctx, jobID); loadErr == nil {
+		order = loadedOrder
 	}
 
 	// 1. Record cancellation penalty for the worker
@@ -1215,6 +1096,18 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 		CancelledBy:  "worker",
 		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
+	if bid.ConversationID.Valid {
+		s.patchSmartMessages(
+			ctx,
+			jobID,
+			[]string{lifecycleKeyHireConfirmation, lifecycleKeyHappyCodePoster, lifecycleKeyHappyCodeWorker},
+			smartpayload.StateDenied,
+			[]smartpayload.Action{},
+		)
+		if order != nil {
+			s.emitJobCancelledSmartMessage(ctx, job, bid.ConversationID.UUID, order, userID, "worker")
+		}
+	}
 	log.Printf("[Job] Worker %s cancelled after hire on job %s; job reopened", userID, jobID)
 	return job, nil
 }
@@ -1673,6 +1566,17 @@ func (s *JobService) SubmitRating(
 	created, err := s.ratingRepo.Create(ctx, rating)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "create rating")
+	}
+	s.patchSmartMessages(
+		ctx,
+		jobID,
+		[]string{ratingRequestLifecycleKey(userID)},
+		smartpayload.StateCompleted,
+		[]smartpayload.Action{},
+	)
+	if order, conversationID, _, loadErr := s.loadOrderAndConversation(ctx, job); loadErr == nil {
+		s.emitRatingReceivedNotice(ctx, job, conversationID, created)
+		_ = order
 	}
 
 	log.Printf(

@@ -33,6 +33,10 @@ var (
 	ErrInvalidScore    = errors.New("score must be between 1 and 5")
 	ErrNotParticipant  = errors.New("only job poster or hired worker can perform this action")
 	ErrNotHiredWorker  = errors.New("only the hired worker can perform this action")
+	ErrHappyCodeRequired = errors.New("happy code is required to complete this job")
+	ErrInvalidHappyCode = errors.New("invalid happy code")
+	ErrHappyCodeNotIssued = errors.New("happy code has not been issued yet")
+	ErrHireNotAcknowledged = errors.New("worker must acknowledge the hire before happy code can be issued")
 	// Phase 5: actionable smart messages
 	ErrSmartMessageNotActionable    = errors.New("this smart message type does not require or accept a response")
 	ErrNotRecipient                 = errors.New("only the recipient of the smart message can respond")
@@ -70,7 +74,9 @@ func ToConnectError(err error) *connect.Error {
 	case errors.Is(err, ErrJobClosed), errors.Is(err, ErrBidNotPending), errors.Is(err, ErrBidNotAccepted),
 		errors.Is(err, ErrJobNotHired), errors.Is(err, ErrSelfBid), errors.Is(err, ErrJobNotCompleted),
 		errors.Is(err, ErrInvalidScore), errors.Is(err, ErrSmartMessageNotActionable),
-		errors.Is(err, ErrSmartMessageAlreadyResponded), errors.Is(err, ErrInvalidResponse):
+		errors.Is(err, ErrSmartMessageAlreadyResponded), errors.Is(err, ErrInvalidResponse),
+		errors.Is(err, ErrHappyCodeRequired), errors.Is(err, ErrInvalidHappyCode),
+		errors.Is(err, ErrHappyCodeNotIssued), errors.Is(err, ErrHireNotAcknowledged):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	default:
 		return connect.NewError(connect.CodeInternal, ErrInternal)

@@ -97,15 +97,21 @@ func (c *ChatClient) SendTextMessage(ctx context.Context, conversationID, sender
 
 // SendSmartMessage sends a job smart message (MESSAGE_TYPE_SMART) into the conversation.
 // smartMessageType is the job proto type name (e.g. "job_card", "hire_confirmation").
-func (c *ChatClient) SendSmartMessage(ctx context.Context, conversationID, senderID, recipientID, smartMessageType, payloadJSON, jobID string) (string, error) {
-	req := connect.NewRequest(&chatv1.SendMessageRequest{
+// visibleToUserID limits history and realtime to that participant; empty means all participants see the row.
+func (c *ChatClient) SendSmartMessage(ctx context.Context, conversationID, senderID, recipientID, smartMessageType, payloadJSON, jobID, visibleToUserID string) (string, error) {
+	reqMsg := &chatv1.SendMessageRequest{
 		ConversationId:      conversationID,
 		Content:             "", // Optional summary; payload carries the data
 		MessageType:         chatv1.MessageType_MESSAGE_TYPE_SMART,
 		SmartMessageType:    smartMessageType,
 		SmartMessagePayload: payloadJSON,
 		JobId:               jobID,
-	})
+	}
+	if strings.TrimSpace(visibleToUserID) != "" {
+		v := strings.TrimSpace(visibleToUserID)
+		reqMsg.VisibleToUserId = &v
+	}
+	req := connect.NewRequest(reqMsg)
 	req.Header().Set(headerServiceName, serviceName)
 	req.Header().Set(headerActingUser, senderID)
 	req.Header().Set(headerTargetUser, recipientID)
@@ -118,6 +124,26 @@ func (c *ChatClient) SendSmartMessage(ctx context.Context, conversationID, sende
 		return "", fmt.Errorf("chat internal SendMessageInternal (smart): nil message")
 	}
 	return resp.Msg.Message.Id, nil
+}
+
+// UpdateSmartMessagePayload merges mergeJSON into chat smart_message_payload (job-service internal auth).
+func (c *ChatClient) UpdateSmartMessagePayload(ctx context.Context, conversationID, messageID, mergeJSON string) (*chatv1.Message, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	req := connect.NewRequest(&chatv1.UpdateSmartMessagePayloadRequest{
+		ConversationId: conversationID,
+		MessageId:      messageID,
+		MergeJson:      mergeJSON,
+	})
+	req.Header().Set(headerServiceName, serviceName)
+	resp, err := c.client.UpdateSmartMessagePayloadInternal(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("chat UpdateSmartMessagePayloadInternal: %w", err)
+	}
+	if resp.Msg.Message == nil {
+		return nil, fmt.Errorf("chat UpdateSmartMessagePayloadInternal: nil message")
+	}
+	return resp.Msg.Message, nil
 }
 
 // InitiateMediaUpload requests a presigned URL in chat-service under user context.

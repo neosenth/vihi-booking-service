@@ -38,6 +38,22 @@ func (r *RatingRepository) Create(ctx context.Context, rating *models.Rating) (*
 	return created, nil
 }
 
+func (r *RatingRepository) GetByID(ctx context.Context, ratingID uuid.UUID) (*models.Rating, error) {
+	query := `
+		SELECT id, job_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
+		FROM ratings
+		WHERE id = $1`
+
+	rating := &models.Rating{}
+	if err := r.db.GetContext(ctx, rating, query, ratingID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get rating by id: %w", err)
+	}
+	return rating, nil
+}
+
 // GetByJobID returns all ratings for a job.
 func (r *RatingRepository) GetByJobID(ctx context.Context, jobID uuid.UUID) ([]*models.Rating, error) {
 	ratings, _, err := r.GetByJobIDPaginated(ctx, jobID, 1, 100)

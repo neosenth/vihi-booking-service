@@ -23,14 +23,18 @@ func NewSmartMessageRepository(db *sqlx.DB) *SmartMessageRepository {
 // Create inserts a new smart message.
 func (r *SmartMessageRepository) Create(ctx context.Context, msg *models.SmartMessage) (*models.SmartMessage, error) {
 	query := `
-		INSERT INTO smart_messages (job_id, conversation_id, chat_message_id, type, sender_id, payload, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status, created_at, updated_at`
+		INSERT INTO smart_messages (
+			job_id, conversation_id, chat_message_id, type, sender_id, payload, status,
+			lifecycle_key, visible_to_user_id, interaction_state
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		RETURNING id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status,
+			lifecycle_key, visible_to_user_id, interaction_state, created_at, updated_at`
 
 	created := &models.SmartMessage{}
 	err := r.db.QueryRowxContext(ctx, query,
 		msg.JobID, msg.ConversationID, msg.ChatMessageID, msg.Type,
-		msg.SenderID, msg.Payload, msg.Status,
+		msg.SenderID, msg.Payload, msg.Status, msg.LifecycleKey, msg.VisibleToUserID, msg.InteractionState,
 	).StructScan(created)
 	if err != nil {
 		return nil, fmt.Errorf("create smart message: %w", err)
@@ -41,7 +45,8 @@ func (r *SmartMessageRepository) Create(ctx context.Context, msg *models.SmartMe
 // GetByID retrieves a smart message by ID.
 func (r *SmartMessageRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.SmartMessage, error) {
 	query := `
-		SELECT id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status, created_at, updated_at
+		SELECT id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status,
+			lifecycle_key, visible_to_user_id, interaction_state, created_at, updated_at
 		FROM smart_messages WHERE id = $1`
 
 	msg := &models.SmartMessage{}
@@ -57,7 +62,8 @@ func (r *SmartMessageRepository) GetByID(ctx context.Context, id uuid.UUID) (*mo
 // ListByConversation returns all smart messages for a conversation, ordered chronologically.
 func (r *SmartMessageRepository) ListByConversation(ctx context.Context, conversationID uuid.UUID) ([]*models.SmartMessage, error) {
 	query := `
-		SELECT id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status, created_at, updated_at
+		SELECT id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status,
+			lifecycle_key, visible_to_user_id, interaction_state, created_at, updated_at
 		FROM smart_messages
 		WHERE conversation_id = $1
 		ORDER BY created_at ASC`
@@ -86,7 +92,8 @@ func (r *SmartMessageRepository) UpdateStatus(ctx context.Context, id uuid.UUID,
 // ListByJobID returns all smart messages for a job, ordered chronologically.
 func (r *SmartMessageRepository) ListByJobID(ctx context.Context, jobID uuid.UUID) ([]*models.SmartMessage, error) {
 	query := `
-		SELECT id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status, created_at, updated_at
+		SELECT id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status,
+			lifecycle_key, visible_to_user_id, interaction_state, created_at, updated_at
 		FROM smart_messages
 		WHERE job_id = $1
 		ORDER BY created_at ASC
@@ -107,7 +114,8 @@ func (r *SmartMessageRepository) ListByJobIDPaginated(ctx context.Context, jobID
 	}
 
 	query := `
-		SELECT id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status, created_at, updated_at
+		SELECT id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status,
+			lifecycle_key, visible_to_user_id, interaction_state, created_at, updated_at
 		FROM smart_messages
 		WHERE job_id = $1
 		ORDER BY created_at ASC
@@ -118,4 +126,63 @@ func (r *SmartMessageRepository) ListByJobIDPaginated(ctx context.Context, jobID
 		return nil, 0, fmt.Errorf("list smart messages by job paginated: %w", err)
 	}
 	return msgs, total, nil
+}
+
+func (r *SmartMessageRepository) ListByJobAndLifecycleKeys(ctx context.Context, jobID uuid.UUID, lifecycleKeys []string) ([]*models.SmartMessage, error) {
+	if len(lifecycleKeys) == 0 {
+		return nil, nil
+	}
+	query, args, err := sqlx.In(`
+		SELECT id, job_id, conversation_id, chat_message_id, type, sender_id, payload, status,
+			lifecycle_key, visible_to_user_id, interaction_state, created_at, updated_at
+		FROM smart_messages
+		WHERE job_id = ? AND lifecycle_key IN (?)
+		ORDER BY created_at ASC
+	`, jobID, lifecycleKeys)
+	if err != nil {
+		return nil, fmt.Errorf("build list smart messages by lifecycle keys: %w", err)
+	}
+	query = r.db.Rebind(query)
+	var msgs []*models.SmartMessage
+	if err := r.db.SelectContext(ctx, &msgs, query, args...); err != nil {
+		return nil, fmt.Errorf("list smart messages by lifecycle keys: %w", err)
+	}
+	return msgs, nil
+}
+
+func (r *SmartMessageRepository) UpdateInteractionState(ctx context.Context, id uuid.UUID, state string) error {
+	result, err := r.db.ExecContext(
+		ctx,
+		`UPDATE smart_messages SET interaction_state = $2, updated_at = NOW() WHERE id = $1`,
+		id,
+		state,
+	)
+	if err != nil {
+		return fmt.Errorf("update smart message interaction_state: %w", err)
+	}
+	rows, _ := result.RowsAffected()
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (r *SmartMessageRepository) ReplacePayload(ctx context.Context, id uuid.UUID, payload models.JSONB, interactionState string) error {
+	result, err := r.db.ExecContext(
+		ctx,
+		`UPDATE smart_messages
+		 SET payload = $2, interaction_state = NULLIF($3, ''), updated_at = NOW()
+		 WHERE id = $1`,
+		id,
+		payload,
+		interactionState,
+	)
+	if err != nil {
+		return fmt.Errorf("replace smart message payload: %w", err)
+	}
+	rows, _ := result.RowsAffected()
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }

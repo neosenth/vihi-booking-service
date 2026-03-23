@@ -29,6 +29,11 @@ type JobOrder struct {
 
 	Status string `db:"status"`
 
+	WorkerAcknowledgedAt sql.NullTime   `db:"worker_acknowledged_at"`
+	HappyCode            sql.NullString `db:"happy_code"`
+	HappyCodeIssuedAt    sql.NullTime   `db:"happy_code_issued_at"`
+	HappyCodeLastSentAt  sql.NullTime   `db:"happy_code_last_sent_at"`
+
 	CreatedAt time.Time    `db:"created_at"`
 	UpdatedAt time.Time    `db:"updated_at"`
 	ClosedAt  sql.NullTime `db:"closed_at"`

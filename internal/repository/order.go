@@ -26,6 +26,7 @@ func (r *OrderRepository) Create(ctx context.Context, order *models.JobOrder) (*
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, job_id, poster_id, worker_id, hired_bid_id,
 			estimated_price, accepted_price, currency, status,
+			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at`
 	out := &models.JobOrder{}
 	if err := r.db.QueryRowxContext(
@@ -42,6 +43,7 @@ func (r *OrderRepository) GetByJobID(ctx context.Context, jobID uuid.UUID) (*mod
 	const q = `
 		SELECT id, job_id, poster_id, worker_id, hired_bid_id,
 			estimated_price, accepted_price, currency, status,
+			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at
 		FROM job_orders WHERE job_id = $1`
 	out := &models.JobOrder{}
@@ -62,6 +64,7 @@ func (r *OrderRepository) BatchGetByJobIDs(ctx context.Context, jobIDs []uuid.UU
 	query, args, err := sqlx.In(`
 		SELECT id, job_id, poster_id, worker_id, hired_bid_id,
 			estimated_price, accepted_price, currency, status,
+			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at
 		FROM job_orders WHERE job_id IN (?)`, jobIDs)
 	if err != nil {
@@ -85,6 +88,7 @@ func (r *OrderRepository) ListByUser(ctx context.Context, userID uuid.UUID, stat
 	dataQ := `
 		SELECT id, job_id, poster_id, worker_id, hired_bid_id,
 			estimated_price, accepted_price, currency, status,
+			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at
 		FROM job_orders WHERE (poster_id = $1 OR worker_id = $1)`
 
@@ -126,6 +130,7 @@ func (r *OrderRepository) UpsertActiveByJob(ctx context.Context, order *models.J
 			closed_at = NULL
 		RETURNING id, job_id, poster_id, worker_id, hired_bid_id,
 			estimated_price, accepted_price, currency, status,
+			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at`
 	out := &models.JobOrder{}
 	if err := r.db.QueryRowxContext(

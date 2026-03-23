@@ -20,6 +20,10 @@ func NewBidRepository(db *sqlx.DB) *BidRepository {
 	return &BidRepository{db: db}
 }
 
+func (r *BidRepository) DB() *sqlx.DB {
+	return r.db
+}
+
 // Create inserts a new bid (use within a transaction via CreateTx)
 func (r *BidRepository) Create(ctx context.Context, bid *models.Bid) (*models.Bid, error) {
 	query := `

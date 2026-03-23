@@ -460,6 +460,130 @@ func (h *JobHandler) HireBidder(
 	return connect.NewResponse(resp), nil
 }
 
+func (h *JobHandler) AcknowledgeHire(
+	ctx context.Context,
+	req *connect.Request[jobv1.AcknowledgeHireRequest],
+) (*connect.Response[jobv1.AcknowledgeHireResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+
+	jobID, err := uuid.Parse(req.Msg.JobId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+
+	job, order, err := h.jobService.AcknowledgeHire(ctx, userID, jobID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.AcknowledgeHireResponse{
+		Job:   jobToProto(job),
+		Order: orderToProto(order),
+	}), nil
+}
+
+func (h *JobHandler) IssueHappyCode(
+	ctx context.Context,
+	req *connect.Request[jobv1.IssueHappyCodeRequest],
+) (*connect.Response[jobv1.IssueHappyCodeResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+
+	jobID, err := uuid.Parse(req.Msg.JobId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+
+	code, job, order, err := h.jobService.IssueHappyCode(ctx, userID, jobID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.IssueHappyCodeResponse{
+		HappyCode: code,
+		Job:       jobToProto(job),
+		Order:     orderToProto(order),
+	}), nil
+}
+
+func (h *JobHandler) GetHappyCodeForPoster(
+	ctx context.Context,
+	req *connect.Request[jobv1.GetHappyCodeForPosterRequest],
+) (*connect.Response[jobv1.GetHappyCodeForPosterResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+
+	jobID, err := uuid.Parse(req.Msg.JobId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+
+	code, job, order, err := h.jobService.GetHappyCodeForPoster(ctx, userID, jobID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.GetHappyCodeForPosterResponse{
+		HappyCode: code,
+		Job:       jobToProto(job),
+		Order:     orderToProto(order),
+	}), nil
+}
+
+func (h *JobHandler) ResendHappyCode(
+	ctx context.Context,
+	req *connect.Request[jobv1.ResendHappyCodeRequest],
+) (*connect.Response[jobv1.ResendHappyCodeResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+
+	jobID, err := uuid.Parse(req.Msg.JobId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+
+	job, order, err := h.jobService.ResendHappyCode(ctx, userID, jobID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.ResendHappyCodeResponse{
+		Success: true,
+		Job:     jobToProto(job),
+		Order:   orderToProto(order),
+	}), nil
+}
+
+func (h *JobHandler) RegenerateHappyCode(
+	ctx context.Context,
+	req *connect.Request[jobv1.RegenerateHappyCodeRequest],
+) (*connect.Response[jobv1.RegenerateHappyCodeResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+
+	jobID, err := uuid.Parse(req.Msg.JobId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+
+	code, job, order, err := h.jobService.RegenerateHappyCode(ctx, userID, jobID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.RegenerateHappyCodeResponse{
+		HappyCode: code,
+		Job:       jobToProto(job),
+		Order:     orderToProto(order),
+	}), nil
+}
+
 func (h *JobHandler) CompleteJob(
 	ctx context.Context,
 	req *connect.Request[jobv1.CompleteJobRequest],
@@ -480,6 +604,29 @@ func (h *JobHandler) CompleteJob(
 	}
 
 	return connect.NewResponse(&jobv1.CompleteJobResponse{
+		Job: jobToProto(job),
+	}), nil
+}
+
+func (h *JobHandler) CompleteJobWithHappyCode(
+	ctx context.Context,
+	req *connect.Request[jobv1.CompleteJobWithHappyCodeRequest],
+) (*connect.Response[jobv1.CompleteJobWithHappyCodeResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+
+	jobID, err := uuid.Parse(req.Msg.JobId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+
+	job, err := h.jobService.CompleteJobWithHappyCode(ctx, userID, jobID, req.Msg.HappyCode)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.CompleteJobWithHappyCodeResponse{
 		Job: jobToProto(job),
 	}), nil
 }
@@ -796,6 +943,27 @@ func (h *JobHandler) GetJobRatings(
 	return connect.NewResponse(&jobv1.GetJobRatingsResponse{
 		Ratings:    ratingsToProto(ratings),
 		Pagination: createPaginationResponse(page, pageSize, total),
+	}), nil
+}
+
+func (h *JobHandler) GetRatingById(
+	ctx context.Context,
+	req *connect.Request[jobv1.GetRatingByIdRequest],
+) (*connect.Response[jobv1.GetRatingByIdResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
+	}
+	ratingID, err := uuid.Parse(req.Msg.RatingId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	rating, err := h.jobService.GetRatingByID(ctx, userID, ratingID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.GetRatingByIdResponse{
+		Rating: ratingToProto(rating),
 	}), nil
 }
 

@@ -11,17 +11,26 @@ import (
 
 // SmartMessage type constants
 const (
-	SmartMessageTypeJobCard          = "job_card"
-	SmartMessageTypeBidAccepted      = "bid_accepted"
-	SmartMessageTypeHireConfirmation = "hire_confirmation"
-	SmartMessageTypeScheduleVisit    = "schedule_visit"
-	SmartMessageTypeRemoteWork       = "remote_work"
-	SmartMessageTypeDeadline         = "deadline"
-	SmartMessageTypeMilestone        = "milestone"
-	SmartMessageTypeRateReview       = "rate_review"
-	SmartMessageTypeJobCompleted     = "job_completed"
-	SmartMessageTypeJobCancelled     = "job_cancelled"
-	SmartMessageTypeCustom           = "custom"
+	SmartMessageTypeJobCard                   = "job_card"
+	SmartMessageTypeBidAccepted               = "bid_accepted"
+	SmartMessageTypeHireConfirmation          = "hire_confirmation"
+	SmartMessageTypeScheduleVisit             = "schedule_visit"
+	SmartMessageTypeRemoteWork                = "remote_work"
+	SmartMessageTypeDeadline                  = "deadline"
+	SmartMessageTypeMilestone                 = "milestone"
+	SmartMessageTypeRateReview                = "rate_review"
+	SmartMessageTypeJobCompleted              = "job_completed"
+	SmartMessageTypeJobCancelled              = "job_cancelled"
+	SmartMessageTypeCustom                    = "custom"
+	SmartMessageTypeJobCardV1                 = "job_card_v1"
+	SmartMessageTypeBidAcceptedV1             = "bid_accepted_v1"
+	SmartMessageTypeHireConfirmationV1        = "hire_confirmation_v1"
+	SmartMessageTypeJobRatingRequestV1        = "job_rating_request_v1"
+	SmartMessageTypeJobRatingReceivedNoticeV1 = "job_rating_received_notice_v1"
+	SmartMessageTypeHappyCodePosterSessionV1  = "happy_code_poster_session_v1"
+	SmartMessageTypeHappyCodeWorkerPromptV1   = "happy_code_worker_prompt_v1"
+	SmartMessageTypeJobCompletedV1            = "job_completed_v1"
+	SmartMessageTypeJobCancelledV1            = "job_cancelled_v1"
 )
 
 // Actionable smart message types (recipient can accept/decline or mark complete)
@@ -58,16 +67,28 @@ const (
 	SmartMessageStatusExpired  = "expired"
 )
 
+const (
+	SmartInteractionStatePending    = "pending"
+	SmartInteractionStateCompleted  = "completed"
+	SmartInteractionStateDenied     = "denied"
+	SmartInteractionStateExpired    = "expired"
+	SmartInteractionStateSuperseded = "superseded"
+	SmartInteractionStateInfo       = "info"
+)
+
 // SmartMessage represents a structured message in a job conversation
 type SmartMessage struct {
-	ID             uuid.UUID      `db:"id"`
-	JobID          uuid.UUID      `db:"job_id"`
-	ConversationID uuid.UUID      `db:"conversation_id"`
-	ChatMessageID  uuid.NullUUID  `db:"chat_message_id"`
-	Type           string         `db:"type"`
-	SenderID       uuid.UUID      `db:"sender_id"`
-	Payload        JSONB          `db:"payload"`
-	Status         sql.NullString `db:"status"`
+	ID               uuid.UUID      `db:"id"`
+	JobID            uuid.UUID      `db:"job_id"`
+	ConversationID   uuid.UUID      `db:"conversation_id"`
+	ChatMessageID    uuid.NullUUID  `db:"chat_message_id"`
+	Type             string         `db:"type"`
+	SenderID         uuid.UUID      `db:"sender_id"`
+	Payload          JSONB          `db:"payload"`
+	Status           sql.NullString `db:"status"`
+	LifecycleKey     sql.NullString `db:"lifecycle_key"`
+	VisibleToUserID  uuid.NullUUID  `db:"visible_to_user_id"`
+	InteractionState sql.NullString `db:"interaction_state"`
 
 	CreatedAt time.Time `db:"created_at"`
 	UpdatedAt time.Time `db:"updated_at"`

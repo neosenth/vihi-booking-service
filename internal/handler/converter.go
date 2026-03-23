@@ -413,6 +413,18 @@ func orderToProto(o *models.JobOrder) *jobv1.JobOrder {
 	if o.ClosedAt.Valid {
 		pb.ClosedAt = o.ClosedAt.Time.Unix()
 	}
+	if o.WorkerAcknowledgedAt.Valid {
+		pb.WorkerAcknowledgedAt = o.WorkerAcknowledgedAt.Time.Unix()
+	}
+	if o.HappyCode.Valid {
+		pb.HappyCode = o.HappyCode.String
+	}
+	if o.HappyCodeIssuedAt.Valid {
+		pb.HappyCodeIssuedAt = o.HappyCodeIssuedAt.Time.Unix()
+	}
+	if o.HappyCodeLastSentAt.Valid {
+		pb.HappyCodeLastSentAt = o.HappyCodeLastSentAt.Time.Unix()
+	}
 	return pb
 }
 
@@ -430,25 +442,25 @@ func chatJobRibbonEntryToProto(e *service.ChatJobRibbonEntry) *jobv1.ChatJobRibb
 		return nil
 	}
 	return &jobv1.ChatJobRibbonItem{
-		JobId:              e.JobID,
-		BidId:              e.BidID,
-		Title:              e.Title,
-		Description:        e.Description,
+		JobId:                e.JobID,
+		BidId:                e.BidID,
+		Title:                e.Title,
+		Description:          e.Description,
 		TruncatedDescription: e.TruncatedDesc,
-		StatusLabel:        e.StatusLabel,
-		MediaUrl:           e.MediaURL,
-		VideoId:            e.VideoID,
-		IsUrgent:           e.IsUrgent,
-		LocationName:       e.LocationName,
-		ScheduledTime:      e.ScheduledTime,
-		Price:              e.Price,
-		Currency:           e.Currency,
-		CanCancel:          e.CanCancel,
-		CanStart:           e.CanStart,
-		CanMarkDone:        e.CanMarkDone,
-		CanHire:            e.CanHire,
-		CanReject:          e.CanReject,
-		IsPoster:           e.IsPoster,
+		StatusLabel:          e.StatusLabel,
+		MediaUrl:             e.MediaURL,
+		VideoId:              e.VideoID,
+		IsUrgent:             e.IsUrgent,
+		LocationName:         e.LocationName,
+		ScheduledTime:        e.ScheduledTime,
+		Price:                e.Price,
+		Currency:             e.Currency,
+		CanCancel:            e.CanCancel,
+		CanStart:             e.CanStart,
+		CanMarkDone:          e.CanMarkDone,
+		CanHire:              e.CanHire,
+		CanReject:            e.CanReject,
+		IsPoster:             e.IsPoster,
 	}
 }
 
@@ -472,6 +484,15 @@ func smartMessageToProto(m *models.SmartMessage) *jobv1.SmartMessage {
 	}
 	if m.Status.Valid {
 		pb.Status = smartMessageStatusToProto(m.Status.String)
+	}
+	if m.LifecycleKey.Valid {
+		pb.LifecycleKey = m.LifecycleKey.String
+	}
+	if m.VisibleToUserID.Valid {
+		pb.VisibleToUserId = m.VisibleToUserID.UUID.String()
+	}
+	if m.InteractionState.Valid {
+		pb.InteractionState = m.InteractionState.String
 	}
 	return pb
 }
@@ -508,6 +529,24 @@ func smartMessageTypeToProto(s string) jobv1.SmartMessageType {
 		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_JOB_CANCELLED
 	case models.SmartMessageTypeCustom:
 		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_CUSTOM
+	case models.SmartMessageTypeJobCardV1:
+		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_JOB_CARD_V1
+	case models.SmartMessageTypeBidAcceptedV1:
+		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_BID_ACCEPTED_V1
+	case models.SmartMessageTypeHireConfirmationV1:
+		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_HIRE_CONFIRMATION_V1
+	case models.SmartMessageTypeJobRatingRequestV1:
+		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_JOB_RATING_REQUEST_V1
+	case models.SmartMessageTypeJobRatingReceivedNoticeV1:
+		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_JOB_RATING_RECEIVED_NOTICE_V1
+	case models.SmartMessageTypeHappyCodePosterSessionV1:
+		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_HAPPY_CODE_POSTER_SESSION_V1
+	case models.SmartMessageTypeHappyCodeWorkerPromptV1:
+		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_HAPPY_CODE_WORKER_PROMPT_V1
+	case models.SmartMessageTypeJobCompletedV1:
+		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_JOB_COMPLETED_V1
+	case models.SmartMessageTypeJobCancelledV1:
+		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_JOB_CANCELLED_V1
 	default:
 		return jobv1.SmartMessageType_SMART_MESSAGE_TYPE_UNSPECIFIED
 	}
@@ -537,6 +576,24 @@ func smartMessageTypeFromProto(t jobv1.SmartMessageType) string {
 		return models.SmartMessageTypeJobCancelled
 	case jobv1.SmartMessageType_SMART_MESSAGE_TYPE_CUSTOM:
 		return models.SmartMessageTypeCustom
+	case jobv1.SmartMessageType_SMART_MESSAGE_TYPE_JOB_CARD_V1:
+		return models.SmartMessageTypeJobCardV1
+	case jobv1.SmartMessageType_SMART_MESSAGE_TYPE_BID_ACCEPTED_V1:
+		return models.SmartMessageTypeBidAcceptedV1
+	case jobv1.SmartMessageType_SMART_MESSAGE_TYPE_HIRE_CONFIRMATION_V1:
+		return models.SmartMessageTypeHireConfirmationV1
+	case jobv1.SmartMessageType_SMART_MESSAGE_TYPE_JOB_RATING_REQUEST_V1:
+		return models.SmartMessageTypeJobRatingRequestV1
+	case jobv1.SmartMessageType_SMART_MESSAGE_TYPE_JOB_RATING_RECEIVED_NOTICE_V1:
+		return models.SmartMessageTypeJobRatingReceivedNoticeV1
+	case jobv1.SmartMessageType_SMART_MESSAGE_TYPE_HAPPY_CODE_POSTER_SESSION_V1:
+		return models.SmartMessageTypeHappyCodePosterSessionV1
+	case jobv1.SmartMessageType_SMART_MESSAGE_TYPE_HAPPY_CODE_WORKER_PROMPT_V1:
+		return models.SmartMessageTypeHappyCodeWorkerPromptV1
+	case jobv1.SmartMessageType_SMART_MESSAGE_TYPE_JOB_COMPLETED_V1:
+		return models.SmartMessageTypeJobCompletedV1
+	case jobv1.SmartMessageType_SMART_MESSAGE_TYPE_JOB_CANCELLED_V1:
+		return models.SmartMessageTypeJobCancelledV1
 	default:
 		return models.SmartMessageTypeCustom
 	}
