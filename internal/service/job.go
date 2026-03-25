@@ -89,28 +89,28 @@ func NewJobService(
 	}
 }
 
-// publishJobEvent sends a job event to NATS (best-effort, non-blocking)
+// publishJobEvent sends a job event to NATS.
 func (s *JobService) publishJobEvent(ctx context.Context, payload natspkg.JobEventPayload) {
 	if s.jobProducer == nil {
 		return
 	}
-	go func(p natspkg.JobEventPayload) {
-		if p.ActorID != "" && p.ActorUsername == "" && p.ActorAvatarURL == "" && s.userClient != nil {
-			if actorID, err := uuid.Parse(p.ActorID); err == nil && actorID != uuid.Nil {
-				lookupCtx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
-				user, userErr := s.userClient.GetUser(lookupCtx, actorID)
-				cancel()
-				if userErr == nil && user != nil {
-					p.ActorUsername = strings.TrimSpace(user.Username)
-					if p.ActorUsername == "" {
-						p.ActorUsername = strings.TrimSpace(user.DisplayName)
-					}
-					p.ActorAvatarURL = strings.TrimSpace(user.AvatarURL)
+	if payload.ActorID != "" && payload.ActorUsername == "" && payload.ActorAvatarURL == "" && s.userClient != nil {
+		if actorID, err := uuid.Parse(payload.ActorID); err == nil && actorID != uuid.Nil {
+			lookupCtx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
+			user, userErr := s.userClient.GetUser(lookupCtx, actorID)
+			cancel()
+			if userErr == nil && user != nil {
+				payload.ActorUsername = strings.TrimSpace(user.Username)
+				if payload.ActorUsername == "" {
+					payload.ActorUsername = strings.TrimSpace(user.DisplayName)
 				}
+				payload.ActorAvatarURL = strings.TrimSpace(user.AvatarURL)
 			}
 		}
-		s.jobProducer.Publish(context.Background(), p)
-	}(payload)
+	}
+	publishCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	s.jobProducer.Publish(publishCtx, payload)
 }
 
 // jobVideoThumbnailURL resolves the linked video's thumbnail for NATS payloads (alerts, rich notifications).
@@ -822,9 +822,15 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 		rejectedIDs = append(rejectedIDs, r.BidderID.String())
 	}
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:             natspkg.EventHired,
-		JobID:             job.ID.String(),
-		BidID:             bid.ID.String(),
+		Event: natspkg.EventHired,
+		JobID: job.ID.String(),
+		BidID: bid.ID.String(),
+		ConversationID: func() string {
+			if bid.ConversationID.Valid {
+				return bid.ConversationID.UUID.String()
+			}
+			return ""
+		}(),
 		PosterID:          job.PosterID.String(),
 		HiredUserID:       bid.BidderID.String(),
 		JobTitle:          job.Title,
@@ -988,13 +994,15 @@ func (s *JobService) CancelHiring(ctx context.Context, userID uuid.UUID, jobID u
 		workerID = job.HiredUserID.UUID.String()
 	}
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:        natspkg.EventCancelled,
-		JobID:        job.ID.String(),
-		PosterID:     job.PosterID.String(),
-		WorkerID:     workerID,
-		JobTitle:     job.Title,
-		CancelledBy:  "poster",
-		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
+		Event:          natspkg.EventCancelled,
+		JobID:          job.ID.String(),
+		BidID:          job.HiredBidID.UUID.String(),
+		ConversationID: conversationID.String(),
+		PosterID:       job.PosterID.String(),
+		WorkerID:       workerID,
+		JobTitle:       job.Title,
+		CancelledBy:    "poster",
+		ThumbnailURL:   s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 
 	job.Status = newStatus
@@ -1088,13 +1096,15 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 		return nil, errutil.WrapError(errutil.ErrInternal, "get job after clear hired")
 	}
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:        natspkg.EventCancelled,
-		JobID:        jobID.String(),
-		PosterID:     job.PosterID.String(),
-		WorkerID:     userID.String(),
-		JobTitle:     job.Title,
-		CancelledBy:  "worker",
-		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
+		Event:          natspkg.EventCancelled,
+		JobID:          jobID.String(),
+		BidID:          bidID.String(),
+		ConversationID: bid.ConversationID.UUID.String(),
+		PosterID:       job.PosterID.String(),
+		WorkerID:       userID.String(),
+		JobTitle:       job.Title,
+		CancelledBy:    "worker",
+		ThumbnailURL:   s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 	if bid.ConversationID.Valid {
 		s.patchSmartMessages(

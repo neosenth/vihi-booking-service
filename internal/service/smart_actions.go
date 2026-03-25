@@ -247,12 +247,14 @@ func (s *JobService) completeJobAndEmit(ctx context.Context, userID uuid.UUID, j
 		workerID = job.HiredUserID.UUID.String()
 	}
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:        natspkg.EventCompleted,
-		JobID:        job.ID.String(),
-		PosterID:     job.PosterID.String(),
-		WorkerID:     workerID,
-		JobTitle:     job.Title,
-		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
+		Event:          natspkg.EventCompleted,
+		JobID:          job.ID.String(),
+		BidID:          job.HiredBidID.UUID.String(),
+		ConversationID: conversationID.String(),
+		PosterID:       job.PosterID.String(),
+		WorkerID:       workerID,
+		JobTitle:       job.Title,
+		ThumbnailURL:   s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
 
 	s.patchSmartMessages(
