@@ -68,7 +68,6 @@ func main() {
 	bidRepo := repository.NewBidRepository(db)
 	quotaRepo := repository.NewQuotaRepository(db)
 	ratingRepo := repository.NewRatingRepository(db)
-	smartMsgRepo := repository.NewSmartMessageRepository(db)
 	cancellationRepo := repository.NewCancellationRepository(db)
 
 	// Initialize user client (for phone lookup in bid quota)
@@ -122,7 +121,6 @@ func main() {
 		bidRepo,
 		quotaRepo,
 		ratingRepo,
-		smartMsgRepo,
 		cancellationRepo,
 		userClient,
 		chatClient,

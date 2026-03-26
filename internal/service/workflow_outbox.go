@@ -47,6 +47,7 @@ const (
 	workflowEventTypeHappyCodeRegenerated = "workflow.happy_code_regenerated"
 	workflowEventTypeHappyCodeResent      = "workflow.happy_code_resent"
 	workflowEventTypeWorkflowCompleted    = "workflow.completed"
+	workflowEventTypeRatingSubmitted      = "workflow.rating_submitted"
 	workflowEventTypeCancelledByPoster    = "workflow.cancelled_by_poster"
 	workflowEventTypeCancelledByWorker    = "workflow.cancelled_by_worker"
 	workflowEventTypeCancellationRequest  = "workflow.cancellation_requested"

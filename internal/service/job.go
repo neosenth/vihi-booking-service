@@ -17,7 +17,6 @@ import (
 	"git.xsenth.com/neosenth/vihi-job-service/internal/config"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/repository"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/smartpayload"
 	"git.xsenth.com/neosenth/vihi-job-service/pkg/errutil"
 	natspkg "git.xsenth.com/neosenth/vihi-job-service/pkg/nats"
 	s3storage "git.xsenth.com/neosenth/vihi-job-service/pkg/s3"
@@ -47,7 +46,6 @@ type JobService struct {
 	bidRepo           *repository.BidRepository
 	quotaRepo         *repository.QuotaRepository
 	ratingRepo        *repository.RatingRepository
-	smartMsgRepo      *repository.SmartMessageRepository
 	cancellationRepo  *repository.CancellationRepository
 	userClient        *client.UserClient
 	chatClient        *client.ChatClient
@@ -68,7 +66,6 @@ func NewJobService(
 	bidRepo *repository.BidRepository,
 	quotaRepo *repository.QuotaRepository,
 	ratingRepo *repository.RatingRepository,
-	smartMsgRepo *repository.SmartMessageRepository,
 	cancellationRepo *repository.CancellationRepository,
 	userClient *client.UserClient,
 	chatClient *client.ChatClient,
@@ -87,7 +84,6 @@ func NewJobService(
 		bidRepo:           bidRepo,
 		quotaRepo:         quotaRepo,
 		ratingRepo:        ratingRepo,
-		smartMsgRepo:      smartMsgRepo,
 		cancellationRepo:  cancellationRepo,
 		userClient:        userClient,
 		chatClient:        chatClient,
@@ -290,7 +286,7 @@ func (s *JobService) CancelJob(ctx context.Context, userID uuid.UUID, jobID uuid
 	if err := s.jobRepo.UpdateStatus(ctx, jobID, models.JobStatusCancelled); err != nil {
 		return errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("cancel job: %v", err))
 	}
-	// Safety net: if an order exists due to legacy/inconsistent state, close it.
+	// Safety net: if an order exists in an inconsistent state, close it.
 	if s.orderRepo != nil {
 		if err := s.orderRepo.CloseByJobID(ctx, jobID, models.OrderStatusCancelledByPoster); err != nil {
 			log.Printf("[Order] WARNING: failed to close order on cancel job %s: %v", jobID, err)
@@ -582,8 +578,8 @@ func (s *JobService) GetMyBids(ctx context.Context, userID uuid.UUID, status str
 // ==================== ACCEPT / REJECT ====================
 
 // AcceptBid accepts a bid (poster only, job must be OPEN).
-// Creates a chat conversation between poster and bidder, sets conversation_id on bid,
-// and persists a JOB_CARD smart message.
+// Creates or reuses the direct conversation, stores conversation_id on the bid,
+// and seeds the workflow instance that drives cards, milestones, ribbon items, and notifications.
 func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid.UUID) (*models.Bid, error) {
 	bid, err := s.bidRepo.GetByID(ctx, bidID)
 	if err != nil {
@@ -1396,149 +1392,6 @@ func (s *JobService) GetNearbyJobs(ctx context.Context, lat, lng, radiusKm float
 	return s.jobRepo.GetNearbyJobs(ctx, lat, lng, radiusKm, page, pageSize)
 }
 
-// ==================== SMART MESSAGES ====================
-
-// SendSmartMessage creates and persists a smart message in a job conversation.
-func (s *JobService) SendSmartMessage(
-	ctx context.Context, userID uuid.UUID, jobID uuid.UUID,
-	conversationID uuid.UUID, msgType string, payloadJSON string,
-) (*models.SmartMessage, error) {
-	// Validate job exists and user is a participant
-	job, err := s.jobRepo.GetByID(ctx, jobID)
-	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "get job")
-	}
-	if job == nil {
-		return nil, errutil.ErrNotFound
-	}
-	if job.PosterID != userID && (!job.HiredUserID.Valid || job.HiredUserID.UUID != userID) {
-		return nil, errutil.ErrNotParticipant
-	}
-
-	// Optional: for actionable types, require non-empty payload
-	if models.IsActionableSmartMessageType(msgType) && (payloadJSON == "" || len(strings.TrimSpace(payloadJSON)) == 0) {
-		return nil, errutil.WrapError(errutil.ErrInvalidInput, "actionable smart message requires non-empty payload")
-	}
-
-	// Send a text summary into the chat
-	chatContent := fmt.Sprintf("📋 %s", msgType)
-	recipientID := job.PosterID.String()
-	if userID == job.PosterID {
-		if !job.HiredUserID.Valid {
-			return nil, errutil.ErrNotParticipant
-		}
-		recipientID = job.HiredUserID.UUID.String()
-	}
-	chatMsgID, err := s.chatClient.SendTextMessage(ctx, conversationID.String(), userID.String(), recipientID, chatContent)
-	if err != nil {
-		log.Printf("[SmartMsg] WARNING: failed to send chat message: %v", err)
-	}
-
-	var chatMsgUUID uuid.NullUUID
-	if chatMsgID != "" {
-		if parsed, parseErr := uuid.Parse(chatMsgID); parseErr == nil {
-			chatMsgUUID = uuid.NullUUID{UUID: parsed, Valid: true}
-		}
-	}
-
-	smartMsg := &models.SmartMessage{
-		JobID:          jobID,
-		ConversationID: conversationID,
-		ChatMessageID:  chatMsgUUID,
-		Type:           msgType,
-		SenderID:       userID,
-		Payload:        models.JSONB(payloadJSON),
-		Status:         sql.NullString{String: models.SmartMessageStatusPending, Valid: true},
-	}
-
-	created, err := s.smartMsgRepo.Create(ctx, smartMsg)
-	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "create smart message")
-	}
-
-	log.Printf("[SmartMsg] User %s sent %s for job %s", userID, msgType, jobID)
-	return created, nil
-}
-
-// RespondToSmartMessage updates a smart message's status (accept/decline). Only the recipient of an actionable
-// message type can respond; status must be pending; response must be accepted, declined, or expired.
-func (s *JobService) RespondToSmartMessage(
-	ctx context.Context, userID uuid.UUID, smartMsgID uuid.UUID, response string,
-) (*models.SmartMessage, error) {
-	msg, err := s.smartMsgRepo.GetByID(ctx, smartMsgID)
-	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "get smart message")
-	}
-	if msg == nil {
-		return nil, errutil.ErrNotFound
-	}
-
-	// 1. Only actionable types accept a response
-	if !models.IsActionableSmartMessageType(msg.Type) {
-		return nil, errutil.ErrSmartMessageNotActionable
-	}
-
-	// 2. Only the recipient can respond (the other participant: if sender is poster, recipient is worker, and vice versa)
-	if msg.SenderID == userID {
-		return nil, errutil.ErrNotRecipient
-	}
-
-	// 3. Status must be pending
-	currentStatus := ""
-	if msg.Status.Valid {
-		currentStatus = msg.Status.String
-	}
-	if currentStatus != models.SmartMessageStatusPending {
-		return nil, errutil.ErrSmartMessageAlreadyResponded
-	}
-
-	// 4. Response must be accepted, declined, or expired
-	if !models.IsValidSmartMessageResponse(response) {
-		return nil, errutil.ErrInvalidResponse
-	}
-
-	// Validate user is a participant of the job (recipient is always poster or hired worker)
-	job, err := s.jobRepo.GetByID(ctx, msg.JobID)
-	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "get job")
-	}
-	if job == nil {
-		return nil, errutil.ErrNotFound
-	}
-	if job.PosterID != userID && (!job.HiredUserID.Valid || job.HiredUserID.UUID != userID) {
-		return nil, errutil.ErrNotParticipant
-	}
-
-	if err := s.smartMsgRepo.UpdateStatus(ctx, smartMsgID, response); err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "update smart message status")
-	}
-
-	msg.Status = sql.NullString{String: response, Valid: true}
-	log.Printf("[SmartMsg] User %s responded %s to smart message %s", userID, response, smartMsgID)
-	return msg, nil
-}
-
-// GetJobTimeline returns the smart message timeline for a job.
-func (s *JobService) GetJobTimeline(ctx context.Context, userID uuid.UUID, jobID uuid.UUID, page, pageSize int) ([]*models.SmartMessage, int64, error) {
-	// Validate job exists and user is a participant
-	job, err := s.jobRepo.GetByID(ctx, jobID)
-	if err != nil {
-		return nil, 0, errutil.WrapError(errutil.ErrInternal, "get job")
-	}
-	if job == nil {
-		return nil, 0, errutil.ErrNotFound
-	}
-	if job.PosterID != userID && (!job.HiredUserID.Valid || job.HiredUserID.UUID != userID) {
-		return nil, 0, errutil.ErrNotParticipant
-	}
-
-	msgs, total, err := s.smartMsgRepo.ListByJobIDPaginated(ctx, jobID, page, pageSize)
-	if err != nil {
-		return nil, 0, errutil.WrapError(errutil.ErrInternal, "list smart messages")
-	}
-	return msgs, total, nil
-}
-
 // ==================== RATINGS ====================
 type reviewUploadSession struct {
 	UploadID    string `json:"upload_id"`
@@ -1724,20 +1577,52 @@ func (s *JobService) SubmitRating(
 		rating.ReviewText = sql.NullString{String: reviewText, Valid: true}
 	}
 
-	created, err := s.ratingRepo.Create(ctx, rating)
+	workflow, err := s.workflowRepo.GetLatestByJobID(ctx, jobID)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "load latest workflow")
+	}
+	if workflow == nil {
+		return nil, errutil.ErrNotFound
+	}
+	bid, err := s.bidRepo.GetByID(ctx, workflow.BidID)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "load workflow bid")
+	}
+	if bid == nil {
+		return nil, errutil.ErrNotFound
+	}
+
+	tx, err := s.bidRepo.BeginTx(ctx)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "begin rating tx")
+	}
+	defer tx.Rollback()
+
+	created, err := s.ratingRepo.CreateTx(ctx, tx, rating)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "create rating")
 	}
-	s.patchSmartMessages(
-		ctx,
-		jobID,
-		[]string{ratingRequestLifecycleKey(userID)},
-		smartpayload.StateCompleted,
-		[]smartpayload.Action{},
-	)
-	if order, conversationID, _, loadErr := s.loadOrderAndConversation(ctx, job); loadErr == nil {
-		s.emitRatingReceivedNotice(ctx, job, conversationID, created)
-		_ = order
+
+	next := *workflow
+	updatedWorkflow, err := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, workflow.Version, &next)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "update workflow rating projection state")
+	}
+	if updatedWorkflow == nil {
+		return nil, errutil.ErrWorkflowVersionConflict
+	}
+	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
+		EventType: workflowEventTypeRatingSubmitted,
+		ActorID:   userID,
+		Workflow:  updatedWorkflow,
+		Job:       job,
+		Bid:       bid,
+		Milestone: workflowMilestoneCard(updatedWorkflow, job, bid, "Review submitted", "A review was submitted for this job."),
+	}); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue rating projection")
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "commit rating tx")
 	}
 
 	log.Printf(

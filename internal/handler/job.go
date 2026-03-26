@@ -581,8 +581,8 @@ func (h *JobHandler) ExecuteJobWorkflowAction(
 		return nil, errutil.ToConnectError(err)
 	}
 	resp := &jobv1.ExecuteJobWorkflowActionResponse{
-		Snapshot:  snapshot,
-		Reopened:  reopened,
+		Snapshot: snapshot,
+		Reopened: reopened,
 	}
 	if job != nil {
 		resp.Job = jobToProto(job)
@@ -890,92 +890,6 @@ func (h *JobHandler) ListActiveJobsForConversation(
 	return connect.NewResponse(&jobv1.ListActiveJobsForConversationResponse{
 		Items:         items,
 		WorkflowItems: workflowItems,
-	}), nil
-}
-
-// ================== SMART MESSAGES ==================
-
-func (h *JobHandler) SendSmartMessage(
-	ctx context.Context,
-	req *connect.Request[jobv1.SendSmartMessageRequest],
-) (*connect.Response[jobv1.SendSmartMessageResponse], error) {
-	userID := middleware.MustGetUserID(ctx)
-	if userID == uuid.Nil {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
-	}
-
-	jobID, err := uuid.Parse(req.Msg.JobId)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid job_id"))
-	}
-	conversationID, err := uuid.Parse(req.Msg.ConversationId)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid conversation_id"))
-	}
-
-	msgType := smartMessageTypeFromProto(req.Msg.Type)
-	msg, err := h.jobService.SendSmartMessage(ctx, userID, jobID, conversationID, msgType, req.Msg.PayloadJson)
-	if err != nil {
-		return nil, errutil.ToConnectError(err)
-	}
-
-	return connect.NewResponse(&jobv1.SendSmartMessageResponse{
-		SmartMessage: smartMessageToProto(msg),
-	}), nil
-}
-
-func (h *JobHandler) RespondToSmartMessage(
-	ctx context.Context,
-	req *connect.Request[jobv1.RespondToSmartMessageRequest],
-) (*connect.Response[jobv1.RespondToSmartMessageResponse], error) {
-	userID := middleware.MustGetUserID(ctx)
-	if userID == uuid.Nil {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
-	}
-
-	smartMsgID, err := uuid.Parse(req.Msg.SmartMessageId)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid smart_message_id"))
-	}
-
-	response := smartMessageStatusFromProto(req.Msg.Response)
-	if response == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid response status"))
-	}
-
-	msg, err := h.jobService.RespondToSmartMessage(ctx, userID, smartMsgID, response)
-	if err != nil {
-		return nil, errutil.ToConnectError(err)
-	}
-
-	return connect.NewResponse(&jobv1.RespondToSmartMessageResponse{
-		SmartMessage: smartMessageToProto(msg),
-	}), nil
-}
-
-func (h *JobHandler) GetJobTimeline(
-	ctx context.Context,
-	req *connect.Request[jobv1.GetJobTimelineRequest],
-) (*connect.Response[jobv1.GetJobTimelineResponse], error) {
-	userID := middleware.MustGetUserID(ctx)
-	if userID == uuid.Nil {
-		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
-	}
-
-	jobID, err := uuid.Parse(req.Msg.JobId)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid job_id"))
-	}
-
-	page, pageSize := extractPagination(req.Msg.Pagination)
-	msgs, total, err := h.jobService.GetJobTimeline(ctx, userID, jobID, page, pageSize)
-	if err != nil {
-		return nil, errutil.ToConnectError(err)
-	}
-
-	return connect.NewResponse(&jobv1.GetJobTimelineResponse{
-		Timeline:   smartMessagesToProto(msgs),
-		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
 

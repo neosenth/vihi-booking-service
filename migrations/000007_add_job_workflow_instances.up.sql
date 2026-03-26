@@ -37,25 +37,3 @@ CREATE INDEX IF NOT EXISTS idx_job_workflow_instances_poster_id
 
 CREATE INDEX IF NOT EXISTS idx_job_workflow_instances_state
     ON job_workflow_instances(state);
-
-ALTER TABLE smart_messages
-    ADD COLUMN IF NOT EXISTS workflow_instance_id UUID,
-    ADD COLUMN IF NOT EXISTS projection_key VARCHAR(160),
-    ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS card_kind VARCHAR(32);
-
-CREATE INDEX IF NOT EXISTS idx_smart_messages_workflow_instance_id
-    ON smart_messages(workflow_instance_id)
-    WHERE workflow_instance_id IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS idx_smart_messages_projection_key
-    ON smart_messages(projection_key)
-    WHERE projection_key IS NOT NULL;
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_smart_messages_projection_shared
-    ON smart_messages(conversation_id, projection_key)
-    WHERE projection_key IS NOT NULL AND visible_to_user_id IS NULL;
-
-CREATE UNIQUE INDEX IF NOT EXISTS uq_smart_messages_projection_visible
-    ON smart_messages(conversation_id, projection_key, visible_to_user_id)
-    WHERE projection_key IS NOT NULL AND visible_to_user_id IS NOT NULL;

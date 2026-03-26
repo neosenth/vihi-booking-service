@@ -22,13 +22,21 @@ func NewRatingRepository(db *sqlx.DB) *RatingRepository {
 
 // Create inserts a new rating.
 func (r *RatingRepository) Create(ctx context.Context, rating *models.Rating) (*models.Rating, error) {
+	return r.create(ctx, r.db, rating)
+}
+
+func (r *RatingRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, rating *models.Rating) (*models.Rating, error) {
+	return r.create(ctx, tx, rating)
+}
+
+func (r *RatingRepository) create(ctx context.Context, exec dbExecutor, rating *models.Rating) (*models.Rating, error) {
 	query := `
 		INSERT INTO ratings (job_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, job_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at`
 
 	created := &models.Rating{}
-	err := r.db.QueryRowxContext(ctx, query,
+	err := exec.QueryRowxContext(ctx, query,
 		rating.JobID, rating.RaterID, rating.RatedUserID, rating.RaterRole,
 		rating.Score, rating.ReviewText, rating.PhotoURLs, rating.VideoURLs,
 	).StructScan(created)

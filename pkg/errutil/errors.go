@@ -38,13 +38,8 @@ var (
 	ErrHappyCodeNotIssued        = errors.New("happy code has not been issued yet")
 	ErrHappyCodeAttemptsExceeded = errors.New("too many invalid happy code attempts, try again later")
 	ErrHireNotAcknowledged       = errors.New("worker must acknowledge the hire before happy code can be issued")
-	// Phase 5: actionable smart messages
-	ErrSmartMessageNotActionable    = errors.New("this smart message type does not require or accept a response")
-	ErrNotRecipient                 = errors.New("only the recipient of the smart message can respond")
-	ErrSmartMessageAlreadyResponded = errors.New("smart message was already accepted or declined")
-	ErrInvalidResponse              = errors.New("response must be accepted, declined, or expired")
-	ErrWorkflowVersionConflict      = errors.New("workflow state changed, refresh and try again")
-	ErrInvalidWorkflowTransition    = errors.New("invalid workflow transition for current state")
+	ErrWorkflowVersionConflict   = errors.New("workflow state changed, refresh and try again")
+	ErrInvalidWorkflowTransition = errors.New("invalid workflow transition for current state")
 )
 
 // ToConnectError converts a domain error to a Connect error
@@ -62,7 +57,7 @@ func ToConnectError(err error) *connect.Error {
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	case errors.Is(err, ErrUnauthorized):
 		return connect.NewError(connect.CodeUnauthenticated, err)
-	case errors.Is(err, ErrForbidden), errors.Is(err, ErrNotJobPoster), errors.Is(err, ErrNotBidder), errors.Is(err, ErrNotParticipant), errors.Is(err, ErrNotRecipient), errors.Is(err, ErrNotHiredWorker):
+	case errors.Is(err, ErrForbidden), errors.Is(err, ErrNotJobPoster), errors.Is(err, ErrNotBidder), errors.Is(err, ErrNotParticipant), errors.Is(err, ErrNotHiredWorker):
 		return connect.NewError(connect.CodePermissionDenied, err)
 	case errors.Is(err, ErrUnavailable):
 		return connect.NewError(connect.CodeUnavailable, err)
@@ -76,8 +71,7 @@ func ToConnectError(err error) *connect.Error {
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	case errors.Is(err, ErrJobClosed), errors.Is(err, ErrBidNotPending), errors.Is(err, ErrBidNotAccepted),
 		errors.Is(err, ErrJobNotHired), errors.Is(err, ErrSelfBid), errors.Is(err, ErrJobNotCompleted),
-		errors.Is(err, ErrInvalidScore), errors.Is(err, ErrSmartMessageNotActionable),
-		errors.Is(err, ErrSmartMessageAlreadyResponded), errors.Is(err, ErrInvalidResponse),
+		errors.Is(err, ErrInvalidScore),
 		errors.Is(err, ErrHappyCodeRequired), errors.Is(err, ErrInvalidHappyCode),
 		errors.Is(err, ErrHappyCodeNotIssued), errors.Is(err, ErrHappyCodeAttemptsExceeded), errors.Is(err, ErrHireNotAcknowledged),
 		errors.Is(err, ErrWorkflowVersionConflict), errors.Is(err, ErrInvalidWorkflowTransition):

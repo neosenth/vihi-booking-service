@@ -120,28 +120,6 @@ CREATE INDEX idx_ratings_job_id ON ratings (job_id);
 CREATE INDEX idx_ratings_rated_user ON ratings (rated_user_id);
 
 -- ============================================
--- SMART MESSAGES
--- ============================================
-CREATE TABLE IF NOT EXISTS smart_messages (
-    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    job_id          UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-    conversation_id UUID NOT NULL,
-    chat_message_id UUID,
-    type            VARCHAR(30) NOT NULL,
-    sender_id       UUID NOT NULL,
-    payload         JSONB NOT NULL DEFAULT '{}',
-    status          VARCHAR(20),
-
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- Indexes for smart_messages
-CREATE INDEX idx_smart_messages_job_id ON smart_messages (job_id);
-CREATE INDEX idx_smart_messages_conversation_id ON smart_messages (conversation_id);
-CREATE INDEX idx_smart_messages_type ON smart_messages (type);
-
--- ============================================
 -- CANCELLATION RECORDS
 -- ============================================
 CREATE TABLE IF NOT EXISTS cancellation_records (
@@ -176,10 +154,5 @@ CREATE TRIGGER update_jobs_updated_at
 
 CREATE TRIGGER update_bids_updated_at
     BEFORE UPDATE ON bids
-    FOR EACH ROW
-    EXECUTE FUNCTION update_updated_at_column();
-
-CREATE TRIGGER update_smart_messages_updated_at
-    BEFORE UPDATE ON smart_messages
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();

@@ -41,7 +41,6 @@ func main() {
 		repository.NewBidRepository(db),
 		repository.NewQuotaRepository(db),
 		repository.NewRatingRepository(db),
-		repository.NewSmartMessageRepository(db),
 		repository.NewCancellationRepository(db),
 		nil,
 		nil,

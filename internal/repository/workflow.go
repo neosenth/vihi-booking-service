@@ -91,6 +91,27 @@ func (r *WorkflowRepository) GetByID(ctx context.Context, id uuid.UUID) (*models
 	return out, nil
 }
 
+func (r *WorkflowRepository) GetLatestByJobID(ctx context.Context, jobID uuid.UUID) (*models.JobWorkflowInstance, error) {
+	const q = `
+		SELECT id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
+			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			cancellation_reason, created_at, updated_at
+		FROM job_workflow_instances
+		WHERE job_id = $1
+		ORDER BY updated_at DESC, created_at DESC
+		LIMIT 1
+	`
+	out := &models.JobWorkflowInstance{}
+	if err := r.db.GetContext(ctx, out, q, jobID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get latest workflow by job id: %w", err)
+	}
+	return out, nil
+}
+
 func (r *WorkflowRepository) GetLatestActiveByBidID(ctx context.Context, bidID uuid.UUID) (*models.JobWorkflowInstance, error) {
 	const q = `
 		SELECT id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,

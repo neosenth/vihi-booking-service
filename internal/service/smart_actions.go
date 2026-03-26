@@ -170,7 +170,10 @@ func (s *JobService) setHappyCodeForWorkflowAction(ctx context.Context, userID, 
 
 	code := strings.TrimSpace(order.HappyCode.String)
 	if !onlyIfMissing || code == "" {
-		code = generateHappyCode()
+		code, err = generateHappyCode()
+		if err != nil {
+			return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "generate happy code")
+		}
 	}
 	now := time.Now().UTC()
 	tx, err := s.bidRepo.BeginTx(ctx)
@@ -397,56 +400,45 @@ func (s *JobService) completeJobAndEmit(ctx context.Context, userID uuid.UUID, j
 	if wfErr != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "load workflow for completion")
 	}
-	if workflow != nil {
-		bid, bidErr := s.bidRepo.GetByID(ctx, workflow.BidID)
-		if bidErr != nil || bid == nil {
-			return nil, errutil.WrapError(errutil.ErrInternal, "load workflow bid for completion")
-		}
-		next := *workflow
-		now := time.Now().UTC()
-		next.State = models.WorkflowStateCompleted
-		next.CompletedAt = makeNullTime(now)
-		updatedWorkflow, updateErr := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, workflow.Version, &next)
-		if updateErr != nil {
-			return nil, errutil.WrapError(errutil.ErrInternal, "update workflow completion state")
-		}
-		if updatedWorkflow == nil {
-			return nil, errutil.ErrWorkflowVersionConflict
-		}
-		if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
-			EventType: workflowEventTypeWorkflowCompleted,
-			ActorID:   userID,
-			Workflow:  updatedWorkflow,
-			Job:       job,
-			Bid:       bid,
-			Milestone: workflowMilestoneCard(updatedWorkflow, job, bid, "Job completed", "This job was completed successfully."),
-			JobEvent: &natspkg.JobEventPayload{
-				Event:          natspkg.EventCompleted,
-				JobID:          job.ID.String(),
-				BidID:          workflow.BidID.String(),
-				ConversationID: conversationID.String(),
-				PosterID:       job.PosterID.String(),
-				WorkerID:       workerID,
-				JobTitle:       job.Title,
-			},
-		}); err != nil {
-			return nil, errutil.WrapError(errutil.ErrInternal, "enqueue workflow completion projection")
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "commit complete tx")
-	}
 	if workflow == nil {
-		// Legacy fallback for pre-workflow jobs.
-		s.publishJobEvent(ctx, natspkg.JobEventPayload{
+		return nil, errutil.WrapError(errutil.ErrInternal, "active workflow required for completion")
+	}
+	bid, bidErr := s.bidRepo.GetByID(ctx, workflow.BidID)
+	if bidErr != nil || bid == nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "load workflow bid for completion")
+	}
+	next := *workflow
+	now := time.Now().UTC()
+	next.State = models.WorkflowStateCompleted
+	next.CompletedAt = makeNullTime(now)
+	updatedWorkflow, updateErr := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, workflow.Version, &next)
+	if updateErr != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "update workflow completion state")
+	}
+	if updatedWorkflow == nil {
+		return nil, errutil.ErrWorkflowVersionConflict
+	}
+	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
+		EventType: workflowEventTypeWorkflowCompleted,
+		ActorID:   userID,
+		Workflow:  updatedWorkflow,
+		Job:       job,
+		Bid:       bid,
+		Milestone: workflowMilestoneCard(updatedWorkflow, job, bid, "Job completed", "This job was completed successfully."),
+		JobEvent: &natspkg.JobEventPayload{
 			Event:          natspkg.EventCompleted,
 			JobID:          job.ID.String(),
-			BidID:          job.HiredBidID.UUID.String(),
+			BidID:          workflow.BidID.String(),
 			ConversationID: conversationID.String(),
 			PosterID:       job.PosterID.String(),
 			WorkerID:       workerID,
 			JobTitle:       job.Title,
-		})
+		},
+	}); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue workflow completion projection")
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "commit complete tx")
 	}
 
 	job.Status = models.JobStatusCompleted
