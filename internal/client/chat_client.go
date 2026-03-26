@@ -186,6 +186,7 @@ func (c *ChatClient) UpsertWorkflowCard(
 	ctx context.Context,
 	conversationID, senderID, recipientID, jobID, workflowInstanceID, projectionKey, visibleToUserID string,
 	version int64,
+	eventID string,
 	card *jobv1.WorkflowCard,
 ) (*chatv1.Message, error) {
 	reqMsg := &chatv1.UpsertSmartCardRequest{
@@ -194,6 +195,7 @@ func (c *ChatClient) UpsertWorkflowCard(
 		WorkflowInstanceId: workflowInstanceID,
 		SmartProjectionKey: projectionKey,
 		SmartVersion:       version,
+		EventId:            strings.TrimSpace(eventID),
 		SmartCard:          card,
 	}
 	if strings.TrimSpace(visibleToUserID) != "" {
@@ -203,7 +205,9 @@ func (c *ChatClient) UpsertWorkflowCard(
 	req := connect.NewRequest(reqMsg)
 	req.Header().Set(headerServiceName, serviceName)
 	req.Header().Set(headerActingUser, senderID)
-	req.Header().Set(headerTargetUser, recipientID)
+	if strings.TrimSpace(recipientID) != "" {
+		req.Header().Set(headerTargetUser, recipientID)
+	}
 	resp, err := c.client.UpsertSmartCardInternal(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("chat internal UpsertSmartCardInternal: %w", err)

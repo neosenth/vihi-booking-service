@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/google/uuid"
@@ -83,16 +82,15 @@ func NewProducer(servers []string, authToken, subject string) (*Producer, error)
 	}, nil
 }
 
-// Publish sends a job event to NATS. Failures are logged but not returned (best-effort).
-func (p *Producer) Publish(ctx context.Context, payload JobEventPayload) {
+// Publish sends a job event to NATS.
+func (p *Producer) Publish(ctx context.Context, payload JobEventPayload) error {
 	if p == nil || p.js == nil {
-		return
+		return nil
 	}
 	payload = decorateJobEventPayload(payload)
 	value, err := json.Marshal(payload)
 	if err != nil {
-		log.Printf("[job-nats] marshal event %s: %v", payload.Event, err)
-		return
+		return fmt.Errorf("marshal event %s: %w", payload.Event, err)
 	}
 	natsMsg := &nats.Msg{
 		Subject: p.subject,
@@ -103,8 +101,9 @@ func (p *Producer) Publish(ctx context.Context, payload JobEventPayload) {
 		},
 	}
 	if _, err := p.js.PublishMsg(natsMsg, nats.Context(ctx)); err != nil {
-		log.Printf("[job-nats] publish %s event_id=%s aggregate_key=%s: %v", payload.Event, payload.EventID, payload.AggregateKey, err)
+		return fmt.Errorf("publish %s event_id=%s aggregate_key=%s: %w", payload.Event, payload.EventID, payload.AggregateKey, err)
 	}
+	return nil
 }
 
 // Close closes the NATS connection

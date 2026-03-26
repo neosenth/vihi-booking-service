@@ -22,13 +22,21 @@ func NewCancellationRepository(db *sqlx.DB) *CancellationRepository {
 
 // Create inserts a new cancellation record.
 func (r *CancellationRepository) Create(ctx context.Context, record *models.CancellationRecord) (*models.CancellationRecord, error) {
+	return r.create(ctx, r.db, record)
+}
+
+func (r *CancellationRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, record *models.CancellationRecord) (*models.CancellationRecord, error) {
+	return r.create(ctx, tx, record)
+}
+
+func (r *CancellationRepository) create(ctx context.Context, exec dbExecutor, record *models.CancellationRecord) (*models.CancellationRecord, error) {
 	query := `
 		INSERT INTO cancellation_records (job_id, user_id, role, reason)
 		VALUES ($1, $2, $3, $4)
 		RETURNING id, job_id, user_id, role, reason, created_at`
 
 	created := &models.CancellationRecord{}
-	err := r.db.QueryRowxContext(ctx, query,
+	err := exec.QueryRowxContext(ctx, query,
 		record.JobID, record.UserID, record.Role, record.Reason,
 	).StructScan(created)
 	if err != nil {

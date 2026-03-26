@@ -11,6 +11,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-job-service/pkg/errutil"
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
 )
 
 func workflowStateToProto(state string) jobv1.JobWorkflowState {
@@ -215,6 +216,18 @@ func (s *JobService) buildWorkflowCardForViewer(
 	bid *models.Bid,
 	viewerID uuid.UUID,
 ) *jobv1.WorkflowCard {
+	thumbnailURL := s.jobVideoThumbnailURL(ctx, job.VideoID)
+	return s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, job, bid, viewerID, thumbnailURL)
+}
+
+func (s *JobService) buildWorkflowCardForViewerWithThumbnail(
+	ctx context.Context,
+	workflow *models.JobWorkflowInstance,
+	job *models.Job,
+	bid *models.Bid,
+	viewerID uuid.UUID,
+	thumbnailURL string,
+) *jobv1.WorkflowCard {
 	primary, secondary, requiresAttention := s.workflowActionsForViewer(ctx, workflow, job, viewerID)
 	actions := make([]*jobv1.WorkflowAction, 0, 1+len(secondary))
 	if primary != nil {
@@ -278,8 +291,6 @@ func (s *JobService) buildWorkflowCardForViewer(
 	if models.IsWorkflowTerminal(workflow.State) {
 		cardKind = jobv1.WorkflowCardKind_WORKFLOW_CARD_KIND_INFORMATIONAL
 	}
-
-	thumbnailURL := s.jobVideoThumbnailURL(ctx, job.VideoID)
 	return &jobv1.WorkflowCard{
 		WorkflowInstanceId: workflow.ID.String(),
 		JobId:              job.ID.String(),
@@ -313,6 +324,19 @@ func (s *JobService) buildWorkflowRibbonItemForViewer(
 	viewerID uuid.UUID,
 ) *jobv1.WorkflowRibbonItem {
 	card := s.buildWorkflowCardForViewer(ctx, workflow, job, bid, viewerID)
+	return s.buildWorkflowRibbonItemForViewerWithCard(workflow, job, bid, viewerID, card)
+}
+
+func (s *JobService) buildWorkflowRibbonItemForViewerWithCard(
+	workflow *models.JobWorkflowInstance,
+	job *models.Job,
+	bid *models.Bid,
+	viewerID uuid.UUID,
+	card *jobv1.WorkflowCard,
+) *jobv1.WorkflowRibbonItem {
+	if card == nil {
+		return nil
+	}
 	var primary *jobv1.WorkflowAction
 	var secondary []*jobv1.WorkflowAction
 	if len(card.Actions) > 0 {
@@ -382,73 +406,6 @@ func workflowMilestoneCard(workflow *models.JobWorkflowInstance, job *models.Job
 	}
 }
 
-func (s *JobService) syncWorkflowProjection(
-	ctx context.Context,
-	actorID uuid.UUID,
-	workflow *models.JobWorkflowInstance,
-	job *models.Job,
-	bid *models.Bid,
-	milestone *jobv1.WorkflowCard,
-) {
-	if workflow == nil || job == nil || bid == nil || workflow.ConversationID == uuid.Nil || s.chatClient == nil {
-		return
-	}
-
-	posterCard := s.buildWorkflowCardForViewer(ctx, workflow, job, bid, workflow.PosterID)
-	if posterCard != nil {
-		_, err := s.chatClient.UpsertWorkflowCard(
-			ctx,
-			workflow.ConversationID.String(),
-			actorID.String(),
-			workflow.PosterID.String(),
-			job.ID.String(),
-			workflow.ID.String(),
-			posterCard.GetProjectionKey(),
-			workflow.PosterID.String(),
-			workflow.Version,
-			posterCard,
-		)
-		if err != nil {
-			fmt.Printf("[Workflow] WARNING: poster smart card upsert failed workflow=%s err=%v\n", workflow.ID, err)
-		}
-	}
-
-	workerCard := s.buildWorkflowCardForViewer(ctx, workflow, job, bid, workflow.WorkerID)
-	if workerCard != nil {
-		_, err := s.chatClient.UpsertWorkflowCard(
-			ctx,
-			workflow.ConversationID.String(),
-			actorID.String(),
-			workflow.WorkerID.String(),
-			job.ID.String(),
-			workflow.ID.String(),
-			workerCard.GetProjectionKey(),
-			workflow.WorkerID.String(),
-			workflow.Version,
-			workerCard,
-		)
-		if err != nil {
-			fmt.Printf("[Workflow] WARNING: worker smart card upsert failed workflow=%s err=%v\n", workflow.ID, err)
-		}
-	}
-
-	if milestone != nil {
-		if _, err := s.chatClient.SendWorkflowMilestone(
-			ctx,
-			workflow.ConversationID.String(),
-			actorID.String(),
-			"",
-			"workflow_milestone_v2",
-			job.ID.String(),
-			workflow.ID.String(),
-			"",
-			milestone,
-		); err != nil {
-			fmt.Printf("[Workflow] WARNING: workflow milestone send failed workflow=%s err=%v\n", workflow.ID, err)
-		}
-	}
-}
-
 func (s *JobService) workflowSnapshotForViewer(
 	ctx context.Context,
 	viewerID uuid.UUID,
@@ -457,13 +414,14 @@ func (s *JobService) workflowSnapshotForViewer(
 	bid *models.Bid,
 	displayHappyCode string,
 ) *jobv1.WorkflowSnapshot {
-	card := s.buildWorkflowCardForViewer(ctx, workflow, job, bid, viewerID)
+	thumbnailURL := s.jobVideoThumbnailURL(ctx, job.VideoID)
+	card := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, job, bid, viewerID, thumbnailURL)
 	cards := make([]*jobv1.WorkflowCard, 0, 1)
 	if card != nil {
 		cards = append(cards, card)
 	}
 	return &jobv1.WorkflowSnapshot{
-		RibbonItem:       s.buildWorkflowRibbonItemForViewer(ctx, workflow, job, bid, viewerID),
+		RibbonItem:       s.buildWorkflowRibbonItemForViewerWithCard(workflow, job, bid, viewerID, card),
 		Cards:            cards,
 		DisplayHappyCode: strings.TrimSpace(displayHappyCode),
 	}
@@ -484,6 +442,31 @@ func (s *JobService) ensureAcceptedWorkflow(ctx context.Context, job *models.Job
 		return nil, errutil.WrapError(errutil.ErrInvalidInput, "accepted bid missing conversation")
 	}
 	return s.workflowRepo.Create(ctx, &models.JobWorkflowInstance{
+		JobID:          job.ID,
+		BidID:          bid.ID,
+		ConversationID: bid.ConversationID.UUID,
+		PosterID:       job.PosterID,
+		WorkerID:       bid.BidderID,
+		State:          models.WorkflowStateAwaitingHire,
+		Version:        1,
+	})
+}
+
+func (s *JobService) ensureAcceptedWorkflowTx(ctx context.Context, tx *sqlx.Tx, job *models.Job, bid *models.Bid) (*models.JobWorkflowInstance, error) {
+	if s.workflowRepo == nil {
+		return nil, errutil.ErrUnavailable
+	}
+	existing, err := s.workflowRepo.GetLatestActiveByBidID(ctx, bid.ID)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		return existing, nil
+	}
+	if !bid.ConversationID.Valid {
+		return nil, errutil.WrapError(errutil.ErrInvalidInput, "accepted bid missing conversation")
+	}
+	return s.workflowRepo.CreateTx(ctx, tx, &models.JobWorkflowInstance{
 		JobID:          job.ID,
 		BidID:          bid.ID,
 		ConversationID: bid.ConversationID.UUID,

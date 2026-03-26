@@ -1,0 +1,83 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type WorkflowRepairFilter struct {
+	WorkflowInstanceID uuid.UUID
+	JobID              uuid.UUID
+	ConversationID     uuid.UUID
+	From               time.Time
+	To                 time.Time
+}
+
+type WorkflowOutboxStats struct {
+	PendingCount    int64
+	DeadLetterCount int64
+	OldestPendingAt sql.NullTime
+}
+
+func (s *JobService) GetWorkflowOutboxStats(ctx context.Context) (*WorkflowOutboxStats, error) {
+	if s == nil || s.outboxRepo == nil {
+		return nil, fmt.Errorf("workflow outbox unavailable")
+	}
+	pending, dead, oldest, err := s.outboxRepo.Stats(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &WorkflowOutboxStats{
+		PendingCount:    pending,
+		DeadLetterCount: dead,
+		OldestPendingAt: oldest,
+	}, nil
+}
+
+func (s *JobService) ReplayWorkflowOutbox(ctx context.Context, filter WorkflowRepairFilter) (int64, error) {
+	if s == nil || s.outboxRepo == nil {
+		return 0, fmt.Errorf("workflow outbox unavailable")
+	}
+	return s.outboxRepo.ReplayByFilter(ctx, filter.WorkflowInstanceID, filter.JobID, filter.ConversationID, filter.From, filter.To)
+}
+
+func (s *JobService) RequeueWorkflowDeadLetters(ctx context.Context, filter WorkflowRepairFilter) (int64, error) {
+	if s == nil || s.outboxRepo == nil {
+		return 0, fmt.Errorf("workflow outbox unavailable")
+	}
+	return s.outboxRepo.RequeueDeadLetters(ctx, filter.WorkflowInstanceID, filter.JobID, filter.ConversationID, filter.From, filter.To)
+}
+
+func (s *JobService) RebuildWorkflowOutbox(ctx context.Context, filter WorkflowRepairFilter) (int, error) {
+	if s == nil || s.workflowEventRepo == nil || s.outboxRepo == nil {
+		return 0, fmt.Errorf("workflow outbox unavailable")
+	}
+	events, err := s.workflowEventRepo.ListByFilter(ctx, filter.WorkflowInstanceID, filter.JobID, filter.ConversationID, filter.From, filter.To)
+	if err != nil {
+		return 0, err
+	}
+	rebuilt := 0
+	for _, event := range events {
+		if event == nil {
+			continue
+		}
+		tx, txErr := s.bidRepo.BeginTx(ctx)
+		if txErr != nil {
+			return rebuilt, fmt.Errorf("begin rebuild tx for workflow event %s: %w", event.ID, txErr)
+		}
+		if rebuildErr := s.rebuildWorkflowOutboxFromEventTx(ctx, tx, event); rebuildErr != nil {
+			_ = tx.Rollback()
+			return rebuilt, fmt.Errorf("rebuild outbox for workflow event %s: %w", event.ID, rebuildErr)
+		}
+		if commitErr := tx.Commit(); commitErr != nil {
+			_ = tx.Rollback()
+			return rebuilt, fmt.Errorf("commit rebuild tx for workflow event %s: %w", event.ID, commitErr)
+		}
+		rebuilt++
+	}
+	return rebuilt, nil
+}

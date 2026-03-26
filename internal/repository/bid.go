@@ -79,6 +79,33 @@ func (r *BidRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Bid,
 	return bid, nil
 }
 
+// BatchGetByIDs retrieves bids by multiple bid IDs.
+func (r *BidRepository) BatchGetByIDs(ctx context.Context, bidIDs []uuid.UUID) (map[uuid.UUID]*models.Bid, error) {
+	if len(bidIDs) == 0 {
+		return make(map[uuid.UUID]*models.Bid), nil
+	}
+
+	query, args, err := sqlx.In(`
+		SELECT id, job_id, bidder_id, amount, currency, pitch, start_date, completion_date,
+			status, conversation_id, created_at, updated_at
+		FROM bids WHERE id IN (?)`, bidIDs)
+	if err != nil {
+		return nil, fmt.Errorf("batch get bids by ids: %w", err)
+	}
+	query = r.db.Rebind(query)
+
+	var bids []*models.Bid
+	if err := r.db.SelectContext(ctx, &bids, query, args...); err != nil {
+		return nil, fmt.Errorf("batch get bids: %w", err)
+	}
+
+	result := make(map[uuid.UUID]*models.Bid, len(bids))
+	for _, bid := range bids {
+		result[bid.ID] = bid
+	}
+	return result, nil
+}
+
 // ExistsByJobAndBidder checks if a user already bid on a job
 func (r *BidRepository) ExistsByJobAndBidder(ctx context.Context, jobID, bidderID uuid.UUID) (bool, error) {
 	var exists bool
@@ -148,16 +175,49 @@ func (r *BidRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status s
 	return nil
 }
 
+func (r *BidRepository) UpdateStatusTx(ctx context.Context, tx *sqlx.Tx, id uuid.UUID, status string) error {
+	result, err := tx.ExecContext(ctx, `UPDATE bids SET status = $2 WHERE id = $1`, id, status)
+	if err != nil {
+		return fmt.Errorf("update bid status tx: %w", err)
+	}
+	if rowsAffected(result) == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 // SetConversationID sets the conversation_id on an accepted bid
 func (r *BidRepository) SetConversationID(ctx context.Context, bidID, conversationID uuid.UUID) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE bids SET conversation_id = $2, status = 'accepted' WHERE id = $1`, bidID, conversationID)
 	return err
 }
 
+func (r *BidRepository) SetConversationIDTx(ctx context.Context, tx *sqlx.Tx, bidID, conversationID uuid.UUID) error {
+	result, err := tx.ExecContext(ctx, `UPDATE bids SET conversation_id = $2, status = 'accepted' WHERE id = $1 AND status = 'pending'`, bidID, conversationID)
+	if err != nil {
+		return fmt.Errorf("set bid conversation tx: %w", err)
+	}
+	if rowsAffected(result) == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 // SetHired marks a bid as hired
 func (r *BidRepository) SetHired(ctx context.Context, bidID uuid.UUID) error {
 	_, err := r.db.ExecContext(ctx, `UPDATE bids SET status = 'hired' WHERE id = $1 AND status = 'accepted'`, bidID)
 	return err
+}
+
+func (r *BidRepository) SetHiredTx(ctx context.Context, tx *sqlx.Tx, bidID uuid.UUID) error {
+	result, err := tx.ExecContext(ctx, `UPDATE bids SET status = 'hired' WHERE id = $1 AND status = 'accepted'`, bidID)
+	if err != nil {
+		return fmt.Errorf("set bid hired tx: %w", err)
+	}
+	if rowsAffected(result) == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 // RejectAllPendingAndAccepted rejects all non-hired bids for a job (auto-reject on hire).
@@ -171,6 +231,27 @@ func (r *BidRepository) RejectAllPendingAndAccepted(ctx context.Context, jobID u
 	var rejected []models.RejectedBidInfo
 	if err := r.db.SelectContext(ctx, &rejected, query, jobID, exceptBidID); err != nil {
 		return nil, fmt.Errorf("reject all pending/accepted bids: %w", err)
+	}
+	return rejected, nil
+}
+
+func (r *BidRepository) RejectAllPendingAndAcceptedTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID, exceptBidID uuid.UUID) ([]models.RejectedBidInfo, error) {
+	query := `
+		WITH to_reject AS (
+			SELECT id, bidder_id, created_at, status
+			FROM bids
+			WHERE job_id = $1 AND id != $2 AND status IN ('pending', 'accepted')
+			FOR UPDATE
+		)
+		UPDATE bids b
+		SET status = 'rejected'
+		FROM to_reject t
+		WHERE b.id = t.id
+		RETURNING t.id, t.bidder_id, t.created_at, t.status
+	`
+	var rejected []models.RejectedBidInfo
+	if err := tx.SelectContext(ctx, &rejected, query, jobID, exceptBidID); err != nil {
+		return nil, fmt.Errorf("reject all pending/accepted bids tx: %w", err)
 	}
 	return rejected, nil
 }

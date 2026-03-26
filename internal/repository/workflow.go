@@ -21,6 +21,14 @@ func NewWorkflowRepository(db *sqlx.DB) *WorkflowRepository {
 }
 
 func (r *WorkflowRepository) Create(ctx context.Context, wf *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
+	return r.create(ctx, r.db, wf)
+}
+
+func (r *WorkflowRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, wf *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
+	return r.create(ctx, tx, wf)
+}
+
+func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
 	const q = `
 		INSERT INTO job_workflow_instances (
 			job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
@@ -39,7 +47,7 @@ func (r *WorkflowRepository) Create(ctx context.Context, wf *models.JobWorkflowI
 			cancellation_reason, created_at, updated_at
 	`
 	out := &models.JobWorkflowInstance{}
-	if err := r.db.QueryRowxContext(
+	if err := exec.QueryRowxContext(
 		ctx,
 		q,
 		wf.JobID,
@@ -172,6 +180,14 @@ func (r *WorkflowRepository) ListActiveByJobID(ctx context.Context, jobID uuid.U
 }
 
 func (r *WorkflowRepository) UpdateState(ctx context.Context, id uuid.UUID, expectedVersion int64, next *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
+	return r.updateState(ctx, r.db, id, expectedVersion, next)
+}
+
+func (r *WorkflowRepository) UpdateStateTx(ctx context.Context, tx *sqlx.Tx, id uuid.UUID, expectedVersion int64, next *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
+	return r.updateState(ctx, tx, id, expectedVersion, next)
+}
+
+func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, id uuid.UUID, expectedVersion int64, next *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
 	const q = `
 		UPDATE job_workflow_instances
 		SET state = $2,
@@ -193,7 +209,7 @@ func (r *WorkflowRepository) UpdateState(ctx context.Context, id uuid.UUID, expe
 			cancellation_reason, created_at, updated_at
 	`
 	out := &models.JobWorkflowInstance{}
-	if err := r.db.QueryRowxContext(
+	if err := exec.QueryRowxContext(
 		ctx,
 		q,
 		id,
@@ -218,6 +234,15 @@ func (r *WorkflowRepository) UpdateState(ctx context.Context, id uuid.UUID, expe
 }
 
 func (r *WorkflowRepository) SupersedeOtherAcceptedByJob(ctx context.Context, jobID, keepID uuid.UUID) error {
+	_, err := r.SupersedeOtherAcceptedByJobTx(ctx, nil, jobID, keepID)
+	return err
+}
+
+func (r *WorkflowRepository) SupersedeOtherAcceptedByJobTx(ctx context.Context, tx *sqlx.Tx, jobID, keepID uuid.UUID) ([]*models.JobWorkflowInstance, error) {
+	exec := dbExecutor(r.db)
+	if tx != nil {
+		exec = tx
+	}
 	const q = `
 		UPDATE job_workflow_instances
 		SET state = 'superseded',
@@ -227,11 +252,16 @@ func (r *WorkflowRepository) SupersedeOtherAcceptedByJob(ctx context.Context, jo
 		WHERE job_id = $1
 		  AND id <> $2
 		  AND state = 'awaiting_hire'
+		RETURNING id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
+			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			cancellation_reason, created_at, updated_at
 	`
-	if _, err := r.db.ExecContext(ctx, q, jobID, keepID); err != nil {
-		return fmt.Errorf("supersede other accepted workflows: %w", err)
+	var out []*models.JobWorkflowInstance
+	if err := exec.SelectContext(ctx, &out, q, jobID, keepID); err != nil {
+		return nil, fmt.Errorf("supersede other accepted workflows: %w", err)
 	}
-	return nil
+	return out, nil
 }
 
 func (r *WorkflowRepository) ActiveByConversationAndViewer(conversationID uuid.UUID, viewerID uuid.UUID, workflows []*models.JobWorkflowInstance) []*models.JobWorkflowInstance {

@@ -65,3 +65,48 @@ func (c *VideoClient) ThumbnailURLForVideo(ctx context.Context, videoID uuid.UUI
 	}
 	return "", nil
 }
+
+// BatchThumbnailURLsForVideos returns thumbnail URLs keyed by video ID using one internal playback lookup.
+func (c *VideoClient) BatchThumbnailURLsForVideos(ctx context.Context, videoIDs []uuid.UUID) (map[uuid.UUID]string, error) {
+	if c == nil || len(videoIDs) == 0 {
+		return map[uuid.UUID]string{}, nil
+	}
+
+	ids := make([]string, 0, len(videoIDs))
+	seen := make(map[uuid.UUID]struct{}, len(videoIDs))
+	for _, videoID := range videoIDs {
+		if videoID == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[videoID]; ok {
+			continue
+		}
+		seen[videoID] = struct{}{}
+		ids = append(ids, videoID.String())
+	}
+	if len(ids) == 0 {
+		return map[uuid.UUID]string{}, nil
+	}
+
+	req := connect.NewRequest(&videov1.BatchGetPlaybackURLsRequest{
+		VideoIds: ids,
+	})
+	req.Header().Set(serviceNameHeader, serviceName)
+	resp, err := c.client.BatchGetPlaybackURLs(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("video service BatchGetPlaybackURLs: %w", err)
+	}
+
+	out := make(map[uuid.UUID]string, len(resp.Msg.GetEntries()))
+	for _, entry := range resp.Msg.GetEntries() {
+		if entry == nil {
+			continue
+		}
+		videoID, parseErr := uuid.Parse(strings.TrimSpace(entry.GetVideoId()))
+		if parseErr != nil || videoID == uuid.Nil {
+			continue
+		}
+		out[videoID] = strings.TrimSpace(entry.GetThumbnailUrl())
+	}
+	return out, nil
+}

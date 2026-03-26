@@ -190,6 +190,18 @@ func (r *JobRepository) SetHired(ctx context.Context, jobID, bidID, workerID uui
 	return nil
 }
 
+func (r *JobRepository) SetHiredTx(ctx context.Context, tx *sqlx.Tx, jobID, bidID, workerID uuid.UUID, acceptedPrice int64) error {
+	query := `UPDATE jobs SET status = 'hired', hired_bid_id = $2, hired_user_id = $3, accepted_price = $4 WHERE id = $1 AND status = 'open'`
+	result, err := tx.ExecContext(ctx, query, jobID, bidID, workerID, acceptedPrice)
+	if err != nil {
+		return fmt.Errorf("set job hired tx: %w", err)
+	}
+	if rowsAffected(result) == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 // ClearHired clears hired state and sets job back to OPEN (e.g. when worker cancels after hire)
 func (r *JobRepository) ClearHired(ctx context.Context, jobID uuid.UUID) error {
 	query := `UPDATE jobs SET status = 'open', hired_bid_id = NULL, hired_user_id = NULL, accepted_price = NULL WHERE id = $1 AND status = 'hired'`
@@ -199,6 +211,18 @@ func (r *JobRepository) ClearHired(ctx context.Context, jobID uuid.UUID) error {
 	}
 	rows, _ := result.RowsAffected()
 	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (r *JobRepository) ClearHiredTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID) error {
+	query := `UPDATE jobs SET status = 'open', hired_bid_id = NULL, hired_user_id = NULL, accepted_price = NULL WHERE id = $1 AND status = 'hired'`
+	result, err := tx.ExecContext(ctx, query, jobID)
+	if err != nil {
+		return fmt.Errorf("clear job hired tx: %w", err)
+	}
+	if rowsAffected(result) == 0 {
 		return sql.ErrNoRows
 	}
 	return nil
@@ -215,6 +239,20 @@ func (r *JobRepository) ClearHiredWithStatus(ctx context.Context, jobID uuid.UUI
 	}
 	rows, _ := result.RowsAffected()
 	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func (r *JobRepository) ClearHiredWithStatusTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID, status string) error {
+	query := `UPDATE jobs
+		SET status = $2, hired_bid_id = NULL, hired_user_id = NULL, accepted_price = NULL
+		WHERE id = $1 AND status = 'hired'`
+	result, err := tx.ExecContext(ctx, query, jobID, status)
+	if err != nil {
+		return fmt.Errorf("clear job hired with status tx: %w", err)
+	}
+	if rowsAffected(result) == 0 {
 		return sql.ErrNoRows
 	}
 	return nil
@@ -243,6 +281,14 @@ func (r *JobRepository) IncrementAcceptedBidCount(ctx context.Context, jobID uui
 	return err
 }
 
+func (r *JobRepository) IncrementAcceptedBidCountTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID) error {
+	_, err := tx.ExecContext(ctx, `UPDATE jobs SET accepted_bid_count = accepted_bid_count + 1 WHERE id = $1`, jobID)
+	if err != nil {
+		return fmt.Errorf("increment accepted bid count tx: %w", err)
+	}
+	return nil
+}
+
 // DecrementAcceptedBidCountBy decrements accepted_bid_count by count, floored at 0.
 func (r *JobRepository) DecrementAcceptedBidCountBy(ctx context.Context, jobID uuid.UUID, count int) error {
 	if count <= 0 {
@@ -250,6 +296,27 @@ func (r *JobRepository) DecrementAcceptedBidCountBy(ctx context.Context, jobID u
 	}
 	_, err := r.db.ExecContext(ctx, `UPDATE jobs SET accepted_bid_count = GREATEST(0, accepted_bid_count - $2) WHERE id = $1`, jobID, count)
 	return err
+}
+
+func (r *JobRepository) DecrementAcceptedBidCountByTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID, count int) error {
+	if count <= 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET accepted_bid_count = GREATEST(0, accepted_bid_count - $2) WHERE id = $1`, jobID, count); err != nil {
+		return fmt.Errorf("decrement accepted bid count tx: %w", err)
+	}
+	return nil
+}
+
+func (r *JobRepository) MarkCompletedTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID) error {
+	result, err := tx.ExecContext(ctx, `UPDATE jobs SET status = 'completed', completed_at = NOW() WHERE id = $1 AND status = 'hired'`, jobID)
+	if err != nil {
+		return fmt.Errorf("mark job completed tx: %w", err)
+	}
+	if rowsAffected(result) == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 // DeleteByID hard-deletes a job row. Intended for compensating create failures.

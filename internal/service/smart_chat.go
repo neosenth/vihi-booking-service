@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"database/sql"
 	"fmt"
 	"log"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -529,7 +531,15 @@ func (s *JobService) loadOrderAndConversation(ctx context.Context, job *models.J
 	return order, bid.ConversationID.UUID, bid, nil
 }
 
-func generateHappyCode(now time.Time) string {
-	value := (now.UnixNano() / int64(time.Millisecond)) % 10000
-	return fmt.Sprintf("%04d", value)
+func generateHappyCode() string {
+	max := big.NewInt(10000)
+	n, err := cryptorand.Int(cryptorand.Reader, max)
+	if err != nil {
+		fallback := time.Now().UTC().UnixNano() % 10000
+		if fallback < 0 {
+			fallback = -fallback
+		}
+		return fmt.Sprintf("%04d", fallback)
+	}
+	return fmt.Sprintf("%04d", n.Int64())
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 
 	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
 	"github.com/google/uuid"
@@ -143,6 +144,36 @@ func (r *OrderRepository) UpsertActiveByJob(ctx context.Context, order *models.J
 	return out, nil
 }
 
+func (r *OrderRepository) UpsertActiveByJobTx(ctx context.Context, tx *sqlx.Tx, order *models.JobOrder) (*models.JobOrder, error) {
+	const q = `
+		INSERT INTO job_orders (
+			job_id, poster_id, worker_id, hired_bid_id,
+			estimated_price, accepted_price, currency, status
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT (job_id) DO UPDATE SET
+			poster_id = EXCLUDED.poster_id,
+			worker_id = EXCLUDED.worker_id,
+			hired_bid_id = EXCLUDED.hired_bid_id,
+			estimated_price = EXCLUDED.estimated_price,
+			accepted_price = EXCLUDED.accepted_price,
+			currency = EXCLUDED.currency,
+			status = EXCLUDED.status,
+			closed_at = NULL
+		RETURNING id, job_id, poster_id, worker_id, hired_bid_id,
+			estimated_price, accepted_price, currency, status,
+			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
+			created_at, updated_at, closed_at`
+	out := &models.JobOrder{}
+	if err := tx.QueryRowxContext(
+		ctx, q,
+		order.JobID, order.PosterID, order.WorkerID, order.HiredBidID,
+		order.EstimatedPrice, order.AcceptedPrice, order.Currency, order.Status,
+	).StructScan(out); err != nil {
+		return nil, fmt.Errorf("upsert active order tx: %w", err)
+	}
+	return out, nil
+}
+
 func (r *OrderRepository) CloseByJobID(ctx context.Context, jobID uuid.UUID, status string) error {
 	_, err := r.db.ExecContext(
 		ctx,
@@ -152,6 +183,80 @@ func (r *OrderRepository) CloseByJobID(ctx context.Context, jobID uuid.UUID, sta
 	)
 	if err != nil {
 		return fmt.Errorf("close order: %w", err)
+	}
+	return nil
+}
+
+func (r *OrderRepository) CloseByJobIDTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID, status string) error {
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE job_orders SET status = $2, closed_at = NOW(), updated_at = NOW() WHERE job_id = $1`,
+		jobID,
+		status,
+	); err != nil {
+		return fmt.Errorf("close order tx: %w", err)
+	}
+	return nil
+}
+
+func (r *OrderRepository) MarkWorkerAcknowledgedTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID) error {
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE job_orders
+		SET worker_acknowledged_at = COALESCE(worker_acknowledged_at, NOW()),
+			updated_at = NOW()
+		WHERE job_id = $1
+	`, jobID); err != nil {
+		return fmt.Errorf("mark worker acknowledged tx: %w", err)
+	}
+	return nil
+}
+
+func (r *OrderRepository) StoreHappyCodeTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID, code string, issuedAt time.Time) error {
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE job_orders
+		 SET happy_code = $2,
+		     happy_code_issued_at = COALESCE(happy_code_issued_at, $3),
+		     happy_code_last_sent_at = $3,
+		     updated_at = NOW()
+		 WHERE job_id = $1`,
+		jobID,
+		code,
+		issuedAt.UTC(),
+	); err != nil {
+		return fmt.Errorf("store happy code tx: %w", err)
+	}
+	return nil
+}
+
+func (r *OrderRepository) TouchHappyCodeSentTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID, sentAt time.Time) error {
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE job_orders
+		 SET happy_code_last_sent_at = $2,
+		     updated_at = NOW()
+		 WHERE job_id = $1`,
+		jobID,
+		sentAt.UTC(),
+	); err != nil {
+		return fmt.Errorf("touch happy code sent tx: %w", err)
+	}
+	return nil
+}
+
+func (r *OrderRepository) CompleteByJobIDTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID) error {
+	if _, err := tx.ExecContext(
+		ctx,
+		`UPDATE job_orders
+		 SET status = $2,
+		     closed_at = NOW(),
+		     updated_at = NOW()
+		 WHERE job_id = $1 AND status = $3`,
+		jobID,
+		models.OrderStatusCompleted,
+		models.OrderStatusActive,
+	); err != nil {
+		return fmt.Errorf("complete order tx: %w", err)
 	}
 	return nil
 }

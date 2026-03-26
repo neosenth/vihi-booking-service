@@ -13,8 +13,8 @@ import (
 	"connectrpc.com/connect"
 	"connectrpc.com/grpcreflect"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/client"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/consumer"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/config"
+	"git.xsenth.com/neosenth/vihi-job-service/internal/consumer"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/handler"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/repository"
@@ -63,6 +63,8 @@ func main() {
 	jobRepo := repository.NewJobRepository(db)
 	orderRepo := repository.NewOrderRepository(db)
 	workflowRepo := repository.NewWorkflowRepository(db)
+	workflowEventRepo := repository.NewWorkflowEventRepository(db)
+	outboxRepo := repository.NewWorkflowOutboxRepository(db)
 	bidRepo := repository.NewBidRepository(db)
 	quotaRepo := repository.NewQuotaRepository(db)
 	ratingRepo := repository.NewRatingRepository(db)
@@ -115,6 +117,8 @@ func main() {
 		jobRepo,
 		orderRepo,
 		workflowRepo,
+		workflowEventRepo,
+		outboxRepo,
 		bidRepo,
 		quotaRepo,
 		ratingRepo,
@@ -215,6 +219,10 @@ func main() {
 		log.Printf("Job expiry cron started (interval=%s)", cfg.Job.ExpiryCheckInterval)
 	}
 
+	dispatcherCtx, dispatcherCancel := context.WithCancel(context.Background())
+	defer dispatcherCancel()
+	go jobService.StartWorkflowOutboxDispatcher(dispatcherCtx)
+
 	// Wait for interrupt signal
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
@@ -222,6 +230,7 @@ func main() {
 
 	log.Println("Shutting down server...")
 	cronCancel() // stop expiry cron
+	dispatcherCancel()
 	if eventsConsumer != nil {
 		if err := eventsConsumer.Stop(); err != nil {
 			log.Printf("Video lifecycle consumer stop failed: %v", err)
