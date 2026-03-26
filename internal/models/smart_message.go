@@ -82,11 +82,15 @@ type SmartMessage struct {
 	JobID            uuid.UUID      `db:"job_id"`
 	ConversationID   uuid.UUID      `db:"conversation_id"`
 	ChatMessageID    uuid.NullUUID  `db:"chat_message_id"`
+	WorkflowInstanceID uuid.NullUUID `db:"workflow_instance_id"`
 	Type             string         `db:"type"`
 	SenderID         uuid.UUID      `db:"sender_id"`
 	Payload          JSONB          `db:"payload"`
 	Status           sql.NullString `db:"status"`
 	LifecycleKey     sql.NullString `db:"lifecycle_key"`
+	ProjectionKey    sql.NullString `db:"projection_key"`
+	Version          int64          `db:"version"`
+	CardKind         sql.NullString `db:"card_kind"`
 	VisibleToUserID  uuid.NullUUID  `db:"visible_to_user_id"`
 	InteractionState sql.NullString `db:"interaction_state"`
 

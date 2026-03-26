@@ -11,6 +11,7 @@ import (
 
 	chatv1 "git.xsenth.com/neosenth/vihi-gen-go/chat/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/chat/v1/chatv1connect"
+	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
 )
 
 const (
@@ -142,6 +143,73 @@ func (c *ChatClient) UpdateSmartMessagePayload(ctx context.Context, conversation
 	}
 	if resp.Msg.Message == nil {
 		return nil, fmt.Errorf("chat UpdateSmartMessagePayloadInternal: nil message")
+	}
+	return resp.Msg.Message, nil
+}
+
+func (c *ChatClient) SendWorkflowMilestone(
+	ctx context.Context,
+	conversationID, senderID, recipientID, smartMessageType, jobID, workflowInstanceID, visibleToUserID string,
+	card *jobv1.WorkflowCard,
+) (string, error) {
+	reqMsg := &chatv1.SendMessageRequest{
+		ConversationId:     conversationID,
+		MessageType:        chatv1.MessageType_MESSAGE_TYPE_SMART,
+		SmartMessageType:   smartMessageType,
+		JobId:              jobID,
+		WorkflowInstanceId: workflowInstanceID,
+		SmartProjectionKey: card.GetProjectionKey(),
+		SmartVersion:       card.GetVersion(),
+		SmartCard:          card,
+	}
+	if strings.TrimSpace(visibleToUserID) != "" {
+		v := strings.TrimSpace(visibleToUserID)
+		reqMsg.VisibleToUserId = &v
+	}
+	req := connect.NewRequest(reqMsg)
+	req.Header().Set(headerServiceName, serviceName)
+	req.Header().Set(headerActingUser, senderID)
+	if strings.TrimSpace(recipientID) != "" {
+		req.Header().Set(headerTargetUser, recipientID)
+	}
+	resp, err := c.client.SendMessageInternal(ctx, req)
+	if err != nil {
+		return "", fmt.Errorf("chat internal SendMessageInternal (workflow milestone): %w", err)
+	}
+	if resp.Msg.Message == nil {
+		return "", fmt.Errorf("chat internal SendMessageInternal (workflow milestone): nil message")
+	}
+	return resp.Msg.Message.Id, nil
+}
+
+func (c *ChatClient) UpsertWorkflowCard(
+	ctx context.Context,
+	conversationID, senderID, recipientID, jobID, workflowInstanceID, projectionKey, visibleToUserID string,
+	version int64,
+	card *jobv1.WorkflowCard,
+) (*chatv1.Message, error) {
+	reqMsg := &chatv1.UpsertSmartCardRequest{
+		ConversationId:     conversationID,
+		JobId:              jobID,
+		WorkflowInstanceId: workflowInstanceID,
+		SmartProjectionKey: projectionKey,
+		SmartVersion:       version,
+		SmartCard:          card,
+	}
+	if strings.TrimSpace(visibleToUserID) != "" {
+		v := strings.TrimSpace(visibleToUserID)
+		reqMsg.VisibleToUserId = &v
+	}
+	req := connect.NewRequest(reqMsg)
+	req.Header().Set(headerServiceName, serviceName)
+	req.Header().Set(headerActingUser, senderID)
+	req.Header().Set(headerTargetUser, recipientID)
+	resp, err := c.client.UpsertSmartCardInternal(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("chat internal UpsertSmartCardInternal: %w", err)
+	}
+	if resp.Msg.Message == nil {
+		return nil, fmt.Errorf("chat internal UpsertSmartCardInternal: nil message")
 	}
 	return resp.Msg.Message, nil
 }

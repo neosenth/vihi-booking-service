@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/config"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
@@ -40,6 +41,7 @@ const (
 type JobService struct {
 	jobRepo          *repository.JobRepository
 	orderRepo        *repository.OrderRepository
+	workflowRepo     *repository.WorkflowRepository
 	bidRepo          *repository.BidRepository
 	quotaRepo        *repository.QuotaRepository
 	ratingRepo       *repository.RatingRepository
@@ -58,6 +60,7 @@ type JobService struct {
 func NewJobService(
 	jobRepo *repository.JobRepository,
 	orderRepo *repository.OrderRepository,
+	workflowRepo *repository.WorkflowRepository,
 	bidRepo *repository.BidRepository,
 	quotaRepo *repository.QuotaRepository,
 	ratingRepo *repository.RatingRepository,
@@ -74,6 +77,7 @@ func NewJobService(
 	return &JobService{
 		jobRepo:          jobRepo,
 		orderRepo:        orderRepo,
+		workflowRepo:     workflowRepo,
 		bidRepo:          bidRepo,
 		quotaRepo:        quotaRepo,
 		ratingRepo:       ratingRepo,
@@ -458,6 +462,7 @@ func (s *JobService) WithdrawBid(ctx context.Context, userID uuid.UUID, bidID uu
 	if err := s.bidRepo.UpdateStatus(ctx, bidID, models.BidStatusWithdrawn); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("withdraw bid: %v", err))
 	}
+	bid.Status = models.BidStatusWithdrawn
 
 	// Resolve identity key for quota refund
 	identityKey, err := s.resolveQuotaIdentity(ctx, userID)
@@ -476,6 +481,26 @@ func (s *JobService) WithdrawBid(ctx context.Context, userID uuid.UUID, bidID uu
 	var quota *models.BidQuota
 	if identityKey != "" {
 		quota, _ = s.quotaRepo.GetOrCreate(ctx, identityKey, s.cfg.Job.DefaultBidQuota)
+	}
+
+	if s.workflowRepo != nil {
+		if workflow, wfErr := s.workflowRepo.GetLatestActiveByBidID(ctx, bid.ID); wfErr == nil && workflow != nil && !models.IsWorkflowTerminal(workflow.State) {
+			next := *workflow
+			next.State = models.WorkflowStateCancelledByWorker
+			next.CancellationReason = makeNullString("Bid withdrawn")
+			if updated, updateErr := s.workflowRepo.UpdateState(ctx, workflow.ID, workflow.Version, &next); updateErr == nil && updated != nil {
+				if job, jobErr := s.jobRepo.GetByID(ctx, bid.JobID); jobErr == nil && job != nil {
+					s.syncWorkflowProjection(
+						ctx,
+						userID,
+						updated,
+						job,
+						bid,
+						workflowMilestoneCard(updated, job, bid, "Bid withdrawn", "The bidder withdrew from this accepted bid path."),
+					)
+				}
+			}
+		}
 	}
 
 	// Emit event to inform notification-service
@@ -609,13 +634,22 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 		return nil, errutil.WrapError(errutil.ErrInternal, "commit accept bid tx")
 	}
 
-	// 4. Persist JOB_CARD smart message
-	if conversationID != "" {
-		s.emitBidAcceptedSmartMessage(ctx, job, bid, conversationID, userID)
-		s.createJobCardSmartMessage(ctx, job, bid, conversationID, userID)
+	bid.Status = models.BidStatusAccepted
+	if conversationID != "" && bid.ConversationID.Valid {
+		if workflow, wfErr := s.ensureAcceptedWorkflow(ctx, job, bid); wfErr == nil {
+			s.syncWorkflowProjection(
+				ctx,
+				userID,
+				workflow,
+				job,
+				bid,
+				workflowMilestoneCard(workflow, job, bid, "Bid accepted", "This bid was accepted and now has its own workflow in chat."),
+			)
+		} else {
+			log.Printf("[Workflow] WARNING: failed to create accepted workflow bid=%s err=%v", bid.ID, wfErr)
+		}
 	}
 
-	bid.Status = models.BidStatusAccepted
 	log.Printf("[Bid] Poster %s accepted bid %s on job %s (conversation=%s)", userID, bidID, job.ID, conversationID)
 	s.publishJobEvent(ctx, natspkg.JobEventPayload{
 		Event:          natspkg.EventBidAccepted,
@@ -657,6 +691,25 @@ func (s *JobService) RejectBid(ctx context.Context, userID uuid.UUID, bidID uuid
 
 	if err := s.bidRepo.UpdateStatus(ctx, bidID, models.BidStatusRejected); err != nil {
 		return errutil.WrapError(errutil.ErrInternal, "reject bid")
+	}
+	bid.Status = models.BidStatusRejected
+
+	if s.workflowRepo != nil {
+		if workflow, wfErr := s.workflowRepo.GetLatestActiveByBidID(ctx, bid.ID); wfErr == nil && workflow != nil && !models.IsWorkflowTerminal(workflow.State) {
+			next := *workflow
+			next.State = models.WorkflowStateCancelledByPoster
+			next.CancellationReason = makeNullString("Bid rejected")
+			if updated, updateErr := s.workflowRepo.UpdateState(ctx, workflow.ID, workflow.Version, &next); updateErr == nil && updated != nil {
+				s.syncWorkflowProjection(
+					ctx,
+					userID,
+					updated,
+					job,
+					bid,
+					workflowMilestoneCard(updated, job, bid, "Bid rejected", "The poster rejected this accepted bid path."),
+				)
+			}
+		}
 	}
 
 	// Refund quota to the bidder — resolve canonical quota identity.
@@ -811,10 +864,50 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 	job.HiredBidID = uuid.NullUUID{UUID: bidID, Valid: true}
 	job.HiredUserID = uuid.NullUUID{UUID: bid.BidderID, Valid: true}
 	job.AcceptedPrice = sql.NullInt64{Int64: bid.Amount, Valid: true}
-
-	// 4. Send HIRE_CONFIRMATION smart message to the hired conversation
-	if bid.ConversationID.Valid {
-		s.sendHireConfirmationSmartMessage(ctx, job, bid, userID)
+	if workflow, wfErr := s.ensureAcceptedWorkflow(ctx, job, bid); wfErr == nil {
+		activeBeforeSupersede, _ := s.workflowRepo.ListActiveByJobID(ctx, job.ID)
+		next := *workflow
+		next.State = models.WorkflowStateAwaitingWorkerStart
+		updatedWorkflow, updateErr := s.workflowRepo.UpdateState(ctx, workflow.ID, workflow.Version, &next)
+		if updateErr != nil {
+			log.Printf("[Workflow] WARNING: failed to transition hired workflow bid=%s err=%v", bid.ID, updateErr)
+		} else if updatedWorkflow != nil {
+			if err := s.workflowRepo.SupersedeOtherAcceptedByJob(ctx, job.ID, updatedWorkflow.ID); err != nil {
+				log.Printf("[Workflow] WARNING: failed to supersede other accepted workflows job=%s err=%v", job.ID, err)
+			}
+			s.syncWorkflowProjection(
+				ctx,
+				userID,
+				updatedWorkflow,
+				job,
+				bid,
+				workflowMilestoneCard(updatedWorkflow, job, bid, "Worker hired", "The poster hired this bidder for the job."),
+			)
+			for _, other := range activeBeforeSupersede {
+				if other == nil || other.ID == updatedWorkflow.ID || other.State != models.WorkflowStateAwaitingHire {
+					continue
+				}
+				latestOther, otherErr := s.workflowRepo.GetByID(ctx, other.ID)
+				if otherErr != nil || latestOther == nil {
+					continue
+				}
+				otherJob, jobErr := s.jobRepo.GetByID(ctx, latestOther.JobID)
+				otherBid, bidErr := s.bidRepo.GetByID(ctx, latestOther.BidID)
+				if jobErr != nil || bidErr != nil || otherJob == nil || otherBid == nil {
+					continue
+				}
+				s.syncWorkflowProjection(
+					ctx,
+					userID,
+					latestOther,
+					otherJob,
+					otherBid,
+					workflowMilestoneCard(latestOther, otherJob, otherBid, "Position closed", "Another accepted bid path was hired for this job."),
+				)
+			}
+		}
+	} else {
+		log.Printf("[Workflow] WARNING: failed to load accepted workflow before hire bid=%s err=%v", bid.ID, wfErr)
 	}
 
 	rejectedIDs := make([]string, 0, len(rejected))
@@ -939,10 +1032,19 @@ func (s *JobService) CancelHiring(ctx context.Context, userID uuid.UUID, jobID u
 		return nil, false, errutil.ErrNotJobPoster
 	}
 
-	var order *models.JobOrder
 	var conversationID uuid.UUID
-	if loadedOrder, loadedConversationID, _, loadErr := s.loadOrderAndConversation(ctx, job); loadErr == nil {
-		order = loadedOrder
+	workflow, wfErr := s.workflowRepo.GetActiveHiredByJobID(ctx, jobID)
+	if wfErr != nil {
+		return nil, false, errutil.WrapError(errutil.ErrInternal, "load active workflow")
+	}
+	if workflow == nil {
+		return nil, false, errutil.ErrNotFound
+	}
+	if workflow.State != models.WorkflowStateAwaitingWorkerStart &&
+		workflow.State != models.WorkflowStateAwaitingStartApproval {
+		return nil, false, errutil.ErrInvalidWorkflowTransition
+	}
+	if _, loadedConversationID, _, loadErr := s.loadOrderAndConversation(ctx, job); loadErr == nil {
 		conversationID = loadedConversationID
 	}
 
@@ -1009,16 +1111,14 @@ func (s *JobService) CancelHiring(ctx context.Context, userID uuid.UUID, jobID u
 	job.HiredBidID = uuid.NullUUID{}
 	job.HiredUserID = uuid.NullUUID{}
 	job.AcceptedPrice = sql.NullInt64{}
-	if conversationID != uuid.Nil {
-		s.patchSmartMessages(
-			ctx,
-			job.ID,
-			[]string{lifecycleKeyHireConfirmation, lifecycleKeyHappyCodePoster, lifecycleKeyHappyCodeWorker},
-			smartpayload.StateDenied,
-			[]smartpayload.Action{},
-		)
-		if order != nil {
-			s.emitJobCancelledSmartMessage(ctx, job, conversationID, order, userID, "poster")
+	nextWorkflow := *workflow
+	nextWorkflow.State = models.WorkflowStateCancelledByPoster
+	nextWorkflow.CancelledAt = makeNullTime(time.Now().UTC())
+	nextWorkflow.CancellationReason = makeNullString(reason)
+	if updatedWorkflow, updateErr := s.workflowRepo.UpdateState(ctx, workflow.ID, workflow.Version, &nextWorkflow); updateErr == nil && updatedWorkflow != nil {
+		bid, bidErr := s.bidRepo.GetByID(ctx, workflow.BidID)
+		if bidErr == nil && bid != nil {
+			s.syncWorkflowProjection(ctx, userID, updatedWorkflow, job, bid, workflowMilestoneCard(updatedWorkflow, job, bid, "Workflow cancelled", "The poster cancelled this hire attempt."))
 		}
 	}
 	log.Printf("[Job] Poster %s cancelled hiring on job %s (reopen=%v)", userID, jobID, reopenJob)
@@ -1047,10 +1147,18 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 	if err != nil || bid == nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "get hired bid")
 	}
-	var order *models.JobOrder
-	if loadedOrder, loadErr := s.orderRepo.GetByJobID(ctx, jobID); loadErr == nil {
-		order = loadedOrder
+	workflow, wfErr := s.workflowRepo.GetActiveHiredByJobID(ctx, jobID)
+	if wfErr != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "load active workflow")
 	}
+	if workflow == nil {
+		return nil, errutil.ErrNotFound
+	}
+	if workflow.State != models.WorkflowStateAwaitingWorkerStart &&
+		workflow.State != models.WorkflowStateAwaitingStartApproval {
+		return nil, errutil.ErrInvalidWorkflowTransition
+	}
+	_, _ = s.orderRepo.GetByJobID(ctx, jobID)
 
 	// 1. Record cancellation penalty for the worker
 	record := &models.CancellationRecord{
@@ -1106,17 +1214,12 @@ func (s *JobService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 		CancelledBy:    "worker",
 		ThumbnailURL:   s.jobVideoThumbnailURL(ctx, job.VideoID),
 	})
-	if bid.ConversationID.Valid {
-		s.patchSmartMessages(
-			ctx,
-			jobID,
-			[]string{lifecycleKeyHireConfirmation, lifecycleKeyHappyCodePoster, lifecycleKeyHappyCodeWorker},
-			smartpayload.StateDenied,
-			[]smartpayload.Action{},
-		)
-		if order != nil {
-			s.emitJobCancelledSmartMessage(ctx, job, bid.ConversationID.UUID, order, userID, "worker")
-		}
+	nextWorkflow := *workflow
+	nextWorkflow.State = models.WorkflowStateCancelledByWorker
+	nextWorkflow.CancelledAt = makeNullTime(time.Now().UTC())
+	nextWorkflow.CancellationReason = makeNullString(reason)
+	if updatedWorkflow, updateErr := s.workflowRepo.UpdateState(ctx, workflow.ID, workflow.Version, &nextWorkflow); updateErr == nil && updatedWorkflow != nil {
+		s.syncWorkflowProjection(ctx, userID, updatedWorkflow, job, bid, workflowMilestoneCard(updatedWorkflow, job, bid, "Workflow cancelled", "The worker backed out before the job started."))
 	}
 	log.Printf("[Job] Worker %s cancelled after hire on job %s; job reopened", userID, jobID)
 	return job, nil
@@ -1764,136 +1867,61 @@ const (
 	maxTruncatedDescLen         = 45
 )
 
-// ListActiveJobsForConversation returns ribbon items for active jobs/bids in a conversation.
-// One entry per job; deduplicated by job_id. User must be poster or bidder for each job.
+// ListActiveJobsForConversation returns ribbon items for active workflow instances in a conversation.
+// One entry per workflow instance. User must be poster or bidder for each returned workflow.
 func (s *JobService) ListActiveJobsForConversation(ctx context.Context, userID uuid.UUID, conversationID uuid.UUID) ([]*ChatJobRibbonEntry, error) {
-	bids, err := s.bidRepo.ListByConversationID(ctx, conversationID)
+	items, err := s.ListWorkflowItemsForConversation(ctx, userID, conversationID)
 	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("list bids by conversation: %v", err))
+		return nil, err
 	}
-	if len(bids) == 0 {
-		return []*ChatJobRibbonEntry{}, nil
-	}
-
-	// Deduplicate by job_id (prefer hired over accepted)
-	jobToBid := make(map[uuid.UUID]*models.Bid)
-	for _, b := range bids {
-		existing := jobToBid[b.JobID]
-		if existing == nil || (b.Status == models.BidStatusHired && existing.Status != models.BidStatusHired) {
-			jobToBid[b.JobID] = b
-		}
-	}
-
-	// Batch fetch jobs and orders to avoid N+1
-	jobIDs := make([]uuid.UUID, 0, len(jobToBid))
-	for jid := range jobToBid {
-		jobIDs = append(jobIDs, jid)
-	}
-	jobsMap, err := s.jobRepo.BatchGetByJobIDs(ctx, jobIDs)
-	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("batch get jobs: %v", err))
-	}
-	ordersMap, err := s.orderRepo.BatchGetByJobIDs(ctx, jobIDs)
-	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("batch get orders: %v", err))
-	}
-
-	var out []*ChatJobRibbonEntry
-	for _, bid := range jobToBid {
-		job := jobsMap[bid.JobID]
-		if job == nil {
+	out := make([]*ChatJobRibbonEntry, 0, len(items))
+	for _, item := range items {
+		if item == nil {
 			continue
 		}
-		isPoster := job.PosterID == userID
-		isBidder := bid.BidderID == userID
-		if !isPoster && !isBidder {
-			continue
-		}
-
-		// Skip completed/cancelled/expired jobs
-		switch job.Status {
-		case models.JobStatusCompleted, models.JobStatusCancelled, models.JobStatusExpired:
-			continue
-		}
-
 		entry := &ChatJobRibbonEntry{
-			JobID:        job.ID.String(),
-			BidID:        bid.ID.String(),
-			Title:        job.Title,
-			Description:  job.Description.String,
-			IsUrgent:     job.Urgency == models.JobUrgencyUrgent,
-			LocationName: job.LocationName.String,
-			Currency:     job.Currency,
-			IsPoster:     isPoster,
-			VideoID:      job.VideoID.String(),
+			JobID:         item.GetJobId(),
+			BidID:         item.GetBidId(),
+			Title:         item.GetTitle(),
+			Description:   item.GetDescription(),
+			TruncatedDesc: item.GetTruncatedDescription(),
+			StatusLabel:   item.GetStateLabel(),
+			MediaURL:      item.GetMediaUrl(),
+			VideoID:       item.GetVideoId(),
+			IsUrgent:      item.GetIsUrgent(),
+			LocationName:  item.GetLocationName(),
+			ScheduledTime: item.GetScheduledTime(),
+			Price:         item.GetPrice(),
+			Currency:      item.GetCurrency(),
+			IsPoster:      item.GetViewerRole() == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER,
 		}
-
-		// Truncate description
-		if len(entry.Description) > maxTruncatedDescLen {
-			entry.TruncatedDesc = entry.Description[:maxTruncatedDescLen] + "..."
-		} else {
-			entry.TruncatedDesc = entry.Description
-		}
-
-		// Price from bid (accepted) or job (hired)
-		if job.AcceptedPrice.Valid {
-			entry.Price = job.AcceptedPrice.Int64
-		} else {
-			entry.Price = bid.Amount
-		}
-
-		// Scheduled time from job
-		if job.JobStartBy.Valid {
-			entry.ScheduledTime = job.JobStartBy.Time.UnixMilli()
-		}
-
-		if bid.Status == models.BidStatusHired {
-			// Order exists; check order status
-			order := ordersMap[bid.JobID]
-			if order != nil {
-				switch order.Status {
-				case models.OrderStatusCompleted:
-					entry.StatusLabel = statusLabelJobCompleted
-					entry.CanCancel = false
-					entry.CanStart = false
-					entry.CanMarkDone = false
-					entry.CanHire = false
-					entry.CanReject = false
-					// Include completed for ribbon display; frontend may filter
-				case models.OrderStatusActive:
-					entry.StatusLabel = statusLabelJobStartPending
-					entry.CanCancel = true
-					entry.CanStart = isBidder
-					entry.CanMarkDone = isBidder
-					entry.CanHire = false
-					entry.CanReject = false
-				default:
-					// Cancelled - skip
-					continue
-				}
-			} else {
-				entry.StatusLabel = statusLabelJobStartPending
+		if primary := item.GetPrimaryAction(); primary != nil {
+			switch primary.GetActionType() {
+			case jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_HIRE:
+				entry.CanHire = true
+			case jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_START_JOB:
+				entry.CanStart = true
+			case jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION:
+				entry.CanMarkDone = true
+			case jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN,
+				jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_CANCEL_JOB:
 				entry.CanCancel = true
-				entry.CanStart = isBidder
-				entry.CanMarkDone = isBidder
-				entry.CanHire = false
-				entry.CanReject = false
 			}
-		} else {
-			// Bid accepted, not hired - Job Hiring Pending
-			entry.StatusLabel = statusLabelJobHiringPending
-			entry.CanCancel = false
-			entry.CanStart = false
-			entry.CanMarkDone = false
-			entry.CanHire = isPoster
-			entry.CanReject = isPoster
 		}
-
-		// Skip completed for active ribbon (optional: include if we want "Job Completed" in ribbon)
-		if entry.StatusLabel == statusLabelJobCompleted {
-			continue
+		for _, action := range item.GetSecondaryActions() {
+			switch action.GetActionType() {
+			case jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_REJECT:
+				entry.CanReject = true
+			case jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_START_JOB:
+				entry.CanStart = true
+			case jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION:
+				entry.CanMarkDone = true
+			case jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN,
+				jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_CANCEL_JOB,
+				jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_BACK_OUT:
+				entry.CanCancel = true
+			}
 		}
-
 		out = append(out, entry)
 	}
 	return out, nil

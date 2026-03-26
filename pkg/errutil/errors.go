@@ -42,6 +42,8 @@ var (
 	ErrNotRecipient                 = errors.New("only the recipient of the smart message can respond")
 	ErrSmartMessageAlreadyResponded = errors.New("smart message was already accepted or declined")
 	ErrInvalidResponse              = errors.New("response must be accepted, declined, or expired")
+	ErrWorkflowVersionConflict      = errors.New("workflow state changed, refresh and try again")
+	ErrInvalidWorkflowTransition    = errors.New("invalid workflow transition for current state")
 )
 
 // ToConnectError converts a domain error to a Connect error
@@ -76,7 +78,8 @@ func ToConnectError(err error) *connect.Error {
 		errors.Is(err, ErrInvalidScore), errors.Is(err, ErrSmartMessageNotActionable),
 		errors.Is(err, ErrSmartMessageAlreadyResponded), errors.Is(err, ErrInvalidResponse),
 		errors.Is(err, ErrHappyCodeRequired), errors.Is(err, ErrInvalidHappyCode),
-		errors.Is(err, ErrHappyCodeNotIssued), errors.Is(err, ErrHireNotAcknowledged):
+		errors.Is(err, ErrHappyCodeNotIssued), errors.Is(err, ErrHireNotAcknowledged),
+		errors.Is(err, ErrWorkflowVersionConflict), errors.Is(err, ErrInvalidWorkflowTransition):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	default:
 		return connect.NewError(connect.CodeInternal, ErrInternal)

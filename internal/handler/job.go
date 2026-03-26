@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 
 	"connectrpc.com/connect"
 	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
@@ -460,6 +461,144 @@ func (h *JobHandler) HireBidder(
 	return connect.NewResponse(resp), nil
 }
 
+func (h *JobHandler) StartJob(
+	ctx context.Context,
+	req *connect.Request[jobv1.StartJobRequest],
+) (*connect.Response[jobv1.StartJobResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+	workflowID, err := uuid.Parse(req.Msg.WorkflowInstanceId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	jobID, err := uuid.Parse(req.Msg.JobId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	snapshot, job, order, err := h.jobService.StartJob(ctx, userID, workflowID, jobID, req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.StartJobResponse{
+		Snapshot: snapshot,
+		Job:      jobToProto(job),
+		Order:    orderToProto(order),
+	}), nil
+}
+
+func (h *JobHandler) RequestJobCompletion(
+	ctx context.Context,
+	req *connect.Request[jobv1.RequestJobCompletionRequest],
+) (*connect.Response[jobv1.RequestJobCompletionResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+	workflowID, err := uuid.Parse(req.Msg.WorkflowInstanceId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	jobID, err := uuid.Parse(req.Msg.JobId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	snapshot, job, order, err := h.jobService.RequestJobCompletion(ctx, userID, workflowID, jobID, req.Msg.Summary, req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.RequestJobCompletionResponse{
+		Snapshot: snapshot,
+		Job:      jobToProto(job),
+		Order:    orderToProto(order),
+	}), nil
+}
+
+func (h *JobHandler) RequestJobCancellation(
+	ctx context.Context,
+	req *connect.Request[jobv1.RequestJobCancellationRequest],
+) (*connect.Response[jobv1.RequestJobCancellationResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+	workflowID, err := uuid.Parse(req.Msg.WorkflowInstanceId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	jobID, err := uuid.Parse(req.Msg.JobId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	snapshot, job, order, err := h.jobService.RequestJobCancellation(ctx, userID, workflowID, jobID, req.Msg.Reason, req.Msg.ExpectedVersion)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.RequestJobCancellationResponse{
+		Snapshot: snapshot,
+		Job:      jobToProto(job),
+		Order:    orderToProto(order),
+	}), nil
+}
+
+func (h *JobHandler) ExecuteJobWorkflowAction(
+	ctx context.Context,
+	req *connect.Request[jobv1.ExecuteJobWorkflowActionRequest],
+) (*connect.Response[jobv1.ExecuteJobWorkflowActionResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+	workflowID, err := uuid.Parse(req.Msg.WorkflowInstanceId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	jobID, err := uuid.Parse(req.Msg.JobId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	var bidID uuid.UUID
+	if strings.TrimSpace(req.Msg.BidId) != "" {
+		bidID, err = uuid.Parse(req.Msg.BidId)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+		}
+	}
+	snapshot, job, bid, order, reopened, err := h.jobService.ExecuteWorkflowAction(
+		ctx,
+		userID,
+		workflowID,
+		jobID,
+		bidID,
+		req.Msg.ActionType,
+		req.Msg.ExpectedVersion,
+		req.Msg.HappyCode,
+		req.Msg.Reason,
+		req.Msg.ReopenJob,
+	)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	resp := &jobv1.ExecuteJobWorkflowActionResponse{
+		Snapshot:  snapshot,
+		Reopened:  reopened,
+	}
+	if job != nil {
+		resp.Job = jobToProto(job)
+	}
+	if bid != nil {
+		resp.Bid = bidToProto(bid)
+		if bid.ConversationID.Valid {
+			resp.ConversationId = bid.ConversationID.UUID.String()
+		}
+	}
+	if order != nil {
+		resp.Order = orderToProto(order)
+	}
+	return connect.NewResponse(resp), nil
+}
+
 func (h *JobHandler) AcknowledgeHire(
 	ctx context.Context,
 	req *connect.Request[jobv1.AcknowledgeHireRequest],
@@ -740,12 +879,17 @@ func (h *JobHandler) ListActiveJobsForConversation(
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
+	workflowItems, err := h.jobService.ListWorkflowItemsForConversation(ctx, userID, conversationID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
 	items := make([]*jobv1.ChatJobRibbonItem, 0, len(entries))
 	for _, e := range entries {
 		items = append(items, chatJobRibbonEntryToProto(e))
 	}
 	return connect.NewResponse(&jobv1.ListActiveJobsForConversationResponse{
-		Items: items,
+		Items:         items,
+		WorkflowItems: workflowItems,
 	}), nil
 }
 
