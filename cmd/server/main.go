@@ -78,9 +78,8 @@ func main() {
 	chatClient := client.NewChatClient(cfg.ChatService.BaseURL, 5*time.Second)
 	log.Printf("Chat service client initialized: %s", cfg.ChatService.BaseURL)
 
-	// Initialize video client (for linked video availability checks)
-	videoClient := client.NewVideoClient(cfg.VideoService.BaseURL, 5*time.Second)
-	log.Printf("Video service client initialized: %s", cfg.VideoService.BaseURL)
+	contentClient := client.NewContentClient(cfg.ContentService.BaseURL, 5*time.Second)
+	log.Printf("Content service client initialized: %s", cfg.ContentService.BaseURL)
 
 	// Initialize S3 client (for direct review-media uploads)
 	s3Client, err := s3storage.NewClient(s3storage.ClientConfig{
@@ -124,7 +123,7 @@ func main() {
 		cancellationRepo,
 		userClient,
 		chatClient,
-		videoClient,
+		contentClient,
 		s3Client,
 		redisClient,
 		jobProducer,

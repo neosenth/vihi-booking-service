@@ -12,6 +12,7 @@ import (
 
 	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
+	"github.com/google/uuid"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -101,6 +102,8 @@ func nextOutboxRetryDelay(attempt int) time.Duration {
 
 func (s *JobService) dispatchOutboxEvent(ctx context.Context, event *models.JobOutboxEvent) error {
 	switch event.Destination {
+	case models.WorkflowOutboxDestinationContent:
+		return s.dispatchContentOutboxEvent(ctx, event)
 	case models.WorkflowOutboxDestinationChat:
 		return s.dispatchChatOutboxEvent(ctx, event)
 	case models.WorkflowOutboxDestinationNATS:
@@ -108,6 +111,24 @@ func (s *JobService) dispatchOutboxEvent(ctx context.Context, event *models.JobO
 	default:
 		return fmt.Errorf("unsupported outbox destination %q", event.Destination)
 	}
+}
+
+func (s *JobService) dispatchContentOutboxEvent(ctx context.Context, event *models.JobOutboxEvent) error {
+	if s.contentClient == nil {
+		return nil
+	}
+	var payload jobLifecycleOutboxPayload
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("decode content outbox payload: %w", err)
+	}
+	jobID, err := uuid.Parse(strings.TrimSpace(payload.JobID))
+	if err != nil {
+		return fmt.Errorf("parse content outbox job_id: %w", err)
+	}
+	if err := s.syncJobContentProjectionByJobID(ctx, jobID); err != nil {
+		return fmt.Errorf("dispatch content outbox (%s): %w", event.Operation, err)
+	}
+	return nil
 }
 
 func (s *JobService) dispatchChatOutboxEvent(ctx context.Context, event *models.JobOutboxEvent) error {

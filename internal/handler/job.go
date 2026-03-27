@@ -56,10 +56,10 @@ func (h *JobHandler) CreateJob(
 	if req.Msg.Title == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	if req.Msg.VideoId == "" {
+	if req.Msg.ContentId == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	if _, err := uuid.Parse(req.Msg.VideoId); err != nil {
+	if _, err := uuid.Parse(req.Msg.ContentId); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
@@ -67,9 +67,9 @@ func (h *JobHandler) CreateJob(
 	created, err := h.jobService.CreateJob(ctx, userID, model, req.Msg.ReservationId)
 	if err != nil {
 		log.Printf(
-			"[JobCreate] request failed user=%s video=%s reservation_present=%t err=%v",
+			"[JobCreate] request failed user=%s content=%s reservation_present=%t err=%v",
 			userID,
-			req.Msg.VideoId,
+			req.Msg.ContentId,
 			req.Msg.ReservationId != "",
 			err,
 		)

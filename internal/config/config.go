@@ -10,15 +10,15 @@ import (
 
 // Config holds all service configuration
 type Config struct {
-	Service     ServiceConfig
-	Database    DatabaseConfig
-	Redis       RedisConfig
-	S3          S3Config
-	NATS        NATSConfig
-	Job         JobConfig
-	UserService UserServiceConfig
-	ChatService ChatServiceConfig
-	VideoService VideoServiceConfig
+	Service        ServiceConfig
+	Database       DatabaseConfig
+	Redis          RedisConfig
+	S3             S3Config
+	NATS           NATSConfig
+	Job            JobConfig
+	UserService    UserServiceConfig
+	ChatService    ChatServiceConfig
+	ContentService ContentServiceConfig
 }
 
 // ServiceConfig holds server settings
@@ -79,10 +79,10 @@ type RedisConfig struct {
 
 // NATSConfig holds NATS settings
 type NATSConfig struct {
-	Servers       []string
-	AuthToken     string
-	Durable       string
-	Subjects      NATSSubjects
+	Servers   []string
+	AuthToken string
+	Durable   string
+	Subjects  NATSSubjects
 }
 
 // NATSSubjects defines the NATS subjects to produce to
@@ -115,8 +115,8 @@ type ChatServiceConfig struct {
 	BaseURL string
 }
 
-// VideoServiceConfig holds the video service connection settings.
-type VideoServiceConfig struct {
+// ContentServiceConfig holds the content service connection settings.
+type ContentServiceConfig struct {
 	BaseURL string
 }
 
@@ -132,13 +132,15 @@ func Load() (*Config, error) {
 			ServiceName:     getEnvOrDefault("SERVICE_NAME", "job-service"),
 			PublicEndpoints: make(map[string]bool),
 			InternalEndpoints: map[string]bool{
-				"/job.v1.InternalJobService/GetJobByVideoId":            true,
-				"/job.v1.InternalJobService/BatchGetJobsByVideoIds":     true,
+				"/job.v1.InternalJobService/GetJobByContentId":          true,
+				"/job.v1.InternalJobService/BatchGetJobsByContentIds":   true,
 				"/job.v1.InternalJobService/BatchGetBidStatesByBidder":  true,
 				"/job.v1.InternalJobService/ValidateJobPostReservation": true,
 				"/job.v1.InternalJobService/ListMyPostedJobs":           true, // feed-service GetJobPostedFeed
 				"/job.v1.InternalJobService/ListMyOrders":               true, // feed-service GetJobDoneFeed
 				"/job.v1.InternalJobService/BatchGetJobsByJobIds":       true, // feed-service GetJobDoneFeed
+				"/job.v1.InternalJobService/CanArchiveContent":          true,
+				"/job.v1.InternalJobService/CanBlockUsers":              true,
 			},
 			EnableReflection: getEnvAsBoolOrDefault("SERVICE_ENABLE_REFLECTION", true),
 			MediaAuthSecret:  getEnvOrDefault("MEDIA_CDN_AUTH_SECRET", ""),
@@ -167,9 +169,9 @@ func Load() (*Config, error) {
 			UploadExpiry:    getEnvAsDurationOrDefault("S3_UPLOAD_EXPIRY", 24*time.Hour),
 		},
 		NATS: NATSConfig{
-			Servers:       getEnvAsSlice("NATS_SERVERS", []string{}, ","),
-			AuthToken:     getEnvOrDefault("NATS_AUTH_TOKEN", ""),
-			Durable:       getEnvOrDefault("NATS_DURABLE", "vihi-job-service"),
+			Servers:   getEnvAsSlice("NATS_SERVERS", []string{}, ","),
+			AuthToken: getEnvOrDefault("NATS_AUTH_TOKEN", ""),
+			Durable:   getEnvOrDefault("NATS_DURABLE", "vihi-job-service"),
 			Subjects: NATSSubjects{
 				JobEvents:         getEnvOrDefault("NATS_SUBJECT_JOB_EVENTS", "vihi.job.events.v1"),
 				VideoLifecycleRaw: getEnvOrDefault("NATS_SUBJECT_VIDEO_LIFECYCLE", "vihi.video.lifecycle.events.v1"),
@@ -193,8 +195,8 @@ func Load() (*Config, error) {
 		ChatService: ChatServiceConfig{
 			BaseURL: getEnvOrDefault("CHAT_SERVICE_BASE_URL", "http://vihi-chat-service:8005"),
 		},
-		VideoService: VideoServiceConfig{
-			BaseURL: getEnvOrDefault("VIDEO_SERVICE_BASE_URL", "http://vihi-video-service:8008"),
+		ContentService: ContentServiceConfig{
+			BaseURL: getEnvOrDefault("CONTENT_SERVICE_BASE_URL", "http://vihi-content-service:8016"),
 		},
 	}
 

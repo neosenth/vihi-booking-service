@@ -8,9 +8,11 @@ import (
 )
 
 const (
-	WorkflowOutboxDestinationChat = "chat"
-	WorkflowOutboxDestinationNATS = "nats"
+	WorkflowOutboxDestinationContent = "content"
+	WorkflowOutboxDestinationChat    = "chat"
+	WorkflowOutboxDestinationNATS    = "nats"
 
+	WorkflowOutboxOperationJobContentSync  = "job_content_sync"
 	WorkflowOutboxOperationSmartCardUpsert = "smart_card_upsert"
 	WorkflowOutboxOperationMilestoneUpsert = "workflow_milestone_upsert"
 	WorkflowOutboxOperationJobEventPublish = "job_event_publish"
@@ -22,17 +24,17 @@ const (
 )
 
 type JobWorkflowEvent struct {
-	ID                 uuid.UUID `db:"id"`
-	WorkflowInstanceID uuid.UUID `db:"workflow_instance_id"`
-	JobID              uuid.UUID `db:"job_id"`
-	BidID              uuid.UUID `db:"bid_id"`
-	ConversationID     uuid.UUID `db:"conversation_id"`
-	EventType          string    `db:"event_type"`
-	WorkflowVersion    int64     `db:"workflow_version"`
-	WorkflowState      string    `db:"workflow_state"`
-	ActorID            uuid.UUID `db:"actor_id"`
-	Payload            JSONB     `db:"payload"`
-	CreatedAt          time.Time `db:"created_at"`
+	ID                 uuid.UUID     `db:"id"`
+	WorkflowInstanceID uuid.NullUUID `db:"workflow_instance_id"`
+	JobID              uuid.UUID     `db:"job_id"`
+	BidID              uuid.NullUUID `db:"bid_id"`
+	ConversationID     uuid.NullUUID `db:"conversation_id"`
+	EventType          string        `db:"event_type"`
+	WorkflowVersion    int64         `db:"workflow_version"`
+	WorkflowState      string        `db:"workflow_state"`
+	ActorID            uuid.UUID     `db:"actor_id"`
+	Payload            JSONB         `db:"payload"`
+	CreatedAt          time.Time     `db:"created_at"`
 }
 
 type JobOutboxEvent struct {

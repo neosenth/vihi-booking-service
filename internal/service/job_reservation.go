@@ -186,6 +186,25 @@ return {1, owner}
 	}
 }
 
+func (s *JobService) restoreJobPostReservation(ctx context.Context, userID uuid.UUID, reservationID string) {
+	if reservationID == "" || s.redisClient == nil {
+		return
+	}
+	reservationKey := s.jobReservationKey(reservationID)
+	consumedKey := s.jobReservationConsumedKey(reservationID)
+	userSetKey := s.jobReservationUserSetKey(userID)
+
+	pipe := s.redisClient.TxPipeline()
+	pipe.Set(ctx, reservationKey, userID.String(), s.cfg.Job.JobPostReservationTTL)
+	pipe.SAdd(ctx, userSetKey, reservationID)
+	pipe.Del(ctx, consumedKey)
+	if _, err := pipe.Exec(ctx); err != nil {
+		log.Printf("[JobReservation] restore failed reservation=%s user=%s err=%v", reservationID, userID, err)
+		return
+	}
+	log.Printf("[JobReservation] restored reservation=%s user=%s after create rollback", reservationID, userID)
+}
+
 func (s *JobService) computeJobPostingQuota(ctx context.Context, userID uuid.UUID) (*models.JobPostingQuota, error) {
 	todayUTC := time.Now().UTC().Truncate(24 * time.Hour)
 	postedToday, err := s.jobRepo.CountPostedByPosterSince(ctx, userID, todayUTC)

@@ -45,20 +45,30 @@ func (s *JobService) ListWorkflowItemsForConversation(ctx context.Context, userI
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "batch load workflow bids")
 	}
-	videoIDs := make([]uuid.UUID, 0, len(filtered))
+	contentIDs := make([]string, 0, len(filtered))
 	for _, workflow := range filtered {
 		job := jobsByID[workflow.JobID]
-		if job == nil || job.VideoID == uuid.Nil {
+		if job == nil || job.ContentID == uuid.Nil {
 			continue
 		}
-		videoIDs = append(videoIDs, job.VideoID)
+		contentIDs = append(contentIDs, job.ContentID.String())
 	}
-	thumbnailByVideoID := map[uuid.UUID]string{}
-	if s.videoClient != nil && len(videoIDs) > 0 {
-		thumbnailByVideoID, err = s.videoClient.BatchThumbnailURLsForVideos(ctx, videoIDs)
+	thumbnailByContentID := map[string]string{}
+	if s.contentClient != nil && len(contentIDs) > 0 {
+		items, lookupErr := s.contentClient.BatchGetContentsByIDs(ctx, contentIDs)
+		if lookupErr != nil {
+			err = lookupErr
+		} else {
+			for contentID, item := range items {
+				if item == nil || item.GetHeroMedia() == nil {
+					continue
+				}
+				thumbnailByContentID[contentID] = item.GetHeroMedia().GetThumbnailUrl()
+			}
+		}
 		if err != nil {
 			log.Printf("[Workflow] WARNING: batch thumbnail lookup for conversation %s failed: %v", conversationID, err)
-			thumbnailByVideoID = map[uuid.UUID]string{}
+			thumbnailByContentID = map[string]string{}
 		}
 	}
 
@@ -69,7 +79,7 @@ func (s *JobService) ListWorkflowItemsForConversation(ctx context.Context, userI
 		if job == nil || bid == nil {
 			continue
 		}
-		card := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, job, bid, userID, thumbnailByVideoID[job.VideoID])
+		card := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, job, bid, userID, thumbnailByContentID[job.ContentID.String()])
 		item := s.buildWorkflowRibbonItemForViewerWithCard(workflow, job, bid, userID, card)
 		if item != nil {
 			items = append(items, item)

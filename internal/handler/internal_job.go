@@ -23,51 +23,42 @@ func NewInternalJobHandler(jobService *service.JobService) *InternalJobHandler {
 
 var _ jobv1connect.InternalJobServiceHandler = (*InternalJobHandler)(nil)
 
-func (h *InternalJobHandler) GetJobByVideoId(
+func (h *InternalJobHandler) GetJobByContentId(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetJobByVideoIdRequest],
-) (*connect.Response[jobv1.GetJobByVideoIdResponse], error) {
-	videoID, err := uuid.Parse(req.Msg.VideoId)
+	req *connect.Request[jobv1.GetJobByContentIdRequest],
+) (*connect.Response[jobv1.GetJobByContentIdResponse], error) {
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-
-	job, err := h.jobService.GetJobByVideoID(ctx, videoID)
+	job, err := h.jobService.GetJobByContentID(ctx, contentID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-
-	return connect.NewResponse(&jobv1.GetJobByVideoIdResponse{
-		Job: jobToProto(job),
-	}), nil
+	return connect.NewResponse(&jobv1.GetJobByContentIdResponse{Job: jobToProto(job)}), nil
 }
 
-func (h *InternalJobHandler) BatchGetJobsByVideoIds(
+func (h *InternalJobHandler) BatchGetJobsByContentIds(
 	ctx context.Context,
-	req *connect.Request[jobv1.BatchGetJobsByVideoIdsRequest],
-) (*connect.Response[jobv1.BatchGetJobsByVideoIdsResponse], error) {
-	videoIDs := make([]uuid.UUID, 0, len(req.Msg.VideoIds))
-	for _, vid := range req.Msg.VideoIds {
-		id, err := uuid.Parse(vid)
+	req *connect.Request[jobv1.BatchGetJobsByContentIdsRequest],
+) (*connect.Response[jobv1.BatchGetJobsByContentIdsResponse], error) {
+	contentIDs := make([]uuid.UUID, 0, len(req.Msg.ContentIds))
+	for _, cid := range req.Msg.ContentIds {
+		id, err := uuid.Parse(cid)
 		if err != nil {
-			continue // skip invalid IDs
+			continue
 		}
-		videoIDs = append(videoIDs, id)
+		contentIDs = append(contentIDs, id)
 	}
-
-	jobsMap, err := h.jobService.BatchGetJobsByVideoIDs(ctx, videoIDs)
+	jobsMap, err := h.jobService.BatchGetJobsByContentIDs(ctx, contentIDs)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-
 	result := make(map[string]*jobv1.Job, len(jobsMap))
-	for vid, j := range jobsMap {
-		result[vid.String()] = jobToProto(j)
+	for cid, j := range jobsMap {
+		result[cid.String()] = jobToProto(j)
 	}
-
-	return connect.NewResponse(&jobv1.BatchGetJobsByVideoIdsResponse{
-		Jobs: result,
-	}), nil
+	return connect.NewResponse(&jobv1.BatchGetJobsByContentIdsResponse{Jobs: result}), nil
 }
 
 func (h *InternalJobHandler) BatchGetBidStatesByBidder(
@@ -195,5 +186,51 @@ func (h *InternalJobHandler) BatchGetJobsByJobIds(
 	}
 	return connect.NewResponse(&jobv1.BatchGetJobsByJobIdsResponse{
 		Jobs: result,
+	}), nil
+}
+
+func (h *InternalJobHandler) CanArchiveContent(
+	ctx context.Context,
+	req *connect.Request[jobv1.CanArchiveContentRequest],
+) (*connect.Response[jobv1.CanArchiveContentResponse], error) {
+	contentID, err := uuid.Parse(req.Msg.GetContentId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	actorID, err := uuid.Parse(req.Msg.GetActorId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	allowed, reasonCode, message, err := h.jobService.CanArchiveContent(ctx, contentID, actorID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.CanArchiveContentResponse{
+		Allowed:    allowed,
+		ReasonCode: reasonCode,
+		Message:    message,
+	}), nil
+}
+
+func (h *InternalJobHandler) CanBlockUsers(
+	ctx context.Context,
+	req *connect.Request[jobv1.CanBlockUsersRequest],
+) (*connect.Response[jobv1.CanBlockUsersResponse], error) {
+	blockerID, err := uuid.Parse(req.Msg.GetBlockerId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	blockedID, err := uuid.Parse(req.Msg.GetBlockedId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	allowed, reasonCode, message, err := h.jobService.CanBlockUsers(ctx, blockerID, blockedID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&jobv1.CanBlockUsersResponse{
+		Allowed:    allowed,
+		ReasonCode: reasonCode,
+		Message:    message,
 	}), nil
 }

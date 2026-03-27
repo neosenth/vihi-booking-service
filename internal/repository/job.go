@@ -24,9 +24,17 @@ func NewJobRepository(db *sqlx.DB) *JobRepository {
 
 // Create inserts a new job and returns the created job
 func (r *JobRepository) Create(ctx context.Context, job *models.Job) (*models.Job, error) {
+	return r.create(ctx, r.db, job)
+}
+
+func (r *JobRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, job *models.Job) (*models.Job, error) {
+	return r.create(ctx, tx, job)
+}
+
+func (r *JobRepository) create(ctx context.Context, exec dbExecutor, job *models.Job) (*models.Job, error) {
 	query := `
 		INSERT INTO jobs (
-			video_id, poster_id, title, description, tags, job_type, urgency,
+			content_id, poster_id, title, description, tags, job_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			location,
@@ -43,7 +51,7 @@ func (r *JobRepository) Create(ctx context.Context, job *models.Job) (*models.Jo
 			$15, $16, $17, $18,
 			$19
 		)
-		RETURNING id, video_id, poster_id, title, description, tags, job_type, urgency,
+		RETURNING id, content_id, poster_id, title, description, tags, job_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
@@ -51,8 +59,8 @@ func (r *JobRepository) Create(ctx context.Context, job *models.Job) (*models.Jo
 			created_at, updated_at, completed_at, cancelled_at`
 
 	created := &models.Job{}
-	err := r.db.QueryRowxContext(ctx, query,
-		job.VideoID, job.PosterID, job.Title, job.Description, job.Tags, job.JobType, job.Urgency,
+	err := exec.QueryRowxContext(ctx, query,
+		job.ContentID, job.PosterID, job.Title, job.Description, job.Tags, job.JobType, job.Urgency,
 		job.EstimatedPrice, job.AcceptedPrice, job.Currency,
 		job.LocationLat, job.LocationLng, job.LocationName, job.ServiceRadiusKm,
 		job.Deadline, job.JobStartBy, job.JobEndBy, job.EstimatedDuration,
@@ -67,7 +75,7 @@ func (r *JobRepository) Create(ctx context.Context, job *models.Job) (*models.Jo
 // GetByID retrieves a job by ID
 func (r *JobRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Job, error) {
 	query := `
-		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
+		SELECT id, content_id, poster_id, title, description, tags, job_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
@@ -85,29 +93,37 @@ func (r *JobRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Job,
 	return job, nil
 }
 
-// GetByVideoID retrieves a job by video ID
-func (r *JobRepository) GetByVideoID(ctx context.Context, videoID uuid.UUID) (*models.Job, error) {
+// GetByContentID retrieves a job by content ID.
+func (r *JobRepository) GetByContentID(ctx context.Context, contentID uuid.UUID) (*models.Job, error) {
 	query := `
-		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
+		SELECT id, content_id, poster_id, title, description, tags, job_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
 			status, total_bid_count, accepted_bid_count, hired_bid_id, hired_user_id,
 			created_at, updated_at, completed_at, cancelled_at
-		FROM jobs WHERE video_id = $1`
+		FROM jobs WHERE content_id = $1`
 
 	job := &models.Job{}
-	if err := r.db.GetContext(ctx, job, query, videoID); err != nil {
+	if err := r.db.GetContext(ctx, job, query, contentID); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("get job by video id: %w", err)
+		return nil, fmt.Errorf("get job by content id: %w", err)
 	}
 	return job, nil
 }
 
 // Update updates a job's editable fields (only while status is OPEN)
 func (r *JobRepository) Update(ctx context.Context, job *models.Job) (*models.Job, error) {
+	return r.update(ctx, r.db, job)
+}
+
+func (r *JobRepository) UpdateTx(ctx context.Context, tx *sqlx.Tx, job *models.Job) (*models.Job, error) {
+	return r.update(ctx, tx, job)
+}
+
+func (r *JobRepository) update(ctx context.Context, exec dbExecutor, job *models.Job) (*models.Job, error) {
 	query := `
 		UPDATE jobs SET
 			title = $2,
@@ -131,7 +147,7 @@ func (r *JobRepository) Update(ctx context.Context, job *models.Job) (*models.Jo
 			job_end_by = $16,
 			estimated_duration = $17
 		WHERE id = $1 AND status = 'open'
-		RETURNING id, video_id, poster_id, title, description, tags, job_type, urgency,
+		RETURNING id, content_id, poster_id, title, description, tags, job_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
@@ -139,7 +155,7 @@ func (r *JobRepository) Update(ctx context.Context, job *models.Job) (*models.Jo
 			created_at, updated_at, completed_at, cancelled_at`
 
 	updated := &models.Job{}
-	err := r.db.QueryRowxContext(ctx, query,
+	err := exec.QueryRowxContext(ctx, query,
 		job.ID, job.Title, job.Description, job.Tags, job.JobType, job.Urgency,
 		job.EstimatedPrice, job.AcceptedPrice, job.Currency,
 		job.LocationLat, job.LocationLng, job.LocationName, job.ServiceRadiusKm,
@@ -156,6 +172,14 @@ func (r *JobRepository) Update(ctx context.Context, job *models.Job) (*models.Jo
 
 // UpdateStatus updates a job's status
 func (r *JobRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status string) error {
+	return r.updateStatus(ctx, r.db, id, status)
+}
+
+func (r *JobRepository) UpdateStatusTx(ctx context.Context, tx *sqlx.Tx, id uuid.UUID, status string) error {
+	return r.updateStatus(ctx, tx, id, status)
+}
+
+func (r *JobRepository) updateStatus(ctx context.Context, exec dbExecutor, id uuid.UUID, status string) error {
 	var extraCols string
 	switch status {
 	case models.JobStatusCompleted:
@@ -165,12 +189,11 @@ func (r *JobRepository) UpdateStatus(ctx context.Context, id uuid.UUID, status s
 	}
 
 	query := fmt.Sprintf("UPDATE jobs SET status = $2%s WHERE id = $1", extraCols)
-	result, err := r.db.ExecContext(ctx, query, id, status)
+	result, err := exec.ExecContext(ctx, query, id, status)
 	if err != nil {
 		return fmt.Errorf("update job status: %w", err)
 	}
-	rows, _ := result.RowsAffected()
-	if rows == 0 {
+	if rowsAffected(result) == 0 {
 		return sql.ErrNoRows
 	}
 	return nil
@@ -334,7 +357,7 @@ func (r *JobRepository) ListByPosterID(ctx context.Context, posterID uuid.UUID, 
 	countArgs = append(countArgs, posterID)
 	countQuery := `SELECT COUNT(*) FROM jobs WHERE poster_id = $1`
 	dataQuery := `
-		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
+		SELECT id, content_id, poster_id, title, description, tags, job_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
@@ -419,7 +442,7 @@ func (r *JobRepository) SearchJobs(ctx context.Context, query string, tags []str
 		return nil, 0, fmt.Errorf("count search jobs: %w", err)
 	}
 
-	selectCols := `id, video_id, poster_id, title, description, tags, job_type, urgency,
+	selectCols := `id, content_id, poster_id, title, description, tags, job_type, urgency,
 		estimated_price, accepted_price, currency,
 		location_lat, location_lng, location_name, service_radius_km,
 		deadline, job_start_by, job_end_by, estimated_duration,
@@ -450,7 +473,7 @@ func (r *JobRepository) GetNearbyJobs(ctx context.Context, lat, lng, radiusKm fl
 	}
 
 	dataQ := `
-		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
+		SELECT id, content_id, poster_id, title, description, tags, job_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
@@ -469,22 +492,22 @@ func (r *JobRepository) GetNearbyJobs(ctx context.Context, lat, lng, radiusKm fl
 	return jobs, total, nil
 }
 
-// BatchGetByVideoIDs retrieves jobs by multiple video IDs
-func (r *JobRepository) BatchGetByVideoIDs(ctx context.Context, videoIDs []uuid.UUID) (map[uuid.UUID]*models.Job, error) {
-	if len(videoIDs) == 0 {
+// BatchGetByContentIDs retrieves jobs by multiple content IDs.
+func (r *JobRepository) BatchGetByContentIDs(ctx context.Context, contentIDs []uuid.UUID) (map[uuid.UUID]*models.Job, error) {
+	if len(contentIDs) == 0 {
 		return make(map[uuid.UUID]*models.Job), nil
 	}
 
 	query, args, err := sqlx.In(`
-		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
+		SELECT id, content_id, poster_id, title, description, tags, job_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,
 			status, total_bid_count, accepted_bid_count, hired_bid_id, hired_user_id,
 			created_at, updated_at, completed_at, cancelled_at
-		FROM jobs WHERE video_id IN (?)`, videoIDs)
+		FROM jobs WHERE content_id IN (?)`, contentIDs)
 	if err != nil {
-		return nil, fmt.Errorf("batch get jobs by video ids: %w", err)
+		return nil, fmt.Errorf("batch get jobs by content ids: %w", err)
 	}
 	query = r.db.Rebind(query)
 
@@ -495,7 +518,7 @@ func (r *JobRepository) BatchGetByVideoIDs(ctx context.Context, videoIDs []uuid.
 
 	result := make(map[uuid.UUID]*models.Job, len(jobs))
 	for _, j := range jobs {
-		result[j.VideoID] = j
+		result[j.ContentID] = j
 	}
 	return result, nil
 }
@@ -507,7 +530,7 @@ func (r *JobRepository) BatchGetByJobIDs(ctx context.Context, jobIDs []uuid.UUID
 	}
 
 	query, args, err := sqlx.In(`
-		SELECT id, video_id, poster_id, title, description, tags, job_type, urgency,
+		SELECT id, content_id, poster_id, title, description, tags, job_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, job_start_by, job_end_by, estimated_duration,

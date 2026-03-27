@@ -28,7 +28,7 @@ type workflowEventSnapshot struct {
 	JobTitle           string                   `json:"job_title"`
 	Price              int64                    `json:"price"`
 	Currency           string                   `json:"currency"`
-	VideoID            string                   `json:"video_id"`
+	ContentID          string                   `json:"content_id"`
 	PosterCardJSON     json.RawMessage          `json:"poster_card_json,omitempty"`
 	WorkerCardJSON     json.RawMessage          `json:"worker_card_json,omitempty"`
 	MilestoneCardJSON  json.RawMessage          `json:"milestone_card_json,omitempty"`
@@ -81,6 +81,123 @@ type workflowProjectionIntent struct {
 	JobEvent  *natspkg.JobEventPayload
 }
 
+type jobLifecycleOutboxPayload struct {
+	EventType string `json:"event_type,omitempty"`
+	JobID     string `json:"job_id"`
+}
+
+func (s *JobService) enqueueJobLifecycleOutboxTx(ctx context.Context, tx *sqlx.Tx, job *models.Job, bid *models.Bid, actorID uuid.UUID, payload natspkg.JobEventPayload) error {
+	if tx == nil || s.workflowEventRepo == nil || s.outboxRepo == nil || job == nil {
+		return nil
+	}
+	payload.Event = strings.TrimSpace(payload.Event)
+	if payload.Event == "" {
+		return fmt.Errorf("job lifecycle event type is required")
+	}
+	payload.JobID = job.ID.String()
+	if strings.TrimSpace(payload.PosterID) == "" {
+		payload.PosterID = job.PosterID.String()
+	}
+	if strings.TrimSpace(payload.JobTitle) == "" {
+		payload.JobTitle = job.Title
+	}
+	bidID := uuid.NullUUID{}
+	conversationID := uuid.NullUUID{}
+	price := int64(0)
+	currency := job.Currency
+	if bid != nil {
+		bidID = uuid.NullUUID{UUID: bid.ID, Valid: true}
+		price = bid.Amount
+		if bid.Currency != "" {
+			currency = bid.Currency
+		}
+		if bid.ConversationID.Valid {
+			conversationID = uuid.NullUUID{UUID: bid.ConversationID.UUID, Valid: true}
+		}
+		if strings.TrimSpace(payload.BidID) == "" {
+			payload.BidID = bid.ID.String()
+		}
+		if strings.TrimSpace(payload.BidderID) == "" && bid.BidderID != uuid.Nil {
+			payload.BidderID = bid.BidderID.String()
+		}
+		if strings.TrimSpace(payload.ConversationID) == "" && bid.ConversationID.Valid {
+			payload.ConversationID = bid.ConversationID.UUID.String()
+		}
+	}
+	if price == 0 {
+		if job.AcceptedPrice.Valid {
+			price = job.AcceptedPrice.Int64
+		} else if job.EstimatedPrice.Valid {
+			price = job.EstimatedPrice.Int64
+		}
+	}
+
+	snapshotBytes, err := json.Marshal(workflowEventSnapshot{
+		JobID:           job.ID.String(),
+		BidID:           nullUUIDString(bidID),
+		ConversationID:  nullUUIDString(conversationID),
+		EventType:       payload.Event,
+		WorkflowVersion: 0,
+		WorkflowState:   job.Status,
+		ActorID:         actorID.String(),
+		JobTitle:        job.Title,
+		Price:           price,
+		Currency:        currency,
+		ContentID:       job.ContentID.String(),
+		JobEvent:        &payload,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal job lifecycle snapshot: %w", err)
+	}
+
+	event, err := s.workflowEventRepo.CreateTx(ctx, tx, &models.JobWorkflowEvent{
+		JobID:           job.ID,
+		BidID:           bidID,
+		ConversationID:  conversationID,
+		EventType:       payload.Event,
+		WorkflowVersion: 0,
+		WorkflowState:   job.Status,
+		ActorID:         actorID,
+		Payload:         models.JSONB(snapshotBytes),
+	})
+	if err != nil {
+		return err
+	}
+
+	payload.EventID = event.ID.String()
+	natsEncoded, err := json.Marshal(natsJobEventOutboxPayload{Event: payload})
+	if err != nil {
+		return fmt.Errorf("marshal lifecycle nats payload: %w", err)
+	}
+	if _, err := s.outboxRepo.EnqueueTx(ctx, tx, &models.JobOutboxEvent{
+		WorkflowEventID: event.ID,
+		Destination:     models.WorkflowOutboxDestinationNATS,
+		Operation:       models.WorkflowOutboxOperationJobEventPublish,
+		IdempotencyKey:  fmt.Sprintf("job:%s:event:%s:nats", job.ID, event.ID),
+		Payload:         models.JSONB(natsEncoded),
+	}); err != nil {
+		return err
+	}
+
+	contentEncoded, err := json.Marshal(jobLifecycleOutboxPayload{
+		EventType: payload.Event,
+		JobID:     job.ID.String(),
+	})
+	if err != nil {
+		return fmt.Errorf("marshal lifecycle content payload: %w", err)
+	}
+	if _, err := s.outboxRepo.EnqueueTx(ctx, tx, &models.JobOutboxEvent{
+		WorkflowEventID: event.ID,
+		Destination:     models.WorkflowOutboxDestinationContent,
+		Operation:       models.WorkflowOutboxOperationJobContentSync,
+		IdempotencyKey:  fmt.Sprintf("job:%s:event:%s:content", job.ID, event.ID),
+		Payload:         models.JSONB(contentEncoded),
+	}); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (s *JobService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.Tx, intent workflowProjectionIntent) error {
 	if tx == nil || s.workflowEventRepo == nil || s.outboxRepo == nil {
 		return nil
@@ -122,7 +239,7 @@ func (s *JobService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 		JobTitle:           job.Title,
 		Price:              bid.Amount,
 		Currency:           bid.Currency,
-		VideoID:            job.VideoID.String(),
+		ContentID:          job.ContentID.String(),
 		PosterCardJSON:     posterCardJSON,
 		WorkerCardJSON:     workerCardJSON,
 		MilestoneCardJSON:  milestoneCardJSON,
@@ -133,10 +250,10 @@ func (s *JobService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 	}
 
 	event, err := s.workflowEventRepo.CreateTx(ctx, tx, &models.JobWorkflowEvent{
-		WorkflowInstanceID: workflow.ID,
+		WorkflowInstanceID: uuid.NullUUID{UUID: workflow.ID, Valid: true},
 		JobID:              job.ID,
-		BidID:              bid.ID,
-		ConversationID:     workflow.ConversationID,
+		BidID:              uuid.NullUUID{UUID: bid.ID, Valid: true},
+		ConversationID:     uuid.NullUUID{UUID: workflow.ConversationID, Valid: true},
 		EventType:          strings.TrimSpace(intent.EventType),
 		WorkflowVersion:    workflow.Version,
 		WorkflowState:      workflow.State,
@@ -214,11 +331,11 @@ func (s *JobService) enqueueWorkflowCardTx(ctx context.Context, tx *sqlx.Tx, eve
 	}
 	encoded, err := json.Marshal(chatSmartCardOutboxPayload{
 		EventID:            event.ID.String(),
-		ConversationID:     event.ConversationID.String(),
+		ConversationID:     nullUUIDString(event.ConversationID),
 		ActorID:            actorID.String(),
 		RecipientID:        viewerID.String(),
 		JobID:              event.JobID.String(),
-		WorkflowInstanceID: event.WorkflowInstanceID.String(),
+		WorkflowInstanceID: nullUUIDString(event.WorkflowInstanceID),
 		SmartProjectionKey: strings.TrimSpace(card.GetProjectionKey()),
 		SmartVersion:       card.GetVersion(),
 		VisibleToUserID:    viewerID.String(),
@@ -231,7 +348,7 @@ func (s *JobService) enqueueWorkflowCardTx(ctx context.Context, tx *sqlx.Tx, eve
 		WorkflowEventID: event.ID,
 		Destination:     models.WorkflowOutboxDestinationChat,
 		Operation:       models.WorkflowOutboxOperationSmartCardUpsert,
-		IdempotencyKey:  fmt.Sprintf("workflow:%s:event:%s:viewer:%s:card", event.WorkflowInstanceID, event.ID, viewerID),
+		IdempotencyKey:  fmt.Sprintf("workflow:%s:event:%s:viewer:%s:card", nullUUIDString(event.WorkflowInstanceID), event.ID, viewerID),
 		Payload:         models.JSONB(encoded),
 	})
 	return err
@@ -247,10 +364,10 @@ func (s *JobService) enqueueWorkflowMilestoneTx(ctx context.Context, tx *sqlx.Tx
 	}
 	encoded, err := json.Marshal(chatSmartCardOutboxPayload{
 		EventID:            event.ID.String(),
-		ConversationID:     event.ConversationID.String(),
+		ConversationID:     nullUUIDString(event.ConversationID),
 		ActorID:            actorID.String(),
 		JobID:              event.JobID.String(),
-		WorkflowInstanceID: event.WorkflowInstanceID.String(),
+		WorkflowInstanceID: nullUUIDString(event.WorkflowInstanceID),
 		SmartProjectionKey: strings.TrimSpace(card.GetProjectionKey()),
 		SmartVersion:       card.GetVersion(),
 		SmartCardJSON:      cardJSON,
@@ -262,7 +379,7 @@ func (s *JobService) enqueueWorkflowMilestoneTx(ctx context.Context, tx *sqlx.Tx
 		WorkflowEventID: event.ID,
 		Destination:     models.WorkflowOutboxDestinationChat,
 		Operation:       models.WorkflowOutboxOperationMilestoneUpsert,
-		IdempotencyKey:  fmt.Sprintf("workflow:%s:event:%s:milestone", event.WorkflowInstanceID, event.ID),
+		IdempotencyKey:  fmt.Sprintf("workflow:%s:event:%s:milestone", nullUUIDString(event.WorkflowInstanceID), event.ID),
 		Payload:         models.JSONB(encoded),
 	})
 	return err
@@ -271,6 +388,9 @@ func (s *JobService) enqueueWorkflowMilestoneTx(ctx context.Context, tx *sqlx.Tx
 func (s *JobService) rebuildWorkflowOutboxFromEventTx(ctx context.Context, tx *sqlx.Tx, event *models.JobWorkflowEvent) error {
 	if tx == nil || event == nil || s.outboxRepo == nil {
 		return nil
+	}
+	if !event.WorkflowInstanceID.Valid {
+		return s.rebuildJobLifecycleOutboxFromEventTx(ctx, tx, event)
 	}
 	snapshot, err := decodeWorkflowEventSnapshot(event)
 	if err != nil {
@@ -329,7 +449,7 @@ func (s *JobService) rebuildWorkflowOutboxFromEventTx(ctx context.Context, tx *s
 			WorkflowEventID: event.ID,
 			Destination:     models.WorkflowOutboxDestinationNATS,
 			Operation:       models.WorkflowOutboxOperationJobEventPublish,
-			IdempotencyKey:  fmt.Sprintf("workflow:%s:event:%s:nats", event.WorkflowInstanceID, event.ID),
+			IdempotencyKey:  fmt.Sprintf("workflow:%s:event:%s:nats", nullUUIDString(event.WorkflowInstanceID), event.ID),
 			Payload:         models.JSONB(encoded),
 		})
 		if err != nil {
@@ -337,4 +457,60 @@ func (s *JobService) rebuildWorkflowOutboxFromEventTx(ctx context.Context, tx *s
 		}
 	}
 	return nil
+}
+
+func (s *JobService) rebuildJobLifecycleOutboxFromEventTx(ctx context.Context, tx *sqlx.Tx, event *models.JobWorkflowEvent) error {
+	if tx == nil || event == nil || s.outboxRepo == nil {
+		return nil
+	}
+	snapshot, err := decodeWorkflowEventSnapshot(event)
+	if err != nil {
+		return err
+	}
+	jobID := strings.TrimSpace(snapshot.JobID)
+	if jobID == "" {
+		jobID = event.JobID.String()
+	}
+	if jobID == "" {
+		return fmt.Errorf("job lifecycle event %s missing job_id", event.ID)
+	}
+	if snapshot.JobEvent != nil {
+		jobEvent := *snapshot.JobEvent
+		jobEvent.EventID = event.ID.String()
+		encoded, err := json.Marshal(natsJobEventOutboxPayload{Event: jobEvent})
+		if err != nil {
+			return fmt.Errorf("marshal lifecycle nats rebuild payload: %w", err)
+		}
+		if _, err := s.outboxRepo.EnqueueTx(ctx, tx, &models.JobOutboxEvent{
+			WorkflowEventID: event.ID,
+			Destination:     models.WorkflowOutboxDestinationNATS,
+			Operation:       models.WorkflowOutboxOperationJobEventPublish,
+			IdempotencyKey:  fmt.Sprintf("job:%s:event:%s:nats", jobID, event.ID),
+			Payload:         models.JSONB(encoded),
+		}); err != nil {
+			return err
+		}
+	}
+	contentPayload, err := json.Marshal(jobLifecycleOutboxPayload{
+		EventType: firstNonEmpty(strings.TrimSpace(snapshot.EventType), event.EventType),
+		JobID:     jobID,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal lifecycle content rebuild payload: %w", err)
+	}
+	_, err = s.outboxRepo.EnqueueTx(ctx, tx, &models.JobOutboxEvent{
+		WorkflowEventID: event.ID,
+		Destination:     models.WorkflowOutboxDestinationContent,
+		Operation:       models.WorkflowOutboxOperationJobContentSync,
+		IdempotencyKey:  fmt.Sprintf("job:%s:event:%s:content", jobID, event.ID),
+		Payload:         models.JSONB(contentPayload),
+	})
+	return err
+}
+
+func nullUUIDString(v uuid.NullUUID) string {
+	if !v.Valid || v.UUID == uuid.Nil {
+		return ""
+	}
+	return v.UUID.String()
 }

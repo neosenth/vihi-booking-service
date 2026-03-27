@@ -32,9 +32,9 @@ const (
 
 // Job represents a gig job posting
 type Job struct {
-	ID       uuid.UUID `db:"id"`
-	VideoID  uuid.UUID `db:"video_id"`
-	PosterID uuid.UUID `db:"poster_id"`
+	ID        uuid.UUID `db:"id"`
+	ContentID uuid.UUID `db:"content_id"`
+	PosterID  uuid.UUID `db:"poster_id"`
 
 	Title       string         `db:"title"`
 	Description sql.NullString `db:"description"`

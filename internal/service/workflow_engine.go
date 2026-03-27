@@ -216,7 +216,7 @@ func (s *JobService) buildWorkflowCardForViewer(
 	bid *models.Bid,
 	viewerID uuid.UUID,
 ) *jobv1.WorkflowCard {
-	thumbnailURL := s.jobVideoThumbnailURL(ctx, job.VideoID)
+	thumbnailURL := s.jobContentThumbnailURL(ctx, job.ContentID)
 	return s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, job, bid, viewerID, thumbnailURL)
 }
 
@@ -308,7 +308,7 @@ func (s *JobService) buildWorkflowCardForViewerWithThumbnail(
 		Price:              bid.Amount,
 		Currency:           bid.Currency,
 		MediaUrl:           thumbnailURL,
-		VideoId:            job.VideoID.String(),
+		ContentId:          job.ContentID.String(),
 		RequiresAttention:  requiresAttention,
 		Actions:            actions,
 		UpdatedAt:          workflow.UpdatedAt.UnixMilli(),
@@ -368,7 +368,7 @@ func (s *JobService) buildWorkflowRibbonItemForViewerWithCard(
 		TruncatedDescription: truncated,
 		StateLabel:           workflowStateLabel(workflow.State),
 		MediaUrl:             card.MediaUrl,
-		VideoId:              job.VideoID.String(),
+		ContentId:            job.ContentID.String(),
 		IsUrgent:             job.Urgency == models.JobUrgencyUrgent,
 		LocationName:         locationName,
 		ScheduledTime:        scheduled,
@@ -414,7 +414,7 @@ func (s *JobService) workflowSnapshotForViewer(
 	bid *models.Bid,
 	displayHappyCode string,
 ) *jobv1.WorkflowSnapshot {
-	thumbnailURL := s.jobVideoThumbnailURL(ctx, job.VideoID)
+	thumbnailURL := s.jobContentThumbnailURL(ctx, job.ContentID)
 	card := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, job, bid, viewerID, thumbnailURL)
 	cards := make([]*jobv1.WorkflowCard, 0, 1)
 	if card != nil {

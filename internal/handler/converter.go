@@ -18,7 +18,7 @@ func jobToProto(j *models.Job) *jobv1.Job {
 	}
 	pb := &jobv1.Job{
 		Id:               j.ID.String(),
-		VideoId:          j.VideoID.String(),
+		ContentId:        j.ContentID.String(),
 		PosterId:         j.PosterID.String(),
 		Title:            j.Title,
 		Tags:             []string(j.Tags),
@@ -149,8 +149,8 @@ func bidsToProto(bids []*models.Bid) []*jobv1.Bid {
 
 func createJobRequestToModel(req *jobv1.CreateJobRequest) *models.Job {
 	j := &models.Job{
-		VideoID: uuid.MustParse(req.VideoId),
-		Title:   req.Title,
+		ContentID: uuid.MustParse(req.ContentId),
+		Title:     req.Title,
 		Tags:    models.StringArray(req.Tags),
 		JobType: jobTypeFromProto(req.JobType),
 		Urgency: jobUrgencyFromProto(req.Urgency),
@@ -449,7 +449,7 @@ func chatJobRibbonEntryToProto(e *service.ChatJobRibbonEntry) *jobv1.ChatJobRibb
 		TruncatedDescription: e.TruncatedDesc,
 		StatusLabel:          e.StatusLabel,
 		MediaUrl:             e.MediaURL,
-		VideoId:              e.VideoID,
+		ContentId:            e.ContentID,
 		IsUrgent:             e.IsUrgent,
 		LocationName:         e.LocationName,
 		ScheduledTime:        e.ScheduledTime,

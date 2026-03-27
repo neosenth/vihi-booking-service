@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
 	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/config"
@@ -49,7 +50,7 @@ type JobService struct {
 	cancellationRepo  *repository.CancellationRepository
 	userClient        *client.UserClient
 	chatClient        *client.ChatClient
-	videoClient       *client.VideoClient
+	contentClient     *client.ContentClient
 	s3Client          *s3storage.Client
 	redisClient       *redis.Client
 	jobProducer       *natspkg.Producer
@@ -69,7 +70,7 @@ func NewJobService(
 	cancellationRepo *repository.CancellationRepository,
 	userClient *client.UserClient,
 	chatClient *client.ChatClient,
-	videoClient *client.VideoClient,
+	contentClient *client.ContentClient,
 	s3Client *s3storage.Client,
 	redisClient *redis.Client,
 	jobProducer *natspkg.Producer,
@@ -87,7 +88,7 @@ func NewJobService(
 		cancellationRepo:  cancellationRepo,
 		userClient:        userClient,
 		chatClient:        chatClient,
-		videoClient:       videoClient,
+		contentClient:     contentClient,
 		s3Client:          s3Client,
 		redisClient:       redisClient,
 		jobProducer:       jobProducer,
@@ -95,43 +96,21 @@ func NewJobService(
 	}
 }
 
-// publishJobEvent sends a job event to NATS.
-func (s *JobService) publishJobEvent(ctx context.Context, payload natspkg.JobEventPayload) {
-	if s.jobProducer == nil {
-		return
-	}
-	if payload.ActorID != "" && payload.ActorUsername == "" && payload.ActorAvatarURL == "" && s.userClient != nil {
-		if actorID, err := uuid.Parse(payload.ActorID); err == nil && actorID != uuid.Nil {
-			lookupCtx, cancel := context.WithTimeout(context.Background(), 1200*time.Millisecond)
-			user, userErr := s.userClient.GetUser(lookupCtx, actorID)
-			cancel()
-			if userErr == nil && user != nil {
-				payload.ActorUsername = strings.TrimSpace(user.Username)
-				if payload.ActorUsername == "" {
-					payload.ActorUsername = strings.TrimSpace(user.DisplayName)
-				}
-				payload.ActorAvatarURL = strings.TrimSpace(user.AvatarURL)
-			}
-		}
-	}
-	publishCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := s.jobProducer.Publish(publishCtx, payload); err != nil {
-		log.Printf("[job-nats] publish fallback event=%s job=%s bid=%s conversation=%s: %v", payload.Event, payload.JobID, payload.BidID, payload.ConversationID, err)
-	}
-}
-
-// jobVideoThumbnailURL resolves the linked video's thumbnail for NATS payloads (alerts, rich notifications).
-func (s *JobService) jobVideoThumbnailURL(ctx context.Context, videoID uuid.UUID) string {
-	if s.videoClient == nil || videoID == uuid.Nil {
+// jobContentThumbnailURL resolves the linked content thumbnail for NATS payloads.
+func (s *JobService) jobContentThumbnailURL(ctx context.Context, contentID uuid.UUID) string {
+	if s.contentClient == nil || contentID == uuid.Nil {
 		return ""
 	}
-	u, err := s.videoClient.ThumbnailURLForVideo(ctx, videoID)
+	items, err := s.contentClient.BatchGetContentsByIDs(ctx, []string{contentID.String()})
 	if err != nil {
-		log.Printf("[job-nats] thumbnail lookup video=%s: %v", videoID, err)
+		log.Printf("[job-content] thumbnail lookup content=%s: %v", contentID, err)
 		return ""
 	}
-	return u
+	item := items[contentID.String()]
+	if item == nil || item.GetHeroMedia() == nil {
+		return ""
+	}
+	return strings.TrimSpace(item.GetHeroMedia().GetThumbnailUrl())
 }
 
 // ==================== JOB CRUD ====================
@@ -157,11 +136,11 @@ func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *model
 		return nil, err
 	}
 
-	existingByVideo, err := s.jobRepo.GetByVideoID(ctx, job.VideoID)
+	existingByContent, err := s.jobRepo.GetByContentID(ctx, job.ContentID)
 	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("check existing job by video: %v", err))
+		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("check existing job by content: %v", err))
 	}
-	if existingByVideo != nil {
+	if existingByContent != nil {
 		return nil, errutil.ErrAlreadyExists
 	}
 
@@ -174,48 +153,52 @@ func (s *JobService) CreateJob(ctx context.Context, userID uuid.UUID, job *model
 		return nil, errutil.ErrJobPostLimit
 	}
 
-	created, err := s.jobRepo.Create(ctx, job)
+	if reservationID != "" {
+		if err := s.consumeJobPostReservation(ctx, userID, reservationID); err != nil {
+			return nil, err
+		}
+	}
+	tx, err := s.bidRepo.BeginTx(ctx)
 	if err != nil {
+		if reservationID != "" {
+			s.restoreJobPostReservation(context.Background(), userID, reservationID)
+		}
+		return nil, errutil.WrapError(errutil.ErrInternal, "begin create job tx")
+	}
+	defer tx.Rollback()
+
+	created, err := s.jobRepo.CreateTx(ctx, tx, job)
+	if err != nil {
+		if reservationID != "" {
+			s.restoreJobPostReservation(context.Background(), userID, reservationID)
+		}
 		log.Printf(
-			"[JobCreate] db create failed user=%s video=%s reservation_present=%t err=%v",
+			"[JobCreate] db create failed user=%s content=%s reservation_present=%t err=%v",
 			userID,
-			job.VideoID,
+			job.ContentID,
 			reservationID != "",
 			err,
 		)
 		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("create job: %v", err))
 	}
-	// Consume reservation after successful DB create; if consume fails, compensate by deleting the created job.
-	if reservationID != "" {
-		if err := s.consumeJobPostReservation(ctx, userID, reservationID); err != nil {
-			log.Printf(
-				"[JobCreate] reservation consume failed after create user=%s job=%s reservation=%s err=%v",
-				userID,
-				created.ID,
-				reservationID,
-				err,
-			)
-			if delErr := s.jobRepo.DeleteByID(ctx, created.ID); delErr != nil {
-				log.Printf("[JobCreate] compensation delete failed for job %s: %v", created.ID, delErr)
-			}
-			return nil, err
+	if err := s.enqueueJobLifecycleOutboxTx(ctx, tx, created, nil, userID, natspkg.JobEventPayload{
+		Event:    natspkg.EventCreated,
+		PosterID: created.PosterID.String(),
+		JobTitle: created.Title,
+	}); err != nil {
+		if reservationID != "" {
+			s.restoreJobPostReservation(context.Background(), userID, reservationID)
 		}
-		log.Printf(
-			"[JobCreate] reservation consumed user=%s video=%s reservation=%s",
-			userID,
-			job.VideoID,
-			reservationID,
-		)
+		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue create job outbox")
+	}
+	if err := tx.Commit(); err != nil {
+		if reservationID != "" {
+			s.restoreJobPostReservation(context.Background(), userID, reservationID)
+		}
+		return nil, errutil.WrapError(errutil.ErrInternal, "commit create job tx")
 	}
 
-	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:        natspkg.EventCreated,
-		JobID:        created.ID.String(),
-		PosterID:     created.PosterID.String(),
-		JobTitle:     created.Title,
-		ThumbnailURL: s.jobVideoThumbnailURL(ctx, created.VideoID),
-	})
-	log.Printf("[Job] Created job %s for video %s by user %s", created.ID, created.VideoID, userID)
+	log.Printf("[Job] Created job %s for content %s by user %s", created.ID, created.ContentID, userID)
 	return created, nil
 }
 
@@ -250,20 +233,29 @@ func (s *JobService) UpdateJob(ctx context.Context, userID uuid.UUID, job *model
 		return nil, err
 	}
 
-	updated, err := s.jobRepo.Update(ctx, job)
+	tx, err := s.bidRepo.BeginTx(ctx)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "begin update job tx")
+	}
+	defer tx.Rollback()
+
+	updated, err := s.jobRepo.UpdateTx(ctx, tx, job)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("update job: %v", err))
 	}
 	if updated == nil {
 		return nil, errutil.ErrJobClosed
 	}
-	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:        natspkg.EventUpdated,
-		JobID:        updated.ID.String(),
-		PosterID:     updated.PosterID.String(),
-		JobTitle:     updated.Title,
-		ThumbnailURL: s.jobVideoThumbnailURL(ctx, updated.VideoID),
-	})
+	if err := s.enqueueJobLifecycleOutboxTx(ctx, tx, updated, nil, userID, natspkg.JobEventPayload{
+		Event:    natspkg.EventUpdated,
+		PosterID: updated.PosterID.String(),
+		JobTitle: updated.Title,
+	}); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue update job outbox")
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "commit update job tx")
+	}
 	return updated, nil
 }
 
@@ -283,24 +275,32 @@ func (s *JobService) CancelJob(ctx context.Context, userID uuid.UUID, jobID uuid
 		return errutil.ErrJobClosed
 	}
 
-	if err := s.jobRepo.UpdateStatus(ctx, jobID, models.JobStatusCancelled); err != nil {
+	tx, err := s.bidRepo.BeginTx(ctx)
+	if err != nil {
+		return errutil.WrapError(errutil.ErrInternal, "begin cancel job tx")
+	}
+	defer tx.Rollback()
+	if err := s.jobRepo.UpdateStatusTx(ctx, tx, jobID, models.JobStatusCancelled); err != nil {
 		return errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("cancel job: %v", err))
 	}
 	// Safety net: if an order exists in an inconsistent state, close it.
 	if s.orderRepo != nil {
-		if err := s.orderRepo.CloseByJobID(ctx, jobID, models.OrderStatusCancelledByPoster); err != nil {
-			log.Printf("[Order] WARNING: failed to close order on cancel job %s: %v", jobID, err)
+		if err := s.orderRepo.CloseByJobIDTx(ctx, tx, jobID, models.OrderStatusCancelledByPoster); err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "close order on cancel job")
 		}
 	}
-
-	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:        natspkg.EventCancelled,
-		JobID:        job.ID.String(),
-		PosterID:     job.PosterID.String(),
-		JobTitle:     job.Title,
-		CancelledBy:  "poster",
-		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
-	})
+	job.Status = models.JobStatusCancelled
+	if err := s.enqueueJobLifecycleOutboxTx(ctx, tx, job, nil, userID, natspkg.JobEventPayload{
+		Event:       natspkg.EventCancelled,
+		PosterID:    job.PosterID.String(),
+		JobTitle:    job.Title,
+		CancelledBy: "poster",
+	}); err != nil {
+		return errutil.WrapError(errutil.ErrInternal, "enqueue cancel job outbox")
+	}
+	if err := tx.Commit(); err != nil {
+		return errutil.WrapError(errutil.ErrInternal, "commit cancel job tx")
+	}
 	log.Printf("[Job] Cancelled job %s by user %s", jobID, userID)
 	return nil
 }
@@ -346,7 +346,7 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 	if job.Status != models.JobStatusOpen {
 		return nil, nil, errutil.ErrJobClosed
 	}
-	if err := s.ensureLinkedVideoAvailable(ctx, job); err != nil {
+	if err := s.ensureLinkedContentAvailable(ctx, job); err != nil {
 		return nil, nil, err
 	}
 
@@ -420,6 +420,17 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 	if _, err := tx.ExecContext(ctx, `UPDATE jobs SET total_bid_count = total_bid_count + 1 WHERE id = $1`, bid.JobID); err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "increment bid count")
 	}
+	job.TotalBidCount++
+	if err := s.enqueueJobLifecycleOutboxTx(ctx, tx, job, created, userID, natspkg.JobEventPayload{
+		Event:    natspkg.EventBidPlaced,
+		ActorID:  userID.String(),
+		PosterID: job.PosterID.String(),
+		BidderID: userID.String(),
+		JobTitle: job.Title,
+		Amount:   created.Amount,
+	}); err != nil {
+		return nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue bid placed outbox")
+	}
 
 	if err := tx.Commit(); err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "commit tx")
@@ -433,17 +444,6 @@ func (s *JobService) PlaceBid(ctx context.Context, userID uuid.UUID, bid *models
 	}
 
 	log.Printf("[Bid] User %s placed bid %s on job %s (amount=%d)", userID, created.ID, bid.JobID, bid.Amount)
-	s.publishJobEvent(ctx, natspkg.JobEventPayload{
-		Event:        natspkg.EventBidPlaced,
-		JobID:        job.ID.String(),
-		BidID:        created.ID.String(),
-		ActorID:      userID.String(),
-		PosterID:     job.PosterID.String(),
-		BidderID:     userID.String(),
-		JobTitle:     job.Title,
-		Amount:       created.Amount,
-		ThumbnailURL: s.jobVideoThumbnailURL(ctx, job.VideoID),
-	})
 	return created, updatedQuota, nil
 }
 
@@ -517,6 +517,16 @@ func (s *JobService) WithdrawBid(ctx context.Context, userID uuid.UUID, bidID uu
 			return nil, errutil.WrapError(errutil.ErrInternal, "enqueue withdrawn workflow projection")
 		}
 	}
+	if workflow == nil {
+		if err := s.enqueueJobLifecycleOutboxTx(ctx, tx, job, bid, userID, natspkg.JobEventPayload{
+			Event:    natspkg.EventBidWithdrawn,
+			ActorID:  userID.String(),
+			BidderID: userID.String(),
+			PosterID: job.PosterID.String(),
+		}); err != nil {
+			return nil, errutil.WrapError(errutil.ErrInternal, "enqueue withdrawn bid outbox")
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "commit withdraw bid tx")
 	}
@@ -539,18 +549,6 @@ func (s *JobService) WithdrawBid(ctx context.Context, userID uuid.UUID, bidID uu
 	var quota *models.BidQuota
 	if identityKey != "" {
 		quota, _ = s.quotaRepo.GetOrCreate(ctx, identityKey, s.cfg.Job.DefaultBidQuota)
-	}
-
-	// Emit event to inform notification-service for pending bids that do not have workflows.
-	if workflow == nil {
-		s.publishJobEvent(ctx, natspkg.JobEventPayload{
-			Event:    natspkg.EventBidWithdrawn,
-			JobID:    bid.JobID.String(),
-			BidID:    bid.ID.String(),
-			ActorID:  userID.String(),
-			BidderID: userID.String(),
-			PosterID: job.PosterID.String(),
-		})
 	}
 
 	log.Printf("[Bid] User %s withdrew bid %s", userID, bidID)
@@ -601,7 +599,7 @@ func (s *JobService) AcceptBid(ctx context.Context, userID uuid.UUID, bidID uuid
 	if job.Status != models.JobStatusOpen {
 		return nil, errutil.ErrJobClosed
 	}
-	if err := s.ensureLinkedVideoAvailable(ctx, job); err != nil {
+	if err := s.ensureLinkedContentAvailable(ctx, job); err != nil {
 		return nil, err
 	}
 	// Idempotent: repeated accept on an already accepted bid should return success.
@@ -750,6 +748,18 @@ func (s *JobService) RejectBid(ctx context.Context, userID uuid.UUID, bidID uuid
 			return errutil.WrapError(errutil.ErrInternal, "enqueue rejected workflow projection")
 		}
 	}
+	if workflow == nil {
+		if err := s.enqueueJobLifecycleOutboxTx(ctx, tx, job, bid, userID, natspkg.JobEventPayload{
+			Event:         natspkg.EventBidRejected,
+			ActorID:       userID.String(),
+			PosterID:      job.PosterID.String(),
+			BidderID:      bid.BidderID.String(),
+			JobTitle:      job.Title,
+			QuotaRefunded: true,
+		}); err != nil {
+			return errutil.WrapError(errutil.ErrInternal, "enqueue rejected bid outbox")
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return errutil.WrapError(errutil.ErrInternal, "commit reject bid tx")
 	}
@@ -769,18 +779,6 @@ func (s *JobService) RejectBid(ctx context.Context, userID uuid.UUID, bidID uuid
 	}
 
 	log.Printf("[Bid] Poster %s rejected bid %s", userID, bidID)
-	if workflow == nil {
-		s.publishJobEvent(ctx, natspkg.JobEventPayload{
-			Event:         natspkg.EventBidRejected,
-			JobID:         job.ID.String(),
-			BidID:         bid.ID.String(),
-			ActorID:       userID.String(),
-			PosterID:      job.PosterID.String(),
-			BidderID:      bid.BidderID.String(),
-			JobTitle:      job.Title,
-			QuotaRefunded: true,
-		})
-	}
 	return nil
 }
 
@@ -813,7 +811,7 @@ func (s *JobService) HireBidder(ctx context.Context, userID uuid.UUID, bidID uui
 	if job.Status != models.JobStatusOpen {
 		return nil, nil, errutil.ErrJobClosed
 	}
-	if err := s.ensureLinkedVideoAvailable(ctx, job); err != nil {
+	if err := s.ensureLinkedContentAvailable(ctx, job); err != nil {
 		return nil, nil, err
 	}
 	if bid.Status != models.BidStatusAccepted {
@@ -1032,7 +1030,7 @@ func (s *JobService) CompleteJob(ctx context.Context, userID uuid.UUID, jobID uu
 	if job.Status != models.JobStatusHired {
 		return nil, errutil.ErrJobNotHired
 	}
-	if err := s.ensureLinkedVideoAvailable(ctx, job); err != nil {
+	if err := s.ensureLinkedContentAvailable(ctx, job); err != nil {
 		return nil, err
 	}
 	// Only poster or hired worker can complete
@@ -1270,10 +1268,10 @@ func (s *JobService) workerCancelAfterHireForWorkflowAction(ctx context.Context,
 }
 
 // HandleVideoDeleted applies lifecycle policy when a linked video is deleted.
-func (s *JobService) HandleVideoDeleted(ctx context.Context, videoID, actorID uuid.UUID) error {
-	job, err := s.jobRepo.GetByVideoID(ctx, videoID)
+func (s *JobService) HandleVideoDeleted(ctx context.Context, contentID, actorID uuid.UUID) error {
+	job, err := s.jobRepo.GetByContentID(ctx, contentID)
 	if err != nil {
-		return errutil.WrapError(errutil.ErrInternal, "get job by video")
+		return errutil.WrapError(errutil.ErrInternal, "get job by content")
 	}
 	if job == nil {
 		return nil
@@ -1281,7 +1279,7 @@ func (s *JobService) HandleVideoDeleted(ctx context.Context, videoID, actorID uu
 
 	switch job.Status {
 	case models.JobStatusCompleted, models.JobStatusCancelled, models.JobStatusExpired:
-		log.Printf("[Lifecycle] video.deleted keeps historical job=%s status=%s video=%s", job.ID, job.Status, videoID)
+		log.Printf("[Lifecycle] video.deleted keeps historical job=%s status=%s content=%s", job.ID, job.Status, contentID)
 		return nil
 	case models.JobStatusOpen:
 		tx, err := s.bidRepo.BeginTx(ctx)
@@ -1354,7 +1352,7 @@ func (s *JobService) HandleVideoDeleted(ctx context.Context, videoID, actorID uu
 		return nil
 	}
 
-	log.Printf("[Lifecycle] handled video.deleted job=%s video=%s status_before=%s actor=%s", job.ID, videoID, job.Status, actorID)
+	log.Printf("[Lifecycle] handled video.deleted job=%s content=%s status_before=%s actor=%s", job.ID, contentID, job.Status, actorID)
 	return nil
 }
 
@@ -1680,11 +1678,11 @@ func (s *JobService) GetUserRatingSummary(ctx context.Context, targetUserID uuid
 
 // ==================== INTERNAL ====================
 
-// GetJobByVideoID retrieves a job by video ID (internal)
-func (s *JobService) GetJobByVideoID(ctx context.Context, videoID uuid.UUID) (*models.Job, error) {
-	job, err := s.jobRepo.GetByVideoID(ctx, videoID)
+// GetJobByContentID retrieves a job by content ID (internal).
+func (s *JobService) GetJobByContentID(ctx context.Context, contentID uuid.UUID) (*models.Job, error) {
+	job, err := s.jobRepo.GetByContentID(ctx, contentID)
 	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "get job by video id")
+		return nil, errutil.WrapError(errutil.ErrInternal, "get job by content id")
 	}
 	if job == nil {
 		return nil, errutil.ErrNotFound
@@ -1692,9 +1690,90 @@ func (s *JobService) GetJobByVideoID(ctx context.Context, videoID uuid.UUID) (*m
 	return job, nil
 }
 
-// BatchGetJobsByVideoIDs retrieves jobs by multiple video IDs (internal)
-func (s *JobService) BatchGetJobsByVideoIDs(ctx context.Context, videoIDs []uuid.UUID) (map[uuid.UUID]*models.Job, error) {
-	return s.jobRepo.BatchGetByVideoIDs(ctx, videoIDs)
+// BatchGetJobsByContentIDs retrieves jobs by multiple content IDs (internal).
+func (s *JobService) BatchGetJobsByContentIDs(ctx context.Context, contentIDs []uuid.UUID) (map[uuid.UUID]*models.Job, error) {
+	return s.jobRepo.BatchGetByContentIDs(ctx, contentIDs)
+}
+
+func (s *JobService) CanArchiveContent(ctx context.Context, contentID, actorID uuid.UUID) (bool, string, string, error) {
+	job, err := s.jobRepo.GetByContentID(ctx, contentID)
+	if err != nil {
+		return false, "", "", errutil.WrapError(errutil.ErrInternal, "get job by content id")
+	}
+	if job == nil {
+		return true, "ok", "content can be archived", nil
+	}
+	if job.PosterID != actorID {
+		return false, "not_owner", "only the poster can archive this job post", nil
+	}
+	active, err := s.workflowRepo.ListActiveByJobID(ctx, job.ID)
+	if err != nil {
+		return false, "", "", errutil.WrapError(errutil.ErrInternal, "list active workflows")
+	}
+	for _, workflow := range active {
+		switch workflow.State {
+		case models.WorkflowStateAwaitingHire:
+			continue
+		default:
+			return false, "active_workflow", "cannot archive a job post after hire or while work is active", nil
+		}
+	}
+	if job.Status == models.JobStatusHired || job.Status == models.JobStatusCompleted {
+		return false, "job_terminal_locked", "cannot archive a hired or completed job post", nil
+	}
+	return true, "ok", "content can be archived", nil
+}
+
+func (s *JobService) CanBlockUsers(ctx context.Context, blockerID, blockedID uuid.UUID) (bool, string, string, error) {
+	if blockerID == uuid.Nil || blockedID == uuid.Nil {
+		return false, "invalid_user", "valid blocker and blocked users are required", errutil.ErrInvalidInput
+	}
+	if blockerID == blockedID {
+		return false, "self_block", "cannot block yourself", errutil.ErrInvalidInput
+	}
+	if s.orderRepo == nil {
+		return true, "ok", "users can be blocked", nil
+	}
+	activeOrder, err := s.orderRepo.HasActiveOrderBetweenUsers(ctx, blockerID, blockedID)
+	if err != nil {
+		return false, "", "", errutil.WrapError(errutil.ErrInternal, "check active order between users")
+	}
+	if activeOrder {
+		return false, "active_order", "cannot block while an active hired job exists between these users", nil
+	}
+	return true, "ok", "users can be blocked", nil
+}
+
+func (s *JobService) syncJobContentProjectionByJobID(ctx context.Context, jobID uuid.UUID) error {
+	if s.contentClient == nil || jobID == uuid.Nil {
+		return nil
+	}
+	job, err := s.jobRepo.GetByID(ctx, jobID)
+	if err != nil {
+		return errutil.WrapError(errutil.ErrInternal, "get job for content sync")
+	}
+	if job == nil {
+		return nil
+	}
+
+	req := &contentv1.AttachJobExtensionRequest{
+		ContentId: job.ContentID.String(),
+		Job: &contentv1.JobExtensionSummary{
+			JobId:          job.ID.String(),
+			Title:          job.Title,
+			Currency:       job.Currency,
+			EstimatedPrice: nullableInt64(job.EstimatedPrice),
+			AcceptedPrice:  nullableInt64(job.AcceptedPrice),
+			JobStatus:      job.Status,
+			BidCount:       int32(job.TotalBidCount),
+			Urgency:        job.Urgency,
+			LocationName:   nullableString(job.LocationName),
+		},
+	}
+	if err := s.contentClient.AttachJobExtension(ctx, req); err != nil {
+		return errutil.WrapError(errutil.ErrUnavailable, "attach job extension")
+	}
+	return nil
 }
 
 // BatchGetJobsByJobIDs retrieves jobs by multiple job IDs (internal, for GetJobDoneFeed)
@@ -1702,15 +1781,15 @@ func (s *JobService) BatchGetJobsByJobIDs(ctx context.Context, jobIDs []uuid.UUI
 	return s.jobRepo.BatchGetByJobIDs(ctx, jobIDs)
 }
 
-func (s *JobService) ensureLinkedVideoAvailable(ctx context.Context, job *models.Job) error {
-	if s.videoClient == nil || job == nil || job.VideoID == uuid.Nil {
+func (s *JobService) ensureLinkedContentAvailable(ctx context.Context, job *models.Job) error {
+	if s.contentClient == nil || job == nil || job.ContentID == uuid.Nil {
 		return nil
 	}
-	ok, err := s.videoClient.IsVideoAvailable(ctx, job.VideoID)
+	items, err := s.contentClient.BatchGetContentsByIDs(ctx, []string{job.ContentID.String()})
 	if err != nil {
-		return errutil.WrapError(errutil.ErrUnavailable, "verify linked video")
+		return errutil.WrapError(errutil.ErrUnavailable, "verify linked content")
 	}
-	if !ok {
+	if items[job.ContentID.String()] == nil {
 		return errutil.ErrNotFound
 	}
 	return nil
@@ -1778,7 +1857,7 @@ type ChatJobRibbonEntry struct {
 	TruncatedDesc string
 	StatusLabel   string
 	MediaURL      string
-	VideoID       string
+	ContentID     string
 	IsUrgent      bool
 	LocationName  string
 	ScheduledTime int64
@@ -1820,7 +1899,7 @@ func (s *JobService) ListActiveJobsForConversation(ctx context.Context, userID u
 			TruncatedDesc: item.GetTruncatedDescription(),
 			StatusLabel:   item.GetStateLabel(),
 			MediaURL:      item.GetMediaUrl(),
-			VideoID:       item.GetVideoId(),
+			ContentID:     item.GetContentId(),
 			IsUrgent:      item.GetIsUrgent(),
 			LocationName:  item.GetLocationName(),
 			ScheduledTime: item.GetScheduledTime(),
@@ -2109,4 +2188,18 @@ func validLatitude(v float64) bool {
 
 func validLongitude(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= -180 && v <= 180
+}
+
+func nullableString(value sql.NullString) string {
+	if !value.Valid {
+		return ""
+	}
+	return value.String
+}
+
+func nullableInt64(value sql.NullInt64) int64 {
+	if !value.Valid {
+		return 0
+	}
+	return value.Int64
 }

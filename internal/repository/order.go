@@ -57,6 +57,26 @@ func (r *OrderRepository) GetByJobID(ctx context.Context, jobID uuid.UUID) (*mod
 	return out, nil
 }
 
+func (r *OrderRepository) HasActiveOrderBetweenUsers(ctx context.Context, userA, userB uuid.UUID) (bool, error) {
+	const q = `
+		SELECT EXISTS(
+			SELECT 1
+			FROM job_orders
+			WHERE status = $3
+			  AND (
+				(poster_id = $1 AND worker_id = $2)
+				OR
+				(poster_id = $2 AND worker_id = $1)
+			  )
+		)
+	`
+	var exists bool
+	if err := r.db.GetContext(ctx, &exists, q, userA, userB, models.OrderStatusActive); err != nil {
+		return false, fmt.Errorf("has active order between users: %w", err)
+	}
+	return exists, nil
+}
+
 // BatchGetByJobIDs retrieves orders by multiple job IDs (for ListActiveJobsForConversation).
 func (r *OrderRepository) BatchGetByJobIDs(ctx context.Context, jobIDs []uuid.UUID) (map[uuid.UUID]*models.JobOrder, error) {
 	if len(jobIDs) == 0 {
