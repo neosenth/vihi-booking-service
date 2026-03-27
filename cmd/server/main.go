@@ -14,7 +14,6 @@ import (
 	"connectrpc.com/grpcreflect"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/config"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/consumer"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/handler"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-job-service/internal/repository"
@@ -134,15 +133,6 @@ func main() {
 	jobHandler := handler.NewJobHandler(jobService)
 	internalHandler := handler.NewInternalJobHandler(jobService)
 
-	var eventsConsumer *consumer.EventsConsumer
-	if len(cfg.NATS.Servers) > 0 && cfg.NATS.Subjects.VideoLifecycleRaw != "" {
-		eventsConsumer = consumer.NewEventsConsumer(&cfg.NATS, jobService)
-		eventsConsumer.Start()
-		log.Printf("Video lifecycle consumer started: subject=%s durable=%s", cfg.NATS.Subjects.VideoLifecycleRaw, cfg.NATS.Durable)
-	} else {
-		log.Printf("Video lifecycle consumer disabled (servers=%d subject=%q)", len(cfg.NATS.Servers), cfg.NATS.Subjects.VideoLifecycleRaw)
-	}
-
 	// Create interceptors
 	interceptors := connect.WithInterceptors(
 		middleware.NewAuthInterceptor(cfg),
@@ -228,11 +218,6 @@ func main() {
 	log.Println("Shutting down server...")
 	cronCancel() // stop expiry cron
 	dispatcherCancel()
-	if eventsConsumer != nil {
-		if err := eventsConsumer.Stop(); err != nil {
-			log.Printf("Video lifecycle consumer stop failed: %v", err)
-		}
-	}
 
 	// Graceful shutdown with timeout
 	ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)
