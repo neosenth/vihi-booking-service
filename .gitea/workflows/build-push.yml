@@ -13,7 +13,7 @@ on:
     tags:
       - 'v*.*.*'
 
-gigs:
+jobs:
   build-and-push:
     runs-on: ubuntu-latest
     outputs:
@@ -31,7 +31,7 @@ gigs:
           echo "branch=$(echo ${GITHUB_REF#refs/*/})" >> $GITHUB_OUTPUT
           echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
 
-      - name: Set gig outputs
+      - name: Set job outputs
         id: set-outputs
         run: |
           echo "sha_short=${{ steps.conf.outputs.sha_short }}" >> $GITHUB_OUTPUT
