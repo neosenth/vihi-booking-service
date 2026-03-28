@@ -21,7 +21,8 @@ RUN go mod download
 COPY . .
 
 # Build the application
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /app/bin/vihi-gig-service ./cmd/server
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /app/bin/vihi-gig-service ./cmd/server && \
+    CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /app/bin/preflight ./cmd/preflight
 
 # Migrate stage - get golang-migrate binary
 FROM migrate/migrate:v4.19.1 AS migrate
@@ -41,6 +42,7 @@ WORKDIR /app
 
 # Copy binary from builder
 COPY --from=builder /app/bin/vihi-gig-service .
+COPY --from=builder /app/bin/preflight .
 
 # Copy migrations (for running migrations)
 COPY --from=builder /app/migrations ./migrations
