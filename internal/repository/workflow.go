@@ -134,6 +134,27 @@ func (r *WorkflowRepository) GetLatestActiveByQuoteID(ctx context.Context, quote
 	return out, nil
 }
 
+func (r *WorkflowRepository) GetLatestByQuoteID(ctx context.Context, quoteID uuid.UUID) (*models.GigWorkflowInstance, error) {
+	const q = `
+		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
+			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			cancellation_reason, created_at, updated_at
+		FROM gig_workflow_instances
+		WHERE quote_id = $1
+		ORDER BY created_at DESC
+		LIMIT 1
+	`
+	out := &models.GigWorkflowInstance{}
+	if err := r.db.GetContext(ctx, out, q, quoteID); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get latest workflow by quote id: %w", err)
+	}
+	return out, nil
+}
+
 func (r *WorkflowRepository) GetActiveHiredByGigID(ctx context.Context, gigID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
 		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,

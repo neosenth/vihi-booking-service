@@ -279,6 +279,7 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 	if intent.GigEvent != nil {
 		gigEvent := *intent.GigEvent
 		gigEvent.EventID = event.ID.String()
+		gigEvent.WorkflowInstanceID = workflow.ID.String()
 		encoded, err := json.Marshal(natsGigEventOutboxPayload{Event: gigEvent})
 		if err != nil {
 			return fmt.Errorf("marshal nats outbox payload: %w", err)
@@ -435,6 +436,7 @@ func (s *GigService) rebuildWorkflowOutboxFromEventTx(ctx context.Context, tx *s
 	if snapshot.GigEvent != nil {
 		gigEvent := *snapshot.GigEvent
 		gigEvent.EventID = event.ID.String()
+		gigEvent.WorkflowInstanceID = nullUUIDString(event.WorkflowInstanceID)
 		encoded, err := json.Marshal(natsGigEventOutboxPayload{Event: gigEvent})
 		if err != nil {
 			return fmt.Errorf("marshal rebuilt nats outbox payload: %w", err)

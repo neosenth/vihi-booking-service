@@ -292,18 +292,6 @@ func (s *GigService) RequestGigCompletion(ctx context.Context, userID, workflowI
 	return s.workflowSnapshotForViewer(ctx, userID, updated, gig, quote, ""), gig, order, nil
 }
 
-func (s *GigService) RequestGigCancellation(ctx context.Context, userID, workflowID, gigID uuid.UUID, reason string, expectedVersion int64) (*gigv1.WorkflowSnapshot, *models.Gig, *models.GigOrder, error) {
-	_, _, _, _, err := s.loadWorkflowContext(ctx, workflowID)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	_ = userID
-	_ = gigID
-	_ = reason
-	_ = expectedVersion
-	return nil, nil, nil, errutil.ErrInvalidWorkflowTransition
-}
-
 func (s *GigService) ExecuteWorkflowAction(
 	ctx context.Context,
 	userID, workflowID, gigID, quoteID uuid.UUID,
@@ -353,8 +341,6 @@ func (s *GigService) ExecuteWorkflowAction(
 		}
 		quote, _ := s.quoteRepo.GetByID(ctx, quoteID)
 		return snapshot, gig, quote, order, false, nil
-	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ISSUE_HAPPY_CODE:
-		return nil, nil, nil, nil, false, errutil.ErrInvalidWorkflowTransition
 	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_VIEW_HAPPY_CODE:
 		code, gig, order, err := s.getHappyCodeForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion)
 		if err != nil {
@@ -399,29 +385,6 @@ func (s *GigService) ExecuteWorkflowAction(
 			return nil, gig, nil, nil, false, err
 		}
 		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, ""), gig, quote, order, false, nil
-	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN,
-		gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_GIG:
-		gig, reopened, err := s.cancelHiringForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion, reason, actionType == gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN || reopenGig)
-		if err != nil {
-			return nil, nil, nil, nil, false, err
-		}
-		workflow, _, quote, order, err := s.loadWorkflowContext(ctx, workflowID)
-		if err != nil {
-			return nil, gig, nil, nil, reopened, err
-		}
-		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, ""), gig, quote, order, reopened, nil
-	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_BACK_OUT:
-		gig, err := s.workerCancelAfterHireForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion, reason)
-		if err != nil {
-			return nil, nil, nil, nil, false, err
-		}
-		workflow, _, quote, order, err := s.loadWorkflowContext(ctx, workflowID)
-		if err != nil {
-			return nil, gig, nil, nil, true, err
-		}
-		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, ""), gig, quote, order, true, nil
-	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_CANCELLATION:
-		return nil, nil, nil, nil, false, errutil.ErrInvalidWorkflowTransition
 	default:
 		return nil, nil, nil, nil, false, errutil.ErrInvalidWorkflowTransition
 	}

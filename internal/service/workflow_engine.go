@@ -136,34 +136,14 @@ func (s *GigService) workflowActionsForViewer(
 	case models.WorkflowStateAwaitingWorkerStart:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
 			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG, "Request Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				[]*gigv1.WorkflowAction{
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_BACK_OUT, "Back Out", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Back out of this gig?", "The gig will reopen and this hire attempt will end."),
-				},
+				nil,
 				true
-		}
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-			return nil,
-				[]*gigv1.WorkflowAction{
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN, "Cancel & Reopen", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel hire and reopen gig?", "The hired worker will be removed and the gig will reopen."),
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_GIG, "Cancel Gig", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel this gig?", "This closes the gig instead of reopening it."),
-				},
-				false
 		}
 	case models.WorkflowStateAwaitingStartApproval:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
 			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG, "Approve Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				[]*gigv1.WorkflowAction{
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN, "Cancel & Reopen", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel hire and reopen gig?", "The hired worker will be removed and the gig will reopen."),
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_GIG, "Cancel Gig", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel this gig?", "This closes the gig instead of reopening it."),
-				},
+				nil,
 				true
-		}
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
-			return nil,
-				[]*gigv1.WorkflowAction{
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_BACK_OUT, "Back Out", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Back out of this gig?", "The gig will reopen and this hire attempt will end."),
-				},
-				false
 		}
 	case models.WorkflowStateInProgress:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {

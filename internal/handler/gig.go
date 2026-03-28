@@ -515,33 +515,6 @@ func (h *GigHandler) RequestGigCompletion(
 	}), nil
 }
 
-func (h *GigHandler) RequestGigCancellation(
-	ctx context.Context,
-	req *connect.Request[gigv1.RequestGigCancellationRequest],
-) (*connect.Response[gigv1.RequestGigCancellationResponse], error) {
-	userID := middleware.MustGetUserID(ctx)
-	if userID == uuid.Nil {
-		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
-	}
-	workflowID, err := uuid.Parse(req.Msg.WorkflowInstanceId)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
-	}
-	gigID, err := uuid.Parse(req.Msg.GigId)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
-	}
-	snapshot, gig, order, err := h.gigService.RequestGigCancellation(ctx, userID, workflowID, gigID, req.Msg.Reason, req.Msg.ExpectedVersion)
-	if err != nil {
-		return nil, errutil.ToConnectError(err)
-	}
-	return connect.NewResponse(&gigv1.RequestGigCancellationResponse{
-		Snapshot: snapshot,
-		Gig:      gigToProto(gig),
-		Order:    orderToProto(order),
-	}), nil
-}
-
 func (h *GigHandler) ExecuteGigWorkflowAction(
 	ctx context.Context,
 	req *connect.Request[gigv1.ExecuteGigWorkflowActionRequest],
@@ -620,31 +593,6 @@ func (h *GigHandler) AcknowledgeHire(
 	return connect.NewResponse(&gigv1.AcknowledgeHireResponse{
 		Gig:   gigToProto(gig),
 		Order: orderToProto(order),
-	}), nil
-}
-
-func (h *GigHandler) IssueHappyCode(
-	ctx context.Context,
-	req *connect.Request[gigv1.IssueHappyCodeRequest],
-) (*connect.Response[gigv1.IssueHappyCodeResponse], error) {
-	userID := middleware.MustGetUserID(ctx)
-	if userID == uuid.Nil {
-		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
-	}
-
-	gigID, err := uuid.Parse(req.Msg.GigId)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
-	}
-
-	code, gig, order, err := h.gigService.IssueHappyCode(ctx, userID, gigID)
-	if err != nil {
-		return nil, errutil.ToConnectError(err)
-	}
-	return connect.NewResponse(&gigv1.IssueHappyCodeResponse{
-		HappyCode: code,
-		Gig:       gigToProto(gig),
-		Order:     orderToProto(order),
 	}), nil
 }
 
@@ -770,55 +718,6 @@ func (h *GigHandler) CompleteGigWithHappyCode(
 	}), nil
 }
 
-func (h *GigHandler) CancelHiring(
-	ctx context.Context,
-	req *connect.Request[gigv1.CancelHiringRequest],
-) (*connect.Response[gigv1.CancelHiringResponse], error) {
-	userID := middleware.MustGetUserID(ctx)
-	if userID == uuid.Nil {
-		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
-	}
-
-	gigID, err := uuid.Parse(req.Msg.GigId)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
-	}
-
-	gig, reopened, err := h.gigService.CancelHiring(ctx, userID, gigID, req.Msg.Reason, req.Msg.ReopenGig)
-	if err != nil {
-		return nil, errutil.ToConnectError(err)
-	}
-
-	return connect.NewResponse(&gigv1.CancelHiringResponse{
-		Gig:      gigToProto(gig),
-		Reopened: reopened,
-	}), nil
-}
-
-func (h *GigHandler) WorkerCancelAfterHire(
-	ctx context.Context,
-	req *connect.Request[gigv1.WorkerCancelAfterHireRequest],
-) (*connect.Response[gigv1.WorkerCancelAfterHireResponse], error) {
-	userID := middleware.MustGetUserID(ctx)
-	if userID == uuid.Nil {
-		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
-	}
-
-	gigID, err := uuid.Parse(req.Msg.GigId)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
-	}
-
-	gig, err := h.gigService.WorkerCancelAfterHire(ctx, userID, gigID, req.Msg.Reason)
-	if err != nil {
-		return nil, errutil.ToConnectError(err)
-	}
-
-	return connect.NewResponse(&gigv1.WorkerCancelAfterHireResponse{
-		Gig: gigToProto(gig),
-	}), nil
-}
-
 func (h *GigHandler) GetGigOrder(
 	ctx context.Context,
 	req *connect.Request[gigv1.GetGigOrderRequest],
@@ -860,27 +759,6 @@ func (h *GigHandler) ListMyOrders(
 	return connect.NewResponse(&gigv1.ListMyOrdersResponse{
 		Orders:     ordersToProto(orders),
 		Pagination: createPaginationResponse(page, pageSize, total),
-	}), nil
-}
-
-func (h *GigHandler) ListActiveGigsForConversation(
-	ctx context.Context,
-	req *connect.Request[gigv1.ListActiveGigsForConversationRequest],
-) (*connect.Response[gigv1.ListActiveGigsForConversationResponse], error) {
-	userID := middleware.MustGetUserID(ctx)
-	if userID == uuid.Nil {
-		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
-	}
-	conversationID, err := uuid.Parse(req.Msg.ConversationId)
-	if err != nil || req.Msg.ConversationId == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid conversation_id"))
-	}
-	workflowItems, err := h.gigService.ListWorkflowItemsForConversation(ctx, userID, conversationID)
-	if err != nil {
-		return nil, errutil.ToConnectError(err)
-	}
-	return connect.NewResponse(&gigv1.ListActiveGigsForConversationResponse{
-		WorkflowItems: workflowItems,
 	}), nil
 }
 

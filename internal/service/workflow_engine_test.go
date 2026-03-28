@@ -40,8 +40,8 @@ func TestWorkflowActionsForViewer_RequestAndApproveStart(t *testing.T) {
 	if !requiresAttention {
 		t.Fatalf("expected worker start request to require attention")
 	}
-	if len(secondary) != 1 || secondary[0].ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_BACK_OUT {
-		t.Fatalf("expected back out secondary action, got %#v", secondary)
+	if len(secondary) != 0 {
+		t.Fatalf("expected no worker secondary actions, got %#v", secondary)
 	}
 
 	posterWorkflow := &models.GigWorkflowInstance{
@@ -62,8 +62,8 @@ func TestWorkflowActionsForViewer_RequestAndApproveStart(t *testing.T) {
 	if !requiresAttention {
 		t.Fatalf("expected poster approval to require attention")
 	}
-	if len(secondary) != 2 {
-		t.Fatalf("expected poster cancellation secondary actions, got %d", len(secondary))
+	if len(secondary) != 0 {
+		t.Fatalf("expected no poster secondary actions, got %d", len(secondary))
 	}
 }
 

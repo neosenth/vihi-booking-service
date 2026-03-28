@@ -12,39 +12,40 @@ import (
 
 // Event types for vihi.gig.events.v1 (consumed by notification-service)
 const (
-	EventCreated       = "gig.created"
-	EventUpdated       = "gig.updated"
-	EventQuotePlaced     = "gig.quote.placed"
-	EventQuoteAccepted   = "gig.quote.accepted"
-	EventQuoteRejected   = "gig.quote.rejected"
-	EventHired         = "gig.hired"
-	EventCompleted     = "gig.completed"
-	EventCancelled     = "gig.cancelled"
-	EventQuotaRefunded = "gig.quota_refunded"
-	EventQuoteWithdrawn  = "gig.quote.withdrawn"
+	EventCreated        = "gig.created"
+	EventUpdated        = "gig.updated"
+	EventQuotePlaced    = "gig.quote.placed"
+	EventQuoteAccepted  = "gig.quote.accepted"
+	EventQuoteRejected  = "gig.quote.rejected"
+	EventHired          = "gig.hired"
+	EventCompleted      = "gig.completed"
+	EventCancelled      = "gig.cancelled"
+	EventQuotaRefunded  = "gig.quota_refunded"
+	EventQuoteWithdrawn = "gig.quote.withdrawn"
 )
 
 // GigEventPayload is the JSON payload for gig events (must match notification-service consumer)
 type GigEventPayload struct {
-	Event             string   `json:"event"`
-	EventID           string   `json:"event_id,omitempty"`
-	AggregateKey      string   `json:"aggregate_key,omitempty"`
-	GigID             string   `json:"gig_id,omitempty"`
-	QuoteID             string   `json:"quote_id,omitempty"`
-	ConversationID    string   `json:"conversation_id,omitempty"`
-	ActorID           string   `json:"-"`
-	ActorUsername     string   `json:"actor_username,omitempty"`
-	ActorAvatarURL    string   `json:"actor_avatar_url,omitempty"`
-	ThumbnailURL      string   `json:"thumbnail_url,omitempty"`
-	PosterID          string   `json:"poster_id,omitempty"`
-	QuoterID          string   `json:"quoter_id,omitempty"`
-	HiredUserID       string   `json:"hired_user_id,omitempty"`
-	WorkerID          string   `json:"worker_id,omitempty"`
-	GigTitle          string   `json:"gig_title,omitempty"`
-	Amount            int64    `json:"amount,omitempty"`
-	QuotaRefunded     bool     `json:"quota_refunded,omitempty"`
-	RejectedQuoterIDs []string `json:"rejected_quoter_ids,omitempty"`
-	CancelledBy       string   `json:"cancelled_by,omitempty"`
+	Event              string   `json:"event"`
+	EventID            string   `json:"event_id,omitempty"`
+	AggregateKey       string   `json:"aggregate_key,omitempty"`
+	WorkflowInstanceID string   `json:"workflow_instance_id,omitempty"`
+	GigID              string   `json:"gig_id,omitempty"`
+	QuoteID            string   `json:"quote_id,omitempty"`
+	ConversationID     string   `json:"conversation_id,omitempty"`
+	ActorID            string   `json:"-"`
+	ActorUsername      string   `json:"actor_username,omitempty"`
+	ActorAvatarURL     string   `json:"actor_avatar_url,omitempty"`
+	ThumbnailURL       string   `json:"thumbnail_url,omitempty"`
+	PosterID           string   `json:"poster_id,omitempty"`
+	QuoterID           string   `json:"quoter_id,omitempty"`
+	HiredUserID        string   `json:"hired_user_id,omitempty"`
+	WorkerID           string   `json:"worker_id,omitempty"`
+	GigTitle           string   `json:"gig_title,omitempty"`
+	Amount             int64    `json:"amount,omitempty"`
+	QuotaRefunded      bool     `json:"quota_refunded,omitempty"`
+	RejectedQuoterIDs  []string `json:"rejected_quoter_ids,omitempty"`
+	CancelledBy        string   `json:"cancelled_by,omitempty"`
 }
 
 // Producer publishes gig events to NATS for notification (and future feed) consumers
@@ -116,6 +117,7 @@ func (p *Producer) Close() error {
 }
 
 func decorateGigEventPayload(payload GigEventPayload) GigEventPayload {
+	payload.WorkflowInstanceID = strings.TrimSpace(payload.WorkflowInstanceID)
 	payload.GigID = strings.TrimSpace(payload.GigID)
 	payload.QuoteID = strings.TrimSpace(payload.QuoteID)
 	payload.ConversationID = strings.TrimSpace(payload.ConversationID)

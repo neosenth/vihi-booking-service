@@ -84,7 +84,7 @@ func (h *InternalGigHandler) BatchGetQuoteStatesByQuoter(
 	out := make(map[string]*gigv1.QuoteStateByGig, len(m))
 	for gigID, quoteID := range m {
 		out[gigID.String()] = &gigv1.QuoteStateByGig{
-			GigId:  gigID.String(),
+			GigId:    gigID.String(),
 			HasQuote: quoteID != uuid.Nil,
 			QuoteId:  quoteID.String(),
 		}
@@ -232,5 +232,18 @@ func (h *InternalGigHandler) CanBlockUsers(
 		Allowed:    allowed,
 		ReasonCode: reasonCode,
 		Message:    message,
+	}), nil
+}
+
+func (h *InternalGigHandler) BatchGetWorkflowNotificationViews(
+	ctx context.Context,
+	req *connect.Request[gigv1.BatchGetWorkflowNotificationViewsRequest],
+) (*connect.Response[gigv1.BatchGetWorkflowNotificationViewsResponse], error) {
+	views, err := h.gigService.BatchGetWorkflowNotificationViews(ctx, req.Msg.GetRefs())
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&gigv1.BatchGetWorkflowNotificationViewsResponse{
+		Views: views,
 	}), nil
 }
