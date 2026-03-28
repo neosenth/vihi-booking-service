@@ -9,17 +9,17 @@ import (
 	"github.com/google/uuid"
 )
 
-// CancellationRecord tracks job cancellations for the quota and penalty system.
+// CancellationRecord tracks gig cancellations for the quota and penalty system.
 type CancellationRecord struct {
 	ID        uuid.UUID      `db:"id"`
-	JobID     uuid.UUID      `db:"job_id"`
+	GigID     uuid.UUID      `db:"gig_id"`
 	UserID    uuid.UUID      `db:"user_id"`
 	Role      string         `db:"role"`
 	Reason    sql.NullString `db:"reason"`
 	CreatedAt time.Time      `db:"created_at"`
 }
 
-// JSONB is a shared PostgreSQL JSONB model type used across workflow and job rows.
+// JSONB is a shared PostgreSQL JSONB model type used across workflow and gig rows.
 type JSONB json.RawMessage
 
 func (j JSONB) Value() (driver.Value, error) {

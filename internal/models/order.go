@@ -14,14 +14,14 @@ const (
 	OrderStatusCancelledByWorker = "cancelled_by_worker"
 )
 
-// JobOrder represents a contract/order created once a worker is hired.
-type JobOrder struct {
+// GigOrder represents a contract/order created once a worker is hired.
+type GigOrder struct {
 	ID uuid.UUID `db:"id"`
 
-	JobID      uuid.UUID `db:"job_id"`
+	GigID      uuid.UUID `db:"gig_id"`
 	PosterID   uuid.UUID `db:"poster_id"`
 	WorkerID   uuid.UUID `db:"worker_id"`
-	HiredBidID uuid.UUID `db:"hired_bid_id"`
+	HiredQuoteID uuid.UUID `db:"hired_quote_id"`
 
 	EstimatedPrice int64  `db:"estimated_price"`
 	AcceptedPrice  int64  `db:"accepted_price"`

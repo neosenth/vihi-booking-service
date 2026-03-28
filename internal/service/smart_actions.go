@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
-	"git.xsenth.com/neosenth/vihi-job-service/pkg/errutil"
-	natspkg "git.xsenth.com/neosenth/vihi-job-service/pkg/nats"
+	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/pkg/errutil"
+	natspkg "git.xsenth.com/neosenth/vihi-gig-service/pkg/nats"
 	"github.com/google/uuid"
 )
 
@@ -21,11 +21,11 @@ const (
 	happyCodeAttemptWindow = 15 * time.Minute
 )
 
-func (s *JobService) happyCodeAttemptKey(workflowID, userID uuid.UUID) string {
+func (s *GigService) happyCodeAttemptKey(workflowID, userID uuid.UUID) string {
 	return fmt.Sprintf("workflow:happy_code_attempts:%s:%s", workflowID.String(), userID.String())
 }
 
-func (s *JobService) happyCodeAttemptsExceeded(ctx context.Context, workflowID, userID uuid.UUID) (bool, error) {
+func (s *GigService) happyCodeAttemptsExceeded(ctx context.Context, workflowID, userID uuid.UUID) (bool, error) {
 	if s.redisClient == nil || workflowID == uuid.Nil || userID == uuid.Nil {
 		return false, nil
 	}
@@ -36,7 +36,7 @@ func (s *JobService) happyCodeAttemptsExceeded(ctx context.Context, workflowID, 
 	return count >= happyCodeAttemptLimit, nil
 }
 
-func (s *JobService) recordHappyCodeFailure(ctx context.Context, workflowID, userID uuid.UUID) error {
+func (s *GigService) recordHappyCodeFailure(ctx context.Context, workflowID, userID uuid.UUID) error {
 	if s.redisClient == nil || workflowID == uuid.Nil || userID == uuid.Nil {
 		return nil
 	}
@@ -54,15 +54,15 @@ func (s *JobService) recordHappyCodeFailure(ctx context.Context, workflowID, use
 	return nil
 }
 
-func (s *JobService) clearHappyCodeFailures(ctx context.Context, workflowID, userID uuid.UUID) {
+func (s *GigService) clearHappyCodeFailures(ctx context.Context, workflowID, userID uuid.UUID) {
 	if s.redisClient == nil || workflowID == uuid.Nil || userID == uuid.Nil {
 		return
 	}
 	_ = s.redisClient.Del(ctx, s.happyCodeAttemptKey(workflowID, userID)).Err()
 }
 
-func (s *JobService) AcknowledgeHire(ctx context.Context, userID uuid.UUID, jobID uuid.UUID) (*models.Job, *models.JobOrder, error) {
-	workflow, err := s.workflowRepo.GetActiveHiredByJobID(ctx, jobID)
+func (s *GigService) AcknowledgeHire(ctx context.Context, userID uuid.UUID, gigID uuid.UUID) (*models.Gig, *models.GigOrder, error) {
+	workflow, err := s.workflowRepo.GetActiveHiredByGigID(ctx, gigID)
 	if err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "get active hired workflow")
 	}
@@ -76,14 +76,14 @@ func (s *JobService) AcknowledgeHire(ctx context.Context, userID uuid.UUID, jobI
 		workflow.State != models.WorkflowStateAwaitingStartApproval {
 		return nil, nil, errutil.ErrInvalidWorkflowTransition
 	}
-	job, err := s.jobRepo.GetByID(ctx, jobID)
+	gig, err := s.gigRepo.GetByID(ctx, gigID)
 	if err != nil {
-		return nil, nil, errutil.WrapError(errutil.ErrInternal, "get job")
+		return nil, nil, errutil.WrapError(errutil.ErrInternal, "get gig")
 	}
-	if job == nil {
+	if gig == nil {
 		return nil, nil, errutil.ErrNotFound
 	}
-	order, err := s.orderRepo.GetByJobID(ctx, jobID)
+	order, err := s.orderRepo.GetByGigID(ctx, gigID)
 	if err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "get order")
 	}
@@ -91,72 +91,72 @@ func (s *JobService) AcknowledgeHire(ctx context.Context, userID uuid.UUID, jobI
 		return nil, nil, errutil.ErrNotFound
 	}
 	if !order.WorkerAcknowledgedAt.Valid {
-		if _, execErr := s.bidRepo.DB().ExecContext(ctx, `
-			UPDATE job_orders
+		if _, execErr := s.quoteRepo.DB().ExecContext(ctx, `
+			UPDATE gig_orders
 			SET worker_acknowledged_at = NOW(), updated_at = NOW()
-			WHERE job_id = $1
-		`, jobID); execErr != nil {
+			WHERE gig_id = $1
+		`, gigID); execErr != nil {
 			return nil, nil, errutil.WrapError(errutil.ErrInternal, "acknowledge hire")
 		}
-		order, err = s.orderRepo.GetByJobID(ctx, jobID)
+		order, err = s.orderRepo.GetByGigID(ctx, gigID)
 		if err != nil {
 			return nil, nil, errutil.WrapError(errutil.ErrInternal, "reload order")
 		}
 	}
-	return job, order, nil
+	return gig, order, nil
 }
 
-func (s *JobService) IssueHappyCode(ctx context.Context, userID uuid.UUID, jobID uuid.UUID) (string, *models.Job, *models.JobOrder, error) {
-	workflow, err := s.workflowRepo.GetActiveHiredByJobID(ctx, jobID)
+func (s *GigService) IssueHappyCode(ctx context.Context, userID uuid.UUID, gigID uuid.UUID) (string, *models.Gig, *models.GigOrder, error) {
+	workflow, err := s.workflowRepo.GetActiveHiredByGigID(ctx, gigID)
 	if err != nil {
 		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "load workflow")
 	}
 	if workflow == nil {
 		return "", nil, nil, errutil.ErrNotFound
 	}
-	return s.setHappyCodeForWorkflowAction(ctx, userID, workflow.ID, jobID, workflow.Version, true)
+	return s.setHappyCodeForWorkflowAction(ctx, userID, workflow.ID, gigID, workflow.Version, true)
 }
 
-func (s *JobService) RegenerateHappyCode(ctx context.Context, userID uuid.UUID, jobID uuid.UUID) (string, *models.Job, *models.JobOrder, error) {
-	workflow, err := s.workflowRepo.GetActiveHiredByJobID(ctx, jobID)
+func (s *GigService) RegenerateHappyCode(ctx context.Context, userID uuid.UUID, gigID uuid.UUID) (string, *models.Gig, *models.GigOrder, error) {
+	workflow, err := s.workflowRepo.GetActiveHiredByGigID(ctx, gigID)
 	if err != nil {
 		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "load workflow")
 	}
 	if workflow == nil {
 		return "", nil, nil, errutil.ErrNotFound
 	}
-	return s.setHappyCodeForWorkflowAction(ctx, userID, workflow.ID, jobID, workflow.Version, false)
+	return s.setHappyCodeForWorkflowAction(ctx, userID, workflow.ID, gigID, workflow.Version, false)
 }
 
-func (s *JobService) issueHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, jobID uuid.UUID, expectedVersion int64) (string, *models.Job, *models.JobOrder, error) {
-	return s.setHappyCodeForWorkflowAction(ctx, userID, workflowID, jobID, expectedVersion, true)
+func (s *GigService) issueHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64) (string, *models.Gig, *models.GigOrder, error) {
+	return s.setHappyCodeForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion, true)
 }
 
-func (s *JobService) regenerateHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, jobID uuid.UUID, expectedVersion int64) (string, *models.Job, *models.JobOrder, error) {
-	return s.setHappyCodeForWorkflowAction(ctx, userID, workflowID, jobID, expectedVersion, false)
+func (s *GigService) regenerateHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64) (string, *models.Gig, *models.GigOrder, error) {
+	return s.setHappyCodeForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion, false)
 }
 
-func (s *JobService) setHappyCode(ctx context.Context, userID uuid.UUID, jobID uuid.UUID, onlyIfMissing bool) (string, *models.Job, *models.JobOrder, error) {
-	workflow, err := s.workflowRepo.GetActiveHiredByJobID(ctx, jobID)
+func (s *GigService) setHappyCode(ctx context.Context, userID uuid.UUID, gigID uuid.UUID, onlyIfMissing bool) (string, *models.Gig, *models.GigOrder, error) {
+	workflow, err := s.workflowRepo.GetActiveHiredByGigID(ctx, gigID)
 	if err != nil {
 		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "load workflow")
 	}
 	if workflow == nil {
 		return "", nil, nil, errutil.ErrNotFound
 	}
-	return s.setHappyCodeForWorkflowAction(ctx, userID, workflow.ID, jobID, workflow.Version, onlyIfMissing)
+	return s.setHappyCodeForWorkflowAction(ctx, userID, workflow.ID, gigID, workflow.Version, onlyIfMissing)
 }
 
-func (s *JobService) setHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, jobID uuid.UUID, expectedVersion int64, onlyIfMissing bool) (string, *models.Job, *models.JobOrder, error) {
-	workflow, job, bid, order, err := s.requireActiveHiredWorkflowAction(ctx, workflowID, jobID, uuid.Nil, expectedVersion)
+func (s *GigService) setHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64, onlyIfMissing bool) (string, *models.Gig, *models.GigOrder, error) {
+	workflow, gig, quote, order, err := s.requireActiveHiredWorkflowAction(ctx, workflowID, gigID, uuid.Nil, expectedVersion)
 	if err != nil {
 		return "", nil, nil, err
 	}
-	if job.Status != models.JobStatusHired {
-		return "", nil, nil, errutil.ErrJobNotHired
+	if gig.Status != models.GigStatusHired {
+		return "", nil, nil, errutil.ErrGigNotHired
 	}
-	if workflow.PosterID != userID || job.PosterID != userID {
-		return "", nil, nil, errutil.ErrNotJobPoster
+	if workflow.PosterID != userID || gig.PosterID != userID {
+		return "", nil, nil, errutil.ErrNotGigPoster
 	}
 	if order == nil {
 		return "", nil, nil, errutil.ErrNotFound
@@ -176,12 +176,12 @@ func (s *JobService) setHappyCodeForWorkflowAction(ctx context.Context, userID, 
 		}
 	}
 	now := time.Now().UTC()
-	tx, err := s.bidRepo.BeginTx(ctx)
+	tx, err := s.quoteRepo.BeginTx(ctx)
 	if err != nil {
 		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "begin happy code tx")
 	}
 	defer tx.Rollback()
-	if err := s.orderRepo.StoreHappyCodeTx(ctx, tx, job.ID, code, now); err != nil {
+	if err := s.orderRepo.StoreHappyCodeTx(ctx, tx, gig.ID, code, now); err != nil {
 		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "store happy code")
 	}
 
@@ -197,9 +197,9 @@ func (s *JobService) setHappyCodeForWorkflowAction(ctx context.Context, userID, 
 		return "", nil, nil, errutil.ErrWorkflowVersionConflict
 	}
 
-	var milestone *jobv1.WorkflowCard
+	var milestone *gigv1.WorkflowCard
 	if previousState != models.WorkflowStateHappyCodeIssued {
-		milestone = workflowMilestoneCard(updatedWorkflow, job, bid, "Happy code issued", "The poster issued a happy code for this workflow.")
+		milestone = workflowMilestoneCard(updatedWorkflow, gig, quote, "Happy code issued", "The poster issued a happy code for this workflow.")
 	}
 	eventType := workflowEventTypeHappyCodeIssued
 	if previousState == models.WorkflowStateHappyCodeIssued {
@@ -209,8 +209,8 @@ func (s *JobService) setHappyCodeForWorkflowAction(ctx context.Context, userID, 
 		EventType: eventType,
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
-		Job:       job,
-		Bid:       bid,
+		Gig:       gig,
+		Quote:       quote,
 		Milestone: milestone,
 	}); err != nil {
 		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue happy code projection")
@@ -218,47 +218,47 @@ func (s *JobService) setHappyCodeForWorkflowAction(ctx context.Context, userID, 
 	if err := tx.Commit(); err != nil {
 		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "commit happy code tx")
 	}
-	order, err = s.orderRepo.GetByJobID(ctx, job.ID)
+	order, err = s.orderRepo.GetByGigID(ctx, gig.ID)
 	if err != nil || order == nil {
 		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "reload order")
 	}
-	return code, job, order, nil
+	return code, gig, order, nil
 }
 
-func (s *JobService) GetHappyCodeForPoster(ctx context.Context, userID uuid.UUID, jobID uuid.UUID) (string, *models.Job, *models.JobOrder, error) {
-	job, err := s.jobRepo.GetByID(ctx, jobID)
+func (s *GigService) GetHappyCodeForPoster(ctx context.Context, userID uuid.UUID, gigID uuid.UUID) (string, *models.Gig, *models.GigOrder, error) {
+	gig, err := s.gigRepo.GetByID(ctx, gigID)
 	if err != nil {
-		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "get job")
+		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "get gig")
 	}
-	if job == nil {
+	if gig == nil {
 		return "", nil, nil, errutil.ErrNotFound
 	}
-	if job.Status != models.JobStatusHired {
-		return "", nil, nil, errutil.ErrJobNotHired
+	if gig.Status != models.GigStatusHired {
+		return "", nil, nil, errutil.ErrGigNotHired
 	}
-	if job.PosterID != userID {
-		return "", nil, nil, errutil.ErrNotJobPoster
+	if gig.PosterID != userID {
+		return "", nil, nil, errutil.ErrNotGigPoster
 	}
-	order, _, _, err := s.loadOrderAndConversation(ctx, job)
+	order, _, _, err := s.loadOrderAndConversation(ctx, gig)
 	if err != nil {
 		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "load order")
 	}
 	if !order.HappyCode.Valid || strings.TrimSpace(order.HappyCode.String) == "" {
 		return "", nil, nil, errutil.ErrHappyCodeNotIssued
 	}
-	return strings.TrimSpace(order.HappyCode.String), job, order, nil
+	return strings.TrimSpace(order.HappyCode.String), gig, order, nil
 }
 
-func (s *JobService) getHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, jobID uuid.UUID, expectedVersion int64) (string, *models.Job, *models.JobOrder, error) {
-	workflow, job, _, order, err := s.requireActiveHiredWorkflowAction(ctx, workflowID, jobID, uuid.Nil, expectedVersion)
+func (s *GigService) getHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64) (string, *models.Gig, *models.GigOrder, error) {
+	workflow, gig, _, order, err := s.requireActiveHiredWorkflowAction(ctx, workflowID, gigID, uuid.Nil, expectedVersion)
 	if err != nil {
 		return "", nil, nil, err
 	}
-	if job.Status != models.JobStatusHired {
-		return "", nil, nil, errutil.ErrJobNotHired
+	if gig.Status != models.GigStatusHired {
+		return "", nil, nil, errutil.ErrGigNotHired
 	}
-	if workflow.PosterID != userID || job.PosterID != userID {
-		return "", nil, nil, errutil.ErrNotJobPoster
+	if workflow.PosterID != userID || gig.PosterID != userID {
+		return "", nil, nil, errutil.ErrNotGigPoster
 	}
 	if workflow.State != models.WorkflowStateHappyCodeIssued {
 		return "", nil, nil, errutil.ErrInvalidWorkflowTransition
@@ -266,30 +266,30 @@ func (s *JobService) getHappyCodeForWorkflowAction(ctx context.Context, userID, 
 	if order == nil || !order.HappyCode.Valid || strings.TrimSpace(order.HappyCode.String) == "" {
 		return "", nil, nil, errutil.ErrHappyCodeNotIssued
 	}
-	return strings.TrimSpace(order.HappyCode.String), job, order, nil
+	return strings.TrimSpace(order.HappyCode.String), gig, order, nil
 }
 
-func (s *JobService) ResendHappyCode(ctx context.Context, userID uuid.UUID, jobID uuid.UUID) (*models.Job, *models.JobOrder, error) {
-	workflow, err := s.workflowRepo.GetActiveHiredByJobID(ctx, jobID)
+func (s *GigService) ResendHappyCode(ctx context.Context, userID uuid.UUID, gigID uuid.UUID) (*models.Gig, *models.GigOrder, error) {
+	workflow, err := s.workflowRepo.GetActiveHiredByGigID(ctx, gigID)
 	if err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "load workflow")
 	}
 	if workflow == nil {
 		return nil, nil, errutil.ErrNotFound
 	}
-	return s.resendHappyCodeForWorkflowAction(ctx, userID, workflow.ID, jobID, workflow.Version)
+	return s.resendHappyCodeForWorkflowAction(ctx, userID, workflow.ID, gigID, workflow.Version)
 }
 
-func (s *JobService) resendHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, jobID uuid.UUID, expectedVersion int64) (*models.Job, *models.JobOrder, error) {
-	workflow, job, bid, order, err := s.requireActiveHiredWorkflowAction(ctx, workflowID, jobID, uuid.Nil, expectedVersion)
+func (s *GigService) resendHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64) (*models.Gig, *models.GigOrder, error) {
+	workflow, gig, quote, order, err := s.requireActiveHiredWorkflowAction(ctx, workflowID, gigID, uuid.Nil, expectedVersion)
 	if err != nil {
 		return nil, nil, err
 	}
-	if job.Status != models.JobStatusHired {
-		return nil, nil, errutil.ErrJobNotHired
+	if gig.Status != models.GigStatusHired {
+		return nil, nil, errutil.ErrGigNotHired
 	}
-	if workflow.PosterID != userID || job.PosterID != userID {
-		return nil, nil, errutil.ErrNotJobPoster
+	if workflow.PosterID != userID || gig.PosterID != userID {
+		return nil, nil, errutil.ErrNotGigPoster
 	}
 	if workflow.State != models.WorkflowStateHappyCodeIssued {
 		return nil, nil, errutil.ErrInvalidWorkflowTransition
@@ -297,12 +297,12 @@ func (s *JobService) resendHappyCodeForWorkflowAction(ctx context.Context, userI
 	if order == nil || !order.HappyCode.Valid || strings.TrimSpace(order.HappyCode.String) == "" {
 		return nil, nil, errutil.ErrHappyCodeNotIssued
 	}
-	tx, err := s.bidRepo.BeginTx(ctx)
+	tx, err := s.quoteRepo.BeginTx(ctx)
 	if err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "begin resend happy code tx")
 	}
 	defer tx.Rollback()
-	if err := s.orderRepo.TouchHappyCodeSentTx(ctx, tx, job.ID, time.Now().UTC()); err != nil {
+	if err := s.orderRepo.TouchHappyCodeSentTx(ctx, tx, gig.ID, time.Now().UTC()); err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "resend happy code")
 	}
 	next := *workflow
@@ -317,41 +317,41 @@ func (s *JobService) resendHappyCodeForWorkflowAction(ctx context.Context, userI
 		EventType: workflowEventTypeHappyCodeResent,
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
-		Job:       job,
-		Bid:       bid,
+		Gig:       gig,
+		Quote:       quote,
 	}); err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue resend happy code projection")
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "commit resend happy code tx")
 	}
-	order, err = s.orderRepo.GetByJobID(ctx, job.ID)
+	order, err = s.orderRepo.GetByGigID(ctx, gig.ID)
 	if err != nil || order == nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "reload order")
 	}
-	return job, order, nil
+	return gig, order, nil
 }
 
-func (s *JobService) CompleteJobWithHappyCode(ctx context.Context, userID uuid.UUID, jobID uuid.UUID, happyCode string) (*models.Job, error) {
-	workflow, err := s.workflowRepo.GetActiveHiredByJobID(ctx, jobID)
+func (s *GigService) CompleteGigWithHappyCode(ctx context.Context, userID uuid.UUID, gigID uuid.UUID, happyCode string) (*models.Gig, error) {
+	workflow, err := s.workflowRepo.GetActiveHiredByGigID(ctx, gigID)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "load workflow")
 	}
 	if workflow == nil {
 		return nil, errutil.ErrNotFound
 	}
-	return s.completeJobWithHappyCodeForWorkflowAction(ctx, userID, workflow.ID, jobID, workflow.Version, happyCode)
+	return s.completeGigWithHappyCodeForWorkflowAction(ctx, userID, workflow.ID, gigID, workflow.Version, happyCode)
 }
 
-func (s *JobService) completeJobWithHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, jobID uuid.UUID, expectedVersion int64, happyCode string) (*models.Job, error) {
-	workflow, job, bid, order, err := s.requireActiveHiredWorkflowAction(ctx, workflowID, jobID, uuid.Nil, expectedVersion)
+func (s *GigService) completeGigWithHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64, happyCode string) (*models.Gig, error) {
+	workflow, gig, quote, order, err := s.requireActiveHiredWorkflowAction(ctx, workflowID, gigID, uuid.Nil, expectedVersion)
 	if err != nil {
 		return nil, err
 	}
-	if job.Status != models.JobStatusHired {
-		return nil, errutil.ErrJobNotHired
+	if gig.Status != models.GigStatusHired {
+		return nil, errutil.ErrGigNotHired
 	}
-	if workflow.WorkerID != userID || !job.HiredUserID.Valid || job.HiredUserID.UUID != userID {
+	if workflow.WorkerID != userID || !gig.HiredUserID.Valid || gig.HiredUserID.UUID != userID {
 		return nil, errutil.ErrNotHiredWorker
 	}
 	if workflow.State != models.WorkflowStateHappyCodeIssued {
@@ -372,40 +372,40 @@ func (s *JobService) completeJobWithHappyCodeForWorkflowAction(ctx context.Conte
 		return nil, errutil.ErrInvalidHappyCode
 	}
 	s.clearHappyCodeFailures(ctx, workflow.ID, userID)
-	return s.completeJobAndEmitForWorkflowAction(ctx, userID, workflow, job, bid)
+	return s.completeGigAndEmitForWorkflowAction(ctx, userID, workflow, gig, quote)
 }
 
-func (s *JobService) completeJobAndEmit(ctx context.Context, userID uuid.UUID, job *models.Job, order *models.JobOrder, conversationID uuid.UUID) (*models.Job, error) {
-	tx, err := s.bidRepo.BeginTx(ctx)
+func (s *GigService) completeGigAndEmit(ctx context.Context, userID uuid.UUID, gig *models.Gig, order *models.GigOrder, conversationID uuid.UUID) (*models.Gig, error) {
+	tx, err := s.quoteRepo.BeginTx(ctx)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "begin complete tx")
 	}
 	defer tx.Rollback()
 
-	if err := s.jobRepo.MarkCompletedTx(ctx, tx, job.ID); err != nil {
+	if err := s.gigRepo.MarkCompletedTx(ctx, tx, gig.ID); err != nil {
 		if err == sql.ErrNoRows {
-			return nil, errutil.ErrJobNotHired
+			return nil, errutil.ErrGigNotHired
 		}
-		return nil, errutil.WrapError(errutil.ErrInternal, "complete job")
+		return nil, errutil.WrapError(errutil.ErrInternal, "complete gig")
 	}
-	if err := s.orderRepo.CompleteByJobIDTx(ctx, tx, job.ID); err != nil {
+	if err := s.orderRepo.CompleteByGigIDTx(ctx, tx, gig.ID); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "complete order")
 	}
 
 	workerID := ""
-	if job.HiredUserID.Valid {
-		workerID = job.HiredUserID.UUID.String()
+	if gig.HiredUserID.Valid {
+		workerID = gig.HiredUserID.UUID.String()
 	}
-	workflow, wfErr := s.workflowRepo.GetActiveHiredByJobID(ctx, job.ID)
+	workflow, wfErr := s.workflowRepo.GetActiveHiredByGigID(ctx, gig.ID)
 	if wfErr != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "load workflow for completion")
 	}
 	if workflow == nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "active workflow required for completion")
 	}
-	bid, bidErr := s.bidRepo.GetByID(ctx, workflow.BidID)
-	if bidErr != nil || bid == nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "load workflow bid for completion")
+	quote, quoteErr := s.quoteRepo.GetByID(ctx, workflow.QuoteID)
+	if quoteErr != nil || quote == nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "load workflow quote for completion")
 	}
 	next := *workflow
 	now := time.Now().UTC()
@@ -422,17 +422,17 @@ func (s *JobService) completeJobAndEmit(ctx context.Context, userID uuid.UUID, j
 		EventType: workflowEventTypeWorkflowCompleted,
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
-		Job:       job,
-		Bid:       bid,
-		Milestone: workflowMilestoneCard(updatedWorkflow, job, bid, "Job completed", "This job was completed successfully."),
-		JobEvent: &natspkg.JobEventPayload{
+		Gig:       gig,
+		Quote:       quote,
+		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Gig completed", "This gig was completed successfully."),
+		GigEvent: &natspkg.GigEventPayload{
 			Event:          natspkg.EventCompleted,
-			JobID:          job.ID.String(),
-			BidID:          workflow.BidID.String(),
+			GigID:          gig.ID.String(),
+			QuoteID:          workflow.QuoteID.String(),
 			ConversationID: conversationID.String(),
-			PosterID:       job.PosterID.String(),
+			PosterID:       gig.PosterID.String(),
 			WorkerID:       workerID,
-			JobTitle:       job.Title,
+			GigTitle:       gig.Title,
 		},
 	}); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue workflow completion projection")
@@ -441,32 +441,32 @@ func (s *JobService) completeJobAndEmit(ctx context.Context, userID uuid.UUID, j
 		return nil, errutil.WrapError(errutil.ErrInternal, "commit complete tx")
 	}
 
-	job.Status = models.JobStatusCompleted
-	job.CompletedAt = sql.NullTime{Time: time.Now(), Valid: true}
-	log.Printf("[Job] Job %s completed by user %s", job.ID, userID)
-	return job, nil
+	gig.Status = models.GigStatusCompleted
+	gig.CompletedAt = sql.NullTime{Time: time.Now(), Valid: true}
+	log.Printf("[Gig] Gig %s completed by user %s", gig.ID, userID)
+	return gig, nil
 }
 
-func (s *JobService) completeJobAndEmitForWorkflowAction(ctx context.Context, userID uuid.UUID, workflow *models.JobWorkflowInstance, job *models.Job, bid *models.Bid) (*models.Job, error) {
-	tx, err := s.bidRepo.BeginTx(ctx)
+func (s *GigService) completeGigAndEmitForWorkflowAction(ctx context.Context, userID uuid.UUID, workflow *models.GigWorkflowInstance, gig *models.Gig, quote *models.Quote) (*models.Gig, error) {
+	tx, err := s.quoteRepo.BeginTx(ctx)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "begin complete tx")
 	}
 	defer tx.Rollback()
 
-	if err := s.jobRepo.MarkCompletedTx(ctx, tx, job.ID); err != nil {
+	if err := s.gigRepo.MarkCompletedTx(ctx, tx, gig.ID); err != nil {
 		if err == sql.ErrNoRows {
-			return nil, errutil.ErrJobNotHired
+			return nil, errutil.ErrGigNotHired
 		}
-		return nil, errutil.WrapError(errutil.ErrInternal, "complete job")
+		return nil, errutil.WrapError(errutil.ErrInternal, "complete gig")
 	}
-	if err := s.orderRepo.CompleteByJobIDTx(ctx, tx, job.ID); err != nil {
+	if err := s.orderRepo.CompleteByGigIDTx(ctx, tx, gig.ID); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "complete order")
 	}
 
 	workerID := ""
-	if job.HiredUserID.Valid {
-		workerID = job.HiredUserID.UUID.String()
+	if gig.HiredUserID.Valid {
+		workerID = gig.HiredUserID.UUID.String()
 	}
 
 	next := *workflow
@@ -484,17 +484,17 @@ func (s *JobService) completeJobAndEmitForWorkflowAction(ctx context.Context, us
 		EventType: workflowEventTypeWorkflowCompleted,
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
-		Job:       job,
-		Bid:       bid,
-		Milestone: workflowMilestoneCard(updatedWorkflow, job, bid, "Job completed", "This job was completed successfully."),
-		JobEvent: &natspkg.JobEventPayload{
+		Gig:       gig,
+		Quote:       quote,
+		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Gig completed", "This gig was completed successfully."),
+		GigEvent: &natspkg.GigEventPayload{
 			Event:          natspkg.EventCompleted,
-			JobID:          job.ID.String(),
-			BidID:          job.HiredBidID.UUID.String(),
+			GigID:          gig.ID.String(),
+			QuoteID:          gig.HiredQuoteID.UUID.String(),
 			ConversationID: workflow.ConversationID.String(),
-			PosterID:       job.PosterID.String(),
+			PosterID:       gig.PosterID.String(),
 			WorkerID:       workerID,
-			JobTitle:       job.Title,
+			GigTitle:       gig.Title,
 		},
 	}); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue workflow completion projection")
@@ -503,13 +503,13 @@ func (s *JobService) completeJobAndEmitForWorkflowAction(ctx context.Context, us
 		return nil, errutil.WrapError(errutil.ErrInternal, "commit complete tx")
 	}
 
-	job.Status = models.JobStatusCompleted
-	job.CompletedAt = sql.NullTime{Time: time.Now(), Valid: true}
-	log.Printf("[Job] Job %s completed by user %s", job.ID, userID)
-	return job, nil
+	gig.Status = models.GigStatusCompleted
+	gig.CompletedAt = sql.NullTime{Time: time.Now(), Valid: true}
+	log.Printf("[Gig] Gig %s completed by user %s", gig.ID, userID)
+	return gig, nil
 }
 
-func (s *JobService) GetRatingByID(ctx context.Context, userID uuid.UUID, ratingID uuid.UUID) (*models.Rating, error) {
+func (s *GigService) GetRatingByID(ctx context.Context, userID uuid.UUID, ratingID uuid.UUID) (*models.Rating, error) {
 	rating, err := s.ratingRepo.GetByID(ctx, ratingID)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "get rating")
@@ -517,14 +517,14 @@ func (s *JobService) GetRatingByID(ctx context.Context, userID uuid.UUID, rating
 	if rating == nil {
 		return nil, errutil.ErrNotFound
 	}
-	job, err := s.jobRepo.GetByID(ctx, rating.JobID)
+	gig, err := s.gigRepo.GetByID(ctx, rating.GigID)
 	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "get job")
+		return nil, errutil.WrapError(errutil.ErrInternal, "get gig")
 	}
-	if job == nil {
+	if gig == nil {
 		return nil, errutil.ErrNotFound
 	}
-	if userID != rating.RaterID && userID != rating.RatedUserID && userID != job.PosterID && (!job.HiredUserID.Valid || userID != job.HiredUserID.UUID) {
+	if userID != rating.RaterID && userID != rating.RatedUserID && userID != gig.PosterID && (!gig.HiredUserID.Valid || userID != gig.HiredUserID.UUID) {
 		return nil, errutil.ErrForbidden
 	}
 	return rating, nil

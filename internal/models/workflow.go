@@ -28,10 +28,10 @@ const (
 	WorkflowCardKindMilestone    = "milestone"
 )
 
-type JobWorkflowInstance struct {
+type GigWorkflowInstance struct {
 	ID                      uuid.UUID      `db:"id"`
-	JobID                   uuid.UUID      `db:"job_id"`
-	BidID                   uuid.UUID      `db:"bid_id"`
+	GigID                   uuid.UUID      `db:"gig_id"`
+	QuoteID                   uuid.UUID      `db:"quote_id"`
 	ConversationID          uuid.UUID      `db:"conversation_id"`
 	PosterID                uuid.UUID      `db:"poster_id"`
 	WorkerID                uuid.UUID      `db:"worker_id"`

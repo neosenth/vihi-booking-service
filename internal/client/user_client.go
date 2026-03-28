@@ -15,7 +15,7 @@ import (
 )
 
 const serviceNameHeader = "X-Service-Name"
-const serviceName = "job-service"
+const serviceName = "gig-service"
 
 // UserSummary holds minimal user info resolved from user service.
 type UserSummary struct {
@@ -61,7 +61,7 @@ func (c *UserClient) GetUser(ctx context.Context, userID uuid.UUID) (*UserSummar
 }
 
 // GetUserPhone fetches the phone number for a user by ID.
-// Used for bid quota tracking (phone-tied quotas).
+// Used for quote quota tracking (phone-tied quotas).
 func (c *UserClient) GetUserPhone(ctx context.Context, userID uuid.UUID) (string, error) {
 	summary, err := c.GetUser(ctx, userID)
 	if err != nil {

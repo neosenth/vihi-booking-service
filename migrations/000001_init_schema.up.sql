@@ -1,5 +1,5 @@
 -- Migration: 000001_init_schema
--- Description: Create reset-ready content-first schema for vihi-job-service
+-- Description: Create reset-ready content-first schema for vihi-gig-service
 
 DO $$
 BEGIN
@@ -17,9 +17,9 @@ BEGIN
 END $$;
 
 -- ============================================
--- JOBS
+-- GIGS
 -- ============================================
-CREATE TABLE IF NOT EXISTS jobs (
+CREATE TABLE IF NOT EXISTS gigs (
     id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     content_id        UUID NOT NULL,
     poster_id         UUID NOT NULL,
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS jobs (
     title             VARCHAR(255) NOT NULL,
     description       TEXT,
     tags              TEXT[] DEFAULT '{}',
-    job_type          VARCHAR(20) NOT NULL DEFAULT 'on_site',
+    gig_type          VARCHAR(20) NOT NULL DEFAULT 'on_site',
     urgency           VARCHAR(20) NOT NULL DEFAULT 'normal',
 
     estimated_price   BIGINT,
@@ -41,14 +41,14 @@ CREATE TABLE IF NOT EXISTS jobs (
     service_radius_km DOUBLE PRECISION DEFAULT 50.0,
 
     deadline          TIMESTAMPTZ,
-    job_start_by      TIMESTAMPTZ,
-    job_end_by        TIMESTAMPTZ,
+    gig_start_by      TIMESTAMPTZ,
+    gig_end_by        TIMESTAMPTZ,
     estimated_duration VARCHAR(100),
 
     status            VARCHAR(20) NOT NULL DEFAULT 'open',
-    total_bid_count   INT NOT NULL DEFAULT 0,
-    accepted_bid_count INT NOT NULL DEFAULT 0,
-    hired_bid_id      UUID,
+    total_quote_count   INT NOT NULL DEFAULT 0,
+    accepted_quote_count INT NOT NULL DEFAULT 0,
+    hired_quote_id      UUID,
     hired_user_id     UUID,
 
     created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -57,22 +57,22 @@ CREATE TABLE IF NOT EXISTS jobs (
     cancelled_at      TIMESTAMPTZ
 );
 
--- Indexes for jobs
-CREATE INDEX idx_jobs_poster_id ON jobs (poster_id);
-CREATE INDEX idx_jobs_content_id ON jobs (content_id);
-CREATE INDEX idx_jobs_status ON jobs (status);
-CREATE INDEX idx_jobs_status_created ON jobs (status, created_at DESC);
-CREATE INDEX idx_jobs_location ON jobs USING GIST (location);
-CREATE INDEX idx_jobs_tags ON jobs USING GIN (tags);
-CREATE INDEX idx_jobs_created_at ON jobs (created_at DESC);
+-- Indexes for gigs
+CREATE INDEX idx_gigs_poster_id ON gigs (poster_id);
+CREATE INDEX idx_gigs_content_id ON gigs (content_id);
+CREATE INDEX idx_gigs_status ON gigs (status);
+CREATE INDEX idx_gigs_status_created ON gigs (status, created_at DESC);
+CREATE INDEX idx_gigs_location ON gigs USING GIST (location);
+CREATE INDEX idx_gigs_tags ON gigs USING GIN (tags);
+CREATE INDEX idx_gigs_created_at ON gigs (created_at DESC);
 
 -- ============================================
--- BIDS
+-- QUOTES
 -- ============================================
-CREATE TABLE IF NOT EXISTS bids (
+CREATE TABLE IF NOT EXISTS quotes (
     id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    job_id          UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-    bidder_id       UUID NOT NULL,
+    gig_id          UUID NOT NULL REFERENCES gigs(id) ON DELETE CASCADE,
+    quoter_id       UUID NOT NULL,
 
     amount          BIGINT NOT NULL,
     currency        VARCHAR(10) NOT NULL DEFAULT 'INR',
@@ -86,25 +86,25 @@ CREATE TABLE IF NOT EXISTS bids (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
-    CONSTRAINT uq_job_bidder UNIQUE (job_id, bidder_id)
+    CONSTRAINT uq_gig_quoter UNIQUE (gig_id, quoter_id)
 );
 
--- Indexes for bids
-CREATE INDEX idx_bids_job_id ON bids (job_id);
-CREATE INDEX idx_bids_bidder_id ON bids (bidder_id);
-CREATE INDEX idx_bids_status ON bids (status);
-CREATE INDEX idx_bids_job_status ON bids (job_id, status);
+-- Indexes for quotes
+CREATE INDEX idx_quotes_gig_id ON quotes (gig_id);
+CREATE INDEX idx_quotes_quoter_id ON quotes (quoter_id);
+CREATE INDEX idx_quotes_status ON quotes (status);
+CREATE INDEX idx_quotes_gig_status ON quotes (gig_id, status);
 
 -- ============================================
--- BID QUOTAS (keyed by phone number)
+-- QUOTE QUOTAS (keyed by phone number)
 -- ============================================
-CREATE TABLE IF NOT EXISTS bid_quotas (
+CREATE TABLE IF NOT EXISTS quote_quotas (
     identity_key VARCHAR(320) NOT NULL,
     quota_date   DATE NOT NULL DEFAULT CURRENT_DATE,
     daily_limit  INT NOT NULL DEFAULT 5,
     used_count   INT NOT NULL DEFAULT 0,
     PRIMARY KEY (identity_key, quota_date),
-    CONSTRAINT bid_quotas_identity_key_format_chk
+    CONSTRAINT quote_quotas_identity_key_format_chk
         CHECK (identity_key LIKE 'p:%' OR identity_key LIKE 'e:%')
 );
 
@@ -113,7 +113,7 @@ CREATE TABLE IF NOT EXISTS bid_quotas (
 -- ============================================
 CREATE TABLE IF NOT EXISTS ratings (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    job_id        UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    gig_id        UUID NOT NULL REFERENCES gigs(id) ON DELETE CASCADE,
     rater_id      UUID NOT NULL,
     rated_user_id UUID NOT NULL,
     rater_role    VARCHAR(10) NOT NULL,
@@ -125,11 +125,11 @@ CREATE TABLE IF NOT EXISTS ratings (
 
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 
-    CONSTRAINT uq_job_rater UNIQUE (job_id, rater_id)
+    CONSTRAINT uq_gig_rater UNIQUE (gig_id, rater_id)
 );
 
 -- Indexes for ratings
-CREATE INDEX idx_ratings_job_id ON ratings (job_id);
+CREATE INDEX idx_ratings_gig_id ON ratings (gig_id);
 CREATE INDEX idx_ratings_rated_user ON ratings (rated_user_id);
 CREATE INDEX idx_ratings_rated_user_created_at ON ratings (rated_user_id, created_at DESC);
 
@@ -138,7 +138,7 @@ CREATE INDEX idx_ratings_rated_user_created_at ON ratings (rated_user_id, create
 -- ============================================
 CREATE TABLE IF NOT EXISTS cancellation_records (
     id        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    job_id    UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    gig_id    UUID NOT NULL REFERENCES gigs(id) ON DELETE CASCADE,
     user_id   UUID NOT NULL,
     role      VARCHAR(10) NOT NULL,
     reason    TEXT,
@@ -148,17 +148,17 @@ CREATE TABLE IF NOT EXISTS cancellation_records (
 
 -- Indexes for cancellation_records
 CREATE INDEX idx_cancellation_records_user_id ON cancellation_records (user_id);
-CREATE INDEX idx_cancellation_records_job_id ON cancellation_records (job_id);
+CREATE INDEX idx_cancellation_records_gig_id ON cancellation_records (gig_id);
 
 -- ============================================
--- JOB ORDERS
+-- GIG ORDERS
 -- ============================================
-CREATE TABLE IF NOT EXISTS job_orders (
+CREATE TABLE IF NOT EXISTS gig_orders (
     id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    job_id                UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    gig_id                UUID NOT NULL REFERENCES gigs(id) ON DELETE CASCADE,
     poster_id             UUID NOT NULL,
     worker_id             UUID NOT NULL,
-    hired_bid_id          UUID NOT NULL REFERENCES bids(id) ON DELETE RESTRICT,
+    hired_quote_id          UUID NOT NULL REFERENCES quotes(id) ON DELETE RESTRICT,
     estimated_price       BIGINT NOT NULL,
     accepted_price        BIGINT NOT NULL,
     currency              VARCHAR(10) NOT NULL DEFAULT 'INR',
@@ -172,18 +172,18 @@ CREATE TABLE IF NOT EXISTS job_orders (
     closed_at             TIMESTAMPTZ
 );
 
-CREATE UNIQUE INDEX uq_job_orders_job_id ON job_orders (job_id);
-CREATE INDEX idx_job_orders_poster_id ON job_orders (poster_id);
-CREATE INDEX idx_job_orders_worker_id ON job_orders (worker_id);
-CREATE INDEX idx_job_orders_status ON job_orders (status);
+CREATE UNIQUE INDEX uq_gig_orders_gig_id ON gig_orders (gig_id);
+CREATE INDEX idx_gig_orders_poster_id ON gig_orders (poster_id);
+CREATE INDEX idx_gig_orders_worker_id ON gig_orders (worker_id);
+CREATE INDEX idx_gig_orders_status ON gig_orders (status);
 
 -- ============================================
 -- WORKFLOW INSTANCES
 -- ============================================
-CREATE TABLE IF NOT EXISTS job_workflow_instances (
+CREATE TABLE IF NOT EXISTS gig_workflow_instances (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    job_id UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-    bid_id UUID NOT NULL REFERENCES bids(id) ON DELETE CASCADE,
+    gig_id UUID NOT NULL REFERENCES gigs(id) ON DELETE CASCADE,
+    quote_id UUID NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
     conversation_id UUID NOT NULL,
     poster_id UUID NOT NULL,
     worker_id UUID NOT NULL,
@@ -202,27 +202,27 @@ CREATE TABLE IF NOT EXISTS job_workflow_instances (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX idx_job_workflow_instances_job_id
-    ON job_workflow_instances(job_id);
-CREATE INDEX idx_job_workflow_instances_bid_id
-    ON job_workflow_instances(bid_id);
-CREATE INDEX idx_job_workflow_instances_conversation_id
-    ON job_workflow_instances(conversation_id, updated_at DESC);
-CREATE INDEX idx_job_workflow_instances_worker_id
-    ON job_workflow_instances(worker_id);
-CREATE INDEX idx_job_workflow_instances_poster_id
-    ON job_workflow_instances(poster_id);
-CREATE INDEX idx_job_workflow_instances_state
-    ON job_workflow_instances(state);
+CREATE INDEX idx_gig_workflow_instances_gig_id
+    ON gig_workflow_instances(gig_id);
+CREATE INDEX idx_gig_workflow_instances_quote_id
+    ON gig_workflow_instances(quote_id);
+CREATE INDEX idx_gig_workflow_instances_conversation_id
+    ON gig_workflow_instances(conversation_id, updated_at DESC);
+CREATE INDEX idx_gig_workflow_instances_worker_id
+    ON gig_workflow_instances(worker_id);
+CREATE INDEX idx_gig_workflow_instances_poster_id
+    ON gig_workflow_instances(poster_id);
+CREATE INDEX idx_gig_workflow_instances_state
+    ON gig_workflow_instances(state);
 
 -- ============================================
 -- WORKFLOW EVENT LOG
 -- ============================================
-CREATE TABLE IF NOT EXISTS job_workflow_events (
+CREATE TABLE IF NOT EXISTS gig_workflow_events (
     id UUID PRIMARY KEY,
-    workflow_instance_id UUID REFERENCES job_workflow_instances(id) ON DELETE CASCADE,
-    job_id UUID NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-    bid_id UUID REFERENCES bids(id) ON DELETE CASCADE,
+    workflow_instance_id UUID REFERENCES gig_workflow_instances(id) ON DELETE CASCADE,
+    gig_id UUID NOT NULL REFERENCES gigs(id) ON DELETE CASCADE,
+    quote_id UUID REFERENCES quotes(id) ON DELETE CASCADE,
     conversation_id UUID,
     event_type VARCHAR(80) NOT NULL,
     workflow_version BIGINT NOT NULL,
@@ -233,22 +233,22 @@ CREATE TABLE IF NOT EXISTS job_workflow_events (
     CHECK (workflow_instance_id IS NOT NULL OR workflow_version = 0)
 );
 
-CREATE UNIQUE INDEX idx_job_workflow_events_workflow_version_type
-    ON job_workflow_events(workflow_instance_id, workflow_version, event_type)
+CREATE UNIQUE INDEX idx_gig_workflow_events_workflow_version_type
+    ON gig_workflow_events(workflow_instance_id, workflow_version, event_type)
     WHERE workflow_instance_id IS NOT NULL;
-CREATE INDEX idx_job_workflow_events_workflow_created
-    ON job_workflow_events(workflow_instance_id, created_at DESC);
-CREATE INDEX idx_job_workflow_events_job_created
-    ON job_workflow_events(job_id, created_at DESC);
-CREATE INDEX idx_job_workflow_events_conversation_created
-    ON job_workflow_events(conversation_id, created_at DESC);
+CREATE INDEX idx_gig_workflow_events_workflow_created
+    ON gig_workflow_events(workflow_instance_id, created_at DESC);
+CREATE INDEX idx_gig_workflow_events_gig_created
+    ON gig_workflow_events(gig_id, created_at DESC);
+CREATE INDEX idx_gig_workflow_events_conversation_created
+    ON gig_workflow_events(conversation_id, created_at DESC);
 
 -- ============================================
 -- WORKFLOW OUTBOX
 -- ============================================
-CREATE TABLE IF NOT EXISTS job_outbox_events (
+CREATE TABLE IF NOT EXISTS gig_outbox_events (
     id UUID PRIMARY KEY,
-    workflow_event_id UUID NOT NULL REFERENCES job_workflow_events(id) ON DELETE CASCADE,
+    workflow_event_id UUID NOT NULL REFERENCES gig_workflow_events(id) ON DELETE CASCADE,
     destination VARCHAR(32) NOT NULL,
     operation VARCHAR(64) NOT NULL,
     idempotency_key VARCHAR(255) NOT NULL,
@@ -265,10 +265,10 @@ CREATE TABLE IF NOT EXISTS job_outbox_events (
     UNIQUE (destination, idempotency_key)
 );
 
-CREATE INDEX idx_job_outbox_events_status_available
-    ON job_outbox_events(status, available_at ASC, created_at ASC);
-CREATE INDEX idx_job_outbox_events_workflow_event
-    ON job_outbox_events(workflow_event_id);
+CREATE INDEX idx_gig_outbox_events_status_available
+    ON gig_outbox_events(status, available_at ASC, created_at ASC);
+CREATE INDEX idx_gig_outbox_events_workflow_event
+    ON gig_outbox_events(workflow_event_id);
 
 -- ============================================
 -- TRIGGER: auto-update updated_at
@@ -281,17 +281,17 @@ BEGIN
 END;
 $$ language 'plpgsql';
 
-CREATE TRIGGER update_jobs_updated_at
-    BEFORE UPDATE ON jobs
+CREATE TRIGGER update_gigs_updated_at
+    BEFORE UPDATE ON gigs
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER update_bids_updated_at
-    BEFORE UPDATE ON bids
+CREATE TRIGGER update_quotes_updated_at
+    BEFORE UPDATE ON quotes
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();
 
-CREATE TRIGGER update_job_orders_updated_at
-    BEFORE UPDATE ON job_orders
+CREATE TRIGGER update_gig_orders_updated_at
+    BEFORE UPDATE ON gig_orders
     FOR EACH ROW
     EXECUTE FUNCTION update_updated_at_column();

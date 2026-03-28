@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
@@ -20,18 +20,18 @@ func NewWorkflowRepository(db *sqlx.DB) *WorkflowRepository {
 	return &WorkflowRepository{db: db}
 }
 
-func (r *WorkflowRepository) Create(ctx context.Context, wf *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) Create(ctx context.Context, wf *models.GigWorkflowInstance) (*models.GigWorkflowInstance, error) {
 	return r.create(ctx, r.db, wf)
 }
 
-func (r *WorkflowRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, wf *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, wf *models.GigWorkflowInstance) (*models.GigWorkflowInstance, error) {
 	return r.create(ctx, tx, wf)
 }
 
-func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *models.GigWorkflowInstance) (*models.GigWorkflowInstance, error) {
 	const q = `
-		INSERT INTO job_workflow_instances (
-			job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+		INSERT INTO gig_workflow_instances (
+			gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
 			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
 			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason
@@ -41,17 +41,17 @@ func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *mo
 			$12, $13, $14, $15,
 			$16
 		)
-		RETURNING id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+		RETURNING id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
 			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
 			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 	`
-	out := &models.JobWorkflowInstance{}
+	out := &models.GigWorkflowInstance{}
 	if err := exec.QueryRowxContext(
 		ctx,
 		q,
-		wf.JobID,
-		wf.BidID,
+		wf.GigID,
+		wf.QuoteID,
 		wf.ConversationID,
 		wf.PosterID,
 		wf.WorkerID,
@@ -72,16 +72,16 @@ func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *mo
 	return out, nil
 }
 
-func (r *WorkflowRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
 			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
 			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
-		FROM job_workflow_instances
+		FROM gig_workflow_instances
 		WHERE id = $1
 	`
-	out := &models.JobWorkflowInstance{}
+	out := &models.GigWorkflowInstance{}
 	if err := r.db.GetContext(ctx, out, q, id); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -91,57 +91,57 @@ func (r *WorkflowRepository) GetByID(ctx context.Context, id uuid.UUID) (*models
 	return out, nil
 }
 
-func (r *WorkflowRepository) GetLatestByJobID(ctx context.Context, jobID uuid.UUID) (*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) GetLatestByGigID(ctx context.Context, gigID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
 			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
 			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
-		FROM job_workflow_instances
-		WHERE job_id = $1
+		FROM gig_workflow_instances
+		WHERE gig_id = $1
 		ORDER BY updated_at DESC, created_at DESC
 		LIMIT 1
 	`
-	out := &models.JobWorkflowInstance{}
-	if err := r.db.GetContext(ctx, out, q, jobID); err != nil {
+	out := &models.GigWorkflowInstance{}
+	if err := r.db.GetContext(ctx, out, q, gigID); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("get latest workflow by job id: %w", err)
+		return nil, fmt.Errorf("get latest workflow by gig id: %w", err)
 	}
 	return out, nil
 }
 
-func (r *WorkflowRepository) GetLatestActiveByBidID(ctx context.Context, bidID uuid.UUID) (*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) GetLatestActiveByQuoteID(ctx context.Context, quoteID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
 			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
 			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
-		FROM job_workflow_instances
-		WHERE bid_id = $1
+		FROM gig_workflow_instances
+		WHERE quote_id = $1
 		  AND state NOT IN ('completed', 'cancelled_by_poster', 'cancelled_by_worker', 'superseded')
 		ORDER BY created_at DESC
 		LIMIT 1
 	`
-	out := &models.JobWorkflowInstance{}
-	if err := r.db.GetContext(ctx, out, q, bidID); err != nil {
+	out := &models.GigWorkflowInstance{}
+	if err := r.db.GetContext(ctx, out, q, quoteID); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("get workflow by bid id: %w", err)
+		return nil, fmt.Errorf("get workflow by quote id: %w", err)
 	}
 	return out, nil
 }
 
-func (r *WorkflowRepository) GetActiveHiredByJobID(ctx context.Context, jobID uuid.UUID) (*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) GetActiveHiredByGigID(ctx context.Context, gigID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
 			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
 			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
-		FROM job_workflow_instances
-	WHERE job_id = $1
+		FROM gig_workflow_instances
+	WHERE gig_id = $1
 		  AND state IN (
 			'awaiting_worker_start',
 			'awaiting_start_approval',
@@ -154,63 +154,63 @@ func (r *WorkflowRepository) GetActiveHiredByJobID(ctx context.Context, jobID uu
 		ORDER BY created_at DESC
 		LIMIT 1
 	`
-	out := &models.JobWorkflowInstance{}
-	if err := r.db.GetContext(ctx, out, q, jobID); err != nil {
+	out := &models.GigWorkflowInstance{}
+	if err := r.db.GetContext(ctx, out, q, gigID); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("get active hired workflow by job id: %w", err)
+		return nil, fmt.Errorf("get active hired workflow by gig id: %w", err)
 	}
 	return out, nil
 }
 
-func (r *WorkflowRepository) ListActiveByConversation(ctx context.Context, conversationID uuid.UUID) ([]*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) ListActiveByConversation(ctx context.Context, conversationID uuid.UUID) ([]*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
 			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
 			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
-		FROM job_workflow_instances
+		FROM gig_workflow_instances
 		WHERE conversation_id = $1
 		  AND state NOT IN ('completed', 'cancelled_by_poster', 'cancelled_by_worker', 'superseded')
 		ORDER BY updated_at DESC, created_at DESC
 	`
-	var out []*models.JobWorkflowInstance
+	var out []*models.GigWorkflowInstance
 	if err := r.db.SelectContext(ctx, &out, q, conversationID); err != nil {
 		return nil, fmt.Errorf("list workflows by conversation: %w", err)
 	}
 	return out, nil
 }
 
-func (r *WorkflowRepository) ListActiveByJobID(ctx context.Context, jobID uuid.UUID) ([]*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) ListActiveByGigID(ctx context.Context, gigID uuid.UUID) ([]*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
 			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
 			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
-		FROM job_workflow_instances
-		WHERE job_id = $1
+		FROM gig_workflow_instances
+		WHERE gig_id = $1
 		  AND state NOT IN ('completed', 'cancelled_by_poster', 'cancelled_by_worker', 'superseded')
 		ORDER BY updated_at DESC, created_at DESC
 	`
-	var out []*models.JobWorkflowInstance
-	if err := r.db.SelectContext(ctx, &out, q, jobID); err != nil {
-		return nil, fmt.Errorf("list workflows by job: %w", err)
+	var out []*models.GigWorkflowInstance
+	if err := r.db.SelectContext(ctx, &out, q, gigID); err != nil {
+		return nil, fmt.Errorf("list workflows by gig: %w", err)
 	}
 	return out, nil
 }
 
-func (r *WorkflowRepository) UpdateState(ctx context.Context, id uuid.UUID, expectedVersion int64, next *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) UpdateState(ctx context.Context, id uuid.UUID, expectedVersion int64, next *models.GigWorkflowInstance) (*models.GigWorkflowInstance, error) {
 	return r.updateState(ctx, r.db, id, expectedVersion, next)
 }
 
-func (r *WorkflowRepository) UpdateStateTx(ctx context.Context, tx *sqlx.Tx, id uuid.UUID, expectedVersion int64, next *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) UpdateStateTx(ctx context.Context, tx *sqlx.Tx, id uuid.UUID, expectedVersion int64, next *models.GigWorkflowInstance) (*models.GigWorkflowInstance, error) {
 	return r.updateState(ctx, tx, id, expectedVersion, next)
 }
 
-func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, id uuid.UUID, expectedVersion int64, next *models.JobWorkflowInstance) (*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, id uuid.UUID, expectedVersion int64, next *models.GigWorkflowInstance) (*models.GigWorkflowInstance, error) {
 	const q = `
-		UPDATE job_workflow_instances
+		UPDATE gig_workflow_instances
 		SET state = $2,
 		    version = version + 1,
 		    completion_summary = $3,
@@ -224,12 +224,12 @@ func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, i
 		    cancellation_reason = $11,
 		    updated_at = NOW()
 		WHERE id = $1 AND version = $12
-		RETURNING id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+		RETURNING id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
 			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
 			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 	`
-	out := &models.JobWorkflowInstance{}
+	out := &models.GigWorkflowInstance{}
 	if err := exec.QueryRowxContext(
 		ctx,
 		q,
@@ -254,39 +254,39 @@ func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, i
 	return out, nil
 }
 
-func (r *WorkflowRepository) SupersedeOtherAcceptedByJob(ctx context.Context, jobID, keepID uuid.UUID) error {
-	_, err := r.SupersedeOtherAcceptedByJobTx(ctx, nil, jobID, keepID)
+func (r *WorkflowRepository) SupersedeOtherAcceptedByGig(ctx context.Context, gigID, keepID uuid.UUID) error {
+	_, err := r.SupersedeOtherAcceptedByGigTx(ctx, nil, gigID, keepID)
 	return err
 }
 
-func (r *WorkflowRepository) SupersedeOtherAcceptedByJobTx(ctx context.Context, tx *sqlx.Tx, jobID, keepID uuid.UUID) ([]*models.JobWorkflowInstance, error) {
+func (r *WorkflowRepository) SupersedeOtherAcceptedByGigTx(ctx context.Context, tx *sqlx.Tx, gigID, keepID uuid.UUID) ([]*models.GigWorkflowInstance, error) {
 	exec := dbExecutor(r.db)
 	if tx != nil {
 		exec = tx
 	}
 	const q = `
-		UPDATE job_workflow_instances
+		UPDATE gig_workflow_instances
 		SET state = 'superseded',
 		    version = version + 1,
 		    cancelled_at = NOW(),
 		    updated_at = NOW()
-		WHERE job_id = $1
+		WHERE gig_id = $1
 		  AND id <> $2
 		  AND state = 'awaiting_hire'
-		RETURNING id, job_id, bid_id, conversation_id, poster_id, worker_id, state, version,
+		RETURNING id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
 			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
 			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 	`
-	var out []*models.JobWorkflowInstance
-	if err := exec.SelectContext(ctx, &out, q, jobID, keepID); err != nil {
+	var out []*models.GigWorkflowInstance
+	if err := exec.SelectContext(ctx, &out, q, gigID, keepID); err != nil {
 		return nil, fmt.Errorf("supersede other accepted workflows: %w", err)
 	}
 	return out, nil
 }
 
-func (r *WorkflowRepository) ActiveByConversationAndViewer(conversationID uuid.UUID, viewerID uuid.UUID, workflows []*models.JobWorkflowInstance) []*models.JobWorkflowInstance {
-	out := make([]*models.JobWorkflowInstance, 0, len(workflows))
+func (r *WorkflowRepository) ActiveByConversationAndViewer(conversationID uuid.UUID, viewerID uuid.UUID, workflows []*models.GigWorkflowInstance) []*models.GigWorkflowInstance {
+	out := make([]*models.GigWorkflowInstance, 0, len(workflows))
 	viewer := strings.TrimSpace(viewerID.String())
 	for _, wf := range workflows {
 		if wf == nil || wf.ConversationID != conversationID {

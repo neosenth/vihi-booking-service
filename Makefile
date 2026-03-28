@@ -1,9 +1,9 @@
 # Variables
-BINARY_NAME=job-service
+BINARY_NAME=gig-service
 MAIN_PATH=cmd/server/main.go
 SDK_MODULE=git.xsenth.com/neosenth/vihi-gen-go
 MIGRATIONS_PATH=migrations
-DATABASE_URL?=postgres://vihi:vihi123@localhost:5432/vihi_job_db?sslmode=disable
+DATABASE_URL?=postgres://vihi:vihi123@localhost:5432/vihi_gig_db?sslmode=disable
 
 .PHONY: all build run update-sdk tidy clean help test test-cover \
         migrate-up migrate-down migrate-status migrate-create migrate-force migrate-version \
@@ -170,7 +170,7 @@ help: ## Show this help message
 	@grep -E '^docker-[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}'
 	@echo ""
 	@echo "Environment Variables:"
-	@echo "  \033[33mDATABASE_URL\033[0m       Database connection string (default: postgres://vihi:vihi123@localhost:5432/vihi_job_db?sslmode=disable)"
+	@echo "  \033[33mDATABASE_URL\033[0m       Database connection string (default: postgres://vihi:vihi123@localhost:5432/vihi_gig_db?sslmode=disable)"
 	@echo ""
 	@echo "Examples:"
 	@echo "  make build                         # Build the binary"

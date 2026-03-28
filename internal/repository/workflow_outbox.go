@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
@@ -19,15 +19,15 @@ func NewWorkflowEventRepository(db *sqlx.DB) *WorkflowEventRepository {
 	return &WorkflowEventRepository{db: db}
 }
 
-func (r *WorkflowEventRepository) Create(ctx context.Context, event *models.JobWorkflowEvent) (*models.JobWorkflowEvent, error) {
+func (r *WorkflowEventRepository) Create(ctx context.Context, event *models.GigWorkflowEvent) (*models.GigWorkflowEvent, error) {
 	return r.create(ctx, r.db, event)
 }
 
-func (r *WorkflowEventRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, event *models.JobWorkflowEvent) (*models.JobWorkflowEvent, error) {
+func (r *WorkflowEventRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, event *models.GigWorkflowEvent) (*models.GigWorkflowEvent, error) {
 	return r.create(ctx, tx, event)
 }
 
-func (r *WorkflowEventRepository) create(ctx context.Context, exec dbExecutor, event *models.JobWorkflowEvent) (*models.JobWorkflowEvent, error) {
+func (r *WorkflowEventRepository) create(ctx context.Context, exec dbExecutor, event *models.GigWorkflowEvent) (*models.GigWorkflowEvent, error) {
 	if event == nil {
 		return nil, fmt.Errorf("workflow event is required")
 	}
@@ -38,24 +38,24 @@ func (r *WorkflowEventRepository) create(ctx context.Context, exec dbExecutor, e
 		event.Payload = models.JSONB("{}")
 	}
 	const q = `
-		INSERT INTO job_workflow_events (
-			id, workflow_instance_id, job_id, bid_id, conversation_id, event_type,
+		INSERT INTO gig_workflow_events (
+			id, workflow_instance_id, gig_id, quote_id, conversation_id, event_type,
 			workflow_version, workflow_state, actor_id, payload
 		) VALUES (
 			$1, $2, $3, $4, $5, $6,
 			$7, $8, $9, $10
 		)
-		RETURNING id, workflow_instance_id, job_id, bid_id, conversation_id, event_type,
+		RETURNING id, workflow_instance_id, gig_id, quote_id, conversation_id, event_type,
 			workflow_version, workflow_state, actor_id, payload, created_at
 	`
-	out := &models.JobWorkflowEvent{}
+	out := &models.GigWorkflowEvent{}
 	if err := exec.QueryRowxContext(
 		ctx,
 		q,
 		event.ID,
 		event.WorkflowInstanceID,
-		event.JobID,
-		event.BidID,
+		event.GigID,
+		event.QuoteID,
 		event.ConversationID,
 		event.EventType,
 		event.WorkflowVersion,
@@ -70,13 +70,13 @@ func (r *WorkflowEventRepository) create(ctx context.Context, exec dbExecutor, e
 
 func (r *WorkflowEventRepository) ListByFilter(
 	ctx context.Context,
-	workflowID, jobID, conversationID uuid.UUID,
+	workflowID, gigID, conversationID uuid.UUID,
 	from, to time.Time,
-) ([]*models.JobWorkflowEvent, error) {
+) ([]*models.GigWorkflowEvent, error) {
 	query := `
-		SELECT id, workflow_instance_id, job_id, bid_id, conversation_id, event_type,
+		SELECT id, workflow_instance_id, gig_id, quote_id, conversation_id, event_type,
 			workflow_version, workflow_state, actor_id, payload, created_at
-		FROM job_workflow_events
+		FROM gig_workflow_events
 		WHERE 1 = 1
 	`
 	args := make([]interface{}, 0, 5)
@@ -84,9 +84,9 @@ func (r *WorkflowEventRepository) ListByFilter(
 		args = append(args, workflowID)
 		query += fmt.Sprintf(" AND workflow_instance_id = $%d", len(args))
 	}
-	if jobID != uuid.Nil {
-		args = append(args, jobID)
-		query += fmt.Sprintf(" AND job_id = $%d", len(args))
+	if gigID != uuid.Nil {
+		args = append(args, gigID)
+		query += fmt.Sprintf(" AND gig_id = $%d", len(args))
 	}
 	if conversationID != uuid.Nil {
 		args = append(args, conversationID)
@@ -101,7 +101,7 @@ func (r *WorkflowEventRepository) ListByFilter(
 		query += fmt.Sprintf(" AND created_at <= $%d", len(args))
 	}
 	query += " ORDER BY created_at ASC"
-	var out []*models.JobWorkflowEvent
+	var out []*models.GigWorkflowEvent
 	if err := r.db.SelectContext(ctx, &out, query, args...); err != nil {
 		return nil, fmt.Errorf("list workflow events: %w", err)
 	}
@@ -116,15 +116,15 @@ func NewWorkflowOutboxRepository(db *sqlx.DB) *WorkflowOutboxRepository {
 	return &WorkflowOutboxRepository{db: db}
 }
 
-func (r *WorkflowOutboxRepository) Enqueue(ctx context.Context, event *models.JobOutboxEvent) (*models.JobOutboxEvent, error) {
+func (r *WorkflowOutboxRepository) Enqueue(ctx context.Context, event *models.GigOutboxEvent) (*models.GigOutboxEvent, error) {
 	return r.enqueue(ctx, r.db, event)
 }
 
-func (r *WorkflowOutboxRepository) EnqueueTx(ctx context.Context, tx *sqlx.Tx, event *models.JobOutboxEvent) (*models.JobOutboxEvent, error) {
+func (r *WorkflowOutboxRepository) EnqueueTx(ctx context.Context, tx *sqlx.Tx, event *models.GigOutboxEvent) (*models.GigOutboxEvent, error) {
 	return r.enqueue(ctx, tx, event)
 }
 
-func (r *WorkflowOutboxRepository) enqueue(ctx context.Context, exec dbExecutor, event *models.JobOutboxEvent) (*models.JobOutboxEvent, error) {
+func (r *WorkflowOutboxRepository) enqueue(ctx context.Context, exec dbExecutor, event *models.GigOutboxEvent) (*models.GigOutboxEvent, error) {
 	if event == nil {
 		return nil, fmt.Errorf("outbox event is required")
 	}
@@ -141,7 +141,7 @@ func (r *WorkflowOutboxRepository) enqueue(ctx context.Context, exec dbExecutor,
 		event.AvailableAt = time.Now().UTC()
 	}
 	const q = `
-		INSERT INTO job_outbox_events (
+		INSERT INTO gig_outbox_events (
 			id, workflow_event_id, destination, operation, idempotency_key, payload,
 			status, attempt_count, available_at, lease_owner, lease_expires_at, last_error
 		) VALUES (
@@ -156,7 +156,7 @@ func (r *WorkflowOutboxRepository) enqueue(ctx context.Context, exec dbExecutor,
 			status, attempt_count, available_at, lease_owner, lease_expires_at, last_error,
 			created_at, updated_at, dispatched_at
 	`
-	out := &models.JobOutboxEvent{}
+	out := &models.GigOutboxEvent{}
 	if err := exec.QueryRowxContext(
 		ctx,
 		q,
@@ -178,7 +178,7 @@ func (r *WorkflowOutboxRepository) enqueue(ctx context.Context, exec dbExecutor,
 	return out, nil
 }
 
-func (r *WorkflowOutboxRepository) LeasePending(ctx context.Context, workerID string, batchSize int, leaseFor time.Duration) ([]*models.JobOutboxEvent, error) {
+func (r *WorkflowOutboxRepository) LeasePending(ctx context.Context, workerID string, batchSize int, leaseFor time.Duration) ([]*models.GigOutboxEvent, error) {
 	if batchSize <= 0 {
 		batchSize = 50
 	}
@@ -196,7 +196,7 @@ func (r *WorkflowOutboxRepository) LeasePending(ctx context.Context, workerID st
 	const q = `
 		WITH claimable AS (
 			SELECT id
-			FROM job_outbox_events
+			FROM gig_outbox_events
 			WHERE (
 				status = 'pending' AND available_at <= $1
 			) OR (
@@ -206,7 +206,7 @@ func (r *WorkflowOutboxRepository) LeasePending(ctx context.Context, workerID st
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
-		UPDATE job_outbox_events o
+		UPDATE gig_outbox_events o
 		SET status = 'leased',
 			attempt_count = o.attempt_count + 1,
 			lease_owner = $3,
@@ -219,7 +219,7 @@ func (r *WorkflowOutboxRepository) LeasePending(ctx context.Context, workerID st
 			o.status, o.attempt_count, o.available_at, o.lease_owner, o.lease_expires_at,
 			o.last_error, o.created_at, o.updated_at, o.dispatched_at
 	`
-	var out []*models.JobOutboxEvent
+	var out []*models.GigOutboxEvent
 	if err := tx.SelectContext(ctx, &out, q, now, batchSize, workerID, leaseUntil); err != nil {
 		return nil, fmt.Errorf("lease outbox events: %w", err)
 	}
@@ -231,7 +231,7 @@ func (r *WorkflowOutboxRepository) LeasePending(ctx context.Context, workerID st
 
 func (r *WorkflowOutboxRepository) MarkDispatched(ctx context.Context, id uuid.UUID) error {
 	_, err := r.db.ExecContext(ctx, `
-		UPDATE job_outbox_events
+		UPDATE gig_outbox_events
 		SET status = $2,
 			dispatched_at = NOW(),
 			lease_owner = NULL,
@@ -254,7 +254,7 @@ func (r *WorkflowOutboxRepository) MarkRetry(ctx context.Context, id uuid.UUID, 
 		dispatchedAt = sql.NullTime{}
 	}
 	_, err := r.db.ExecContext(ctx, `
-		UPDATE job_outbox_events
+		UPDATE gig_outbox_events
 		SET status = $2,
 			available_at = $3,
 			lease_owner = NULL,
@@ -272,11 +272,11 @@ func (r *WorkflowOutboxRepository) MarkRetry(ctx context.Context, id uuid.UUID, 
 
 func (r *WorkflowOutboxRepository) RequeueDeadLetters(
 	ctx context.Context,
-	workflowID, jobID, conversationID uuid.UUID,
+	workflowID, gigID, conversationID uuid.UUID,
 	from, to time.Time,
 ) (int64, error) {
 	query := `
-		UPDATE job_outbox_events o
+		UPDATE gig_outbox_events o
 		SET status = 'pending',
 			attempt_count = 0,
 			available_at = NOW(),
@@ -284,7 +284,7 @@ func (r *WorkflowOutboxRepository) RequeueDeadLetters(
 			lease_expires_at = NULL,
 			last_error = NULL,
 			updated_at = NOW()
-		FROM job_workflow_events e
+		FROM gig_workflow_events e
 		WHERE o.workflow_event_id = e.id
 		  AND o.status = 'dead_letter'
 	`
@@ -293,9 +293,9 @@ func (r *WorkflowOutboxRepository) RequeueDeadLetters(
 		args = append(args, workflowID)
 		query += fmt.Sprintf(" AND e.workflow_instance_id = $%d", len(args))
 	}
-	if jobID != uuid.Nil {
-		args = append(args, jobID)
-		query += fmt.Sprintf(" AND e.job_id = $%d", len(args))
+	if gigID != uuid.Nil {
+		args = append(args, gigID)
+		query += fmt.Sprintf(" AND e.gig_id = $%d", len(args))
 	}
 	if conversationID != uuid.Nil {
 		args = append(args, conversationID)
@@ -318,11 +318,11 @@ func (r *WorkflowOutboxRepository) RequeueDeadLetters(
 
 func (r *WorkflowOutboxRepository) ReplayByFilter(
 	ctx context.Context,
-	workflowID, jobID, conversationID uuid.UUID,
+	workflowID, gigID, conversationID uuid.UUID,
 	from, to time.Time,
 ) (int64, error) {
 	query := `
-		UPDATE job_outbox_events o
+		UPDATE gig_outbox_events o
 		SET status = 'pending',
 			attempt_count = 0,
 			available_at = NOW(),
@@ -331,7 +331,7 @@ func (r *WorkflowOutboxRepository) ReplayByFilter(
 			last_error = NULL,
 			dispatched_at = NULL,
 			updated_at = NOW()
-		FROM job_workflow_events e
+		FROM gig_workflow_events e
 		WHERE o.workflow_event_id = e.id
 	`
 	args := make([]interface{}, 0, 5)
@@ -339,9 +339,9 @@ func (r *WorkflowOutboxRepository) ReplayByFilter(
 		args = append(args, workflowID)
 		query += fmt.Sprintf(" AND e.workflow_instance_id = $%d", len(args))
 	}
-	if jobID != uuid.Nil {
-		args = append(args, jobID)
-		query += fmt.Sprintf(" AND e.job_id = $%d", len(args))
+	if gigID != uuid.Nil {
+		args = append(args, gigID)
+		query += fmt.Sprintf(" AND e.gig_id = $%d", len(args))
 	}
 	if conversationID != uuid.Nil {
 		args = append(args, conversationID)
@@ -365,7 +365,7 @@ func (r *WorkflowOutboxRepository) ReplayByFilter(
 func (r *WorkflowOutboxRepository) Stats(ctx context.Context) (pending int64, dead int64, oldestPending sql.NullTime, err error) {
 	if err = r.db.GetContext(ctx, &pending, `
 		SELECT COUNT(*)
-		FROM job_outbox_events
+		FROM gig_outbox_events
 		WHERE status = 'pending' AND available_at <= NOW()
 	`); err != nil {
 		err = fmt.Errorf("count pending outbox events: %w", err)
@@ -373,7 +373,7 @@ func (r *WorkflowOutboxRepository) Stats(ctx context.Context) (pending int64, de
 	}
 	if err = r.db.GetContext(ctx, &dead, `
 		SELECT COUNT(*)
-		FROM job_outbox_events
+		FROM gig_outbox_events
 		WHERE status = 'dead_letter'
 	`); err != nil {
 		err = fmt.Errorf("count dead-letter outbox events: %w", err)
@@ -381,7 +381,7 @@ func (r *WorkflowOutboxRepository) Stats(ctx context.Context) (pending int64, de
 	}
 	if err = r.db.GetContext(ctx, &oldestPending, `
 		SELECT MIN(created_at)
-		FROM job_outbox_events
+		FROM gig_outbox_events
 		WHERE status = 'pending'
 	`); err != nil {
 		err = fmt.Errorf("oldest pending outbox event: %w", err)

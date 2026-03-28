@@ -7,35 +7,35 @@ import (
 	"strconv"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
-	"git.xsenth.com/neosenth/vihi-job-service/pkg/errutil"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/pkg/errutil"
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 )
 
 const reservationConsumedTTL = 24 * time.Hour
 
-func (s *JobService) GetMyJobPostingQuota(ctx context.Context, userID uuid.UUID) (*models.JobPostingQuota, error) {
-	return s.computeJobPostingQuota(ctx, userID)
+func (s *GigService) GetMyGigPostingQuota(ctx context.Context, userID uuid.UUID) (*models.GigPostingQuota, error) {
+	return s.computeGigPostingQuota(ctx, userID)
 }
 
-func (s *JobService) ReserveJobPostSlot(ctx context.Context, userID uuid.UUID) (*models.JobPostReservation, *models.JobPostingQuota, bool, error) {
-	quota, err := s.computeJobPostingQuota(ctx, userID)
+func (s *GigService) ReserveGigPostSlot(ctx context.Context, userID uuid.UUID) (*models.GigPostReservation, *models.GigPostingQuota, bool, error) {
+	quota, err := s.computeGigPostingQuota(ctx, userID)
 	if err != nil {
 		return nil, nil, false, err
 	}
 	if quota.Remaining <= 0 {
-		s.trackJobReservationMetric(ctx, "quota_denied")
+		s.trackGigReservationMetric(ctx, "quota_denied")
 		return nil, quota, false, nil
 	}
 
 	reservationID := uuid.NewString()
 	now := time.Now().UTC()
-	expiresAt := now.Add(s.cfg.Job.JobPostReservationTTL)
-	reservationKey := s.jobReservationKey(reservationID)
-	userSetKey := s.jobReservationUserSetKey(userID)
+	expiresAt := now.Add(s.cfg.Gig.GigPostReservationTTL)
+	reservationKey := s.gigReservationKey(reservationID)
+	userSetKey := s.gigReservationUserSetKey(userID)
 
-	if ok, setErr := s.redisClient.SetNX(ctx, reservationKey, userID.String(), s.cfg.Job.JobPostReservationTTL).Result(); setErr != nil {
+	if ok, setErr := s.redisClient.SetNX(ctx, reservationKey, userID.String(), s.cfg.Gig.GigPostReservationTTL).Result(); setErr != nil {
 		return nil, nil, false, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("reserve slot: %v", setErr))
 	} else if !ok {
 		return nil, nil, false, errutil.WrapError(errutil.ErrInternal, "reserve slot id collision")
@@ -52,21 +52,21 @@ func (s *JobService) ReserveJobPostSlot(ctx context.Context, userID uuid.UUID) (
 
 	quota.ActiveReservations++
 	quota.Remaining = maxInt(0, quota.DailyLimit-quota.UsedToday-quota.ActiveReservations)
-	s.trackJobReservationMetric(ctx, "created")
-	log.Printf("[JobReservation] created reservation=%s user=%s expires_at=%d", reservationID, userID, expiresAt.Unix())
+	s.trackGigReservationMetric(ctx, "created")
+	log.Printf("[GigReservation] created reservation=%s user=%s expires_at=%d", reservationID, userID, expiresAt.Unix())
 
-	return &models.JobPostReservation{
+	return &models.GigPostReservation{
 		ID:        reservationID,
 		UserID:    userID.String(),
 		ExpiresAt: expiresAt,
 	}, quota, true, nil
 }
 
-func (s *JobService) ReleaseJobPostSlot(ctx context.Context, userID uuid.UUID, reservationID string) (bool, error) {
+func (s *GigService) ReleaseGigPostSlot(ctx context.Context, userID uuid.UUID, reservationID string) (bool, error) {
 	if reservationID == "" {
 		return false, errutil.ErrInvalidInput
 	}
-	ownerID, err := s.redisClient.Get(ctx, s.jobReservationKey(reservationID)).Result()
+	ownerID, err := s.redisClient.Get(ctx, s.gigReservationKey(reservationID)).Result()
 	if err == redis.Nil {
 		return false, nil
 	}
@@ -78,22 +78,22 @@ func (s *JobService) ReleaseJobPostSlot(ctx context.Context, userID uuid.UUID, r
 	}
 
 	pipe := s.redisClient.TxPipeline()
-	pipe.Del(ctx, s.jobReservationKey(reservationID))
-	pipe.SRem(ctx, s.jobReservationUserSetKey(userID), reservationID)
+	pipe.Del(ctx, s.gigReservationKey(reservationID))
+	pipe.SRem(ctx, s.gigReservationUserSetKey(userID), reservationID)
 	if _, execErr := pipe.Exec(ctx); execErr != nil {
 		return false, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("release slot write: %v", execErr))
 	}
-	s.trackJobReservationMetric(ctx, "released")
-	log.Printf("[JobReservation] released reservation=%s user=%s", reservationID, userID)
+	s.trackGigReservationMetric(ctx, "released")
+	log.Printf("[GigReservation] released reservation=%s user=%s", reservationID, userID)
 	return true, nil
 }
 
-func (s *JobService) ValidateJobPostReservation(ctx context.Context, reservationID string) (*models.JobPostReservation, bool, error) {
+func (s *GigService) ValidateGigPostReservation(ctx context.Context, reservationID string) (*models.GigPostReservation, bool, error) {
 	if reservationID == "" {
 		return nil, false, nil
 	}
 
-	userID, err := s.redisClient.Get(ctx, s.jobReservationKey(reservationID)).Result()
+	userID, err := s.redisClient.Get(ctx, s.gigReservationKey(reservationID)).Result()
 	if err == redis.Nil {
 		return nil, false, nil
 	}
@@ -101,7 +101,7 @@ func (s *JobService) ValidateJobPostReservation(ctx context.Context, reservation
 		return nil, false, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("validate reservation read: %v", err))
 	}
 
-	ttl, ttlErr := s.redisClient.TTL(ctx, s.jobReservationKey(reservationID)).Result()
+	ttl, ttlErr := s.redisClient.TTL(ctx, s.gigReservationKey(reservationID)).Result()
 	if ttlErr != nil {
 		return nil, false, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("validate reservation ttl: %v", ttlErr))
 	}
@@ -109,20 +109,20 @@ func (s *JobService) ValidateJobPostReservation(ctx context.Context, reservation
 		return nil, false, nil
 	}
 
-	return &models.JobPostReservation{
+	return &models.GigPostReservation{
 		ID:        reservationID,
 		UserID:    userID,
 		ExpiresAt: time.Now().UTC().Add(ttl),
 	}, true, nil
 }
 
-func (s *JobService) consumeJobPostReservation(ctx context.Context, userID uuid.UUID, reservationID string) error {
+func (s *GigService) consumeGigPostReservation(ctx context.Context, userID uuid.UUID, reservationID string) error {
 	if reservationID == "" {
 		return nil
 	}
-	reservationKey := s.jobReservationKey(reservationID)
-	consumedKey := s.jobReservationConsumedKey(reservationID)
-	userSetKey := s.jobReservationUserSetKey(userID)
+	reservationKey := s.gigReservationKey(reservationID)
+	consumedKey := s.gigReservationConsumedKey(reservationID)
+	userSetKey := s.gigReservationUserSetKey(userID)
 
 	script := redis.NewScript(`
 local reservation_key = KEYS[1]
@@ -169,47 +169,47 @@ return {1, owner}
 	}
 	switch status {
 	case 1:
-		s.trackJobReservationMetric(ctx, "consumed")
-		log.Printf("[JobReservation] consumed reservation=%s user=%s", reservationID, userID)
+		s.trackGigReservationMetric(ctx, "consumed")
+		log.Printf("[GigReservation] consumed reservation=%s user=%s", reservationID, userID)
 		return nil
 	case 0:
-		s.trackJobReservationMetric(ctx, "consume_invalid")
+		s.trackGigReservationMetric(ctx, "consume_invalid")
 		return errutil.ErrInvalidReservation
 	case 2:
-		s.trackJobReservationMetric(ctx, "consume_forbidden")
+		s.trackGigReservationMetric(ctx, "consume_forbidden")
 		return errutil.ErrForbidden
 	case 3:
-		s.trackJobReservationMetric(ctx, "consume_duplicate")
+		s.trackGigReservationMetric(ctx, "consume_duplicate")
 		return errutil.ErrInvalidReservation
 	default:
 		return errutil.WrapError(errutil.ErrInternal, "consume reservation unknown status")
 	}
 }
 
-func (s *JobService) restoreJobPostReservation(ctx context.Context, userID uuid.UUID, reservationID string) {
+func (s *GigService) restoreGigPostReservation(ctx context.Context, userID uuid.UUID, reservationID string) {
 	if reservationID == "" || s.redisClient == nil {
 		return
 	}
-	reservationKey := s.jobReservationKey(reservationID)
-	consumedKey := s.jobReservationConsumedKey(reservationID)
-	userSetKey := s.jobReservationUserSetKey(userID)
+	reservationKey := s.gigReservationKey(reservationID)
+	consumedKey := s.gigReservationConsumedKey(reservationID)
+	userSetKey := s.gigReservationUserSetKey(userID)
 
 	pipe := s.redisClient.TxPipeline()
-	pipe.Set(ctx, reservationKey, userID.String(), s.cfg.Job.JobPostReservationTTL)
+	pipe.Set(ctx, reservationKey, userID.String(), s.cfg.Gig.GigPostReservationTTL)
 	pipe.SAdd(ctx, userSetKey, reservationID)
 	pipe.Del(ctx, consumedKey)
 	if _, err := pipe.Exec(ctx); err != nil {
-		log.Printf("[JobReservation] restore failed reservation=%s user=%s err=%v", reservationID, userID, err)
+		log.Printf("[GigReservation] restore failed reservation=%s user=%s err=%v", reservationID, userID, err)
 		return
 	}
-	log.Printf("[JobReservation] restored reservation=%s user=%s after create rollback", reservationID, userID)
+	log.Printf("[GigReservation] restored reservation=%s user=%s after create rollback", reservationID, userID)
 }
 
-func (s *JobService) computeJobPostingQuota(ctx context.Context, userID uuid.UUID) (*models.JobPostingQuota, error) {
+func (s *GigService) computeGigPostingQuota(ctx context.Context, userID uuid.UUID) (*models.GigPostingQuota, error) {
 	todayUTC := time.Now().UTC().Truncate(24 * time.Hour)
-	postedToday, err := s.jobRepo.CountPostedByPosterSince(ctx, userID, todayUTC)
+	postedToday, err := s.gigRepo.CountPostedByPosterSince(ctx, userID, todayUTC)
 	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("count jobs posted today: %v", err))
+		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("count gigs posted today: %v", err))
 	}
 	activeReservations, cleanupErr := s.countActiveReservations(ctx, userID)
 	if cleanupErr != nil {
@@ -217,9 +217,9 @@ func (s *JobService) computeJobPostingQuota(ctx context.Context, userID uuid.UUI
 	}
 
 	usedToday := int(postedToday)
-	remaining := maxInt(0, s.cfg.Job.MaxJobsPerDay-usedToday-activeReservations)
-	return &models.JobPostingQuota{
-		DailyLimit:         s.cfg.Job.MaxJobsPerDay,
+	remaining := maxInt(0, s.cfg.Gig.MaxGigsPerDay-usedToday-activeReservations)
+	return &models.GigPostingQuota{
+		DailyLimit:         s.cfg.Gig.MaxGigsPerDay,
 		UsedToday:          usedToday,
 		ActiveReservations: activeReservations,
 		Remaining:          remaining,
@@ -227,8 +227,8 @@ func (s *JobService) computeJobPostingQuota(ctx context.Context, userID uuid.UUI
 	}, nil
 }
 
-func (s *JobService) countActiveReservations(ctx context.Context, userID uuid.UUID) (int, error) {
-	setKey := s.jobReservationUserSetKey(userID)
+func (s *GigService) countActiveReservations(ctx context.Context, userID uuid.UUID) (int, error) {
+	setKey := s.gigReservationUserSetKey(userID)
 	ids, err := s.redisClient.SMembers(ctx, setKey).Result()
 	if err != nil {
 		return 0, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("list active reservations: %v", err))
@@ -240,7 +240,7 @@ func (s *JobService) countActiveReservations(ctx context.Context, userID uuid.UU
 	pipe := s.redisClient.Pipeline()
 	existsCmds := make([]*redis.IntCmd, 0, len(ids))
 	for _, reservationID := range ids {
-		existsCmds = append(existsCmds, pipe.Exists(ctx, s.jobReservationKey(reservationID)))
+		existsCmds = append(existsCmds, pipe.Exists(ctx, s.gigReservationKey(reservationID)))
 	}
 	if _, execErr := pipe.Exec(ctx); execErr != nil {
 		return 0, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("count active reservations: %v", execErr))
@@ -267,20 +267,20 @@ func (s *JobService) countActiveReservations(ctx context.Context, userID uuid.UU
 	return activeCount, nil
 }
 
-func (s *JobService) jobReservationKey(reservationID string) string {
-	return fmt.Sprintf("%s:job_post_reservation:%s", s.cfg.Redis.KeyPrefix, reservationID)
+func (s *GigService) gigReservationKey(reservationID string) string {
+	return fmt.Sprintf("%s:gig_post_reservation:%s", s.cfg.Redis.KeyPrefix, reservationID)
 }
 
-func (s *JobService) jobReservationConsumedKey(reservationID string) string {
-	return fmt.Sprintf("%s:job_post_reservation_consumed:%s", s.cfg.Redis.KeyPrefix, reservationID)
+func (s *GigService) gigReservationConsumedKey(reservationID string) string {
+	return fmt.Sprintf("%s:gig_post_reservation_consumed:%s", s.cfg.Redis.KeyPrefix, reservationID)
 }
 
-func (s *JobService) jobReservationUserSetKey(userID uuid.UUID) string {
-	return fmt.Sprintf("%s:job_post_reservation_user:%s", s.cfg.Redis.KeyPrefix, userID.String())
+func (s *GigService) gigReservationUserSetKey(userID uuid.UUID) string {
+	return fmt.Sprintf("%s:gig_post_reservation_user:%s", s.cfg.Redis.KeyPrefix, userID.String())
 }
 
-func (s *JobService) trackJobReservationMetric(ctx context.Context, metric string) {
-	key := fmt.Sprintf("%s:metrics:job_post_reservation:%s:%s", s.cfg.Redis.KeyPrefix, metric, time.Now().UTC().Format("2006-01-02"))
+func (s *GigService) trackGigReservationMetric(ctx context.Context, metric string) {
+	key := fmt.Sprintf("%s:metrics:gig_post_reservation:%s:%s", s.cfg.Redis.KeyPrefix, metric, time.Now().UTC().Format("2006-01-02"))
 	pipe := s.redisClient.TxPipeline()
 	pipe.Incr(ctx, key)
 	pipe.Expire(ctx, key, 14*24*time.Hour)

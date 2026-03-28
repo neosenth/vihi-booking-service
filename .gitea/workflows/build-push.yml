@@ -2,8 +2,8 @@ name: Build and Push
 
 env:
   DOCKER_REGISTRY: docker.io
-  DOCKER_IMAGE: neosenth/vihi-job-service
-  DOCKER_CACHE: neosenth/cache:vihi-job-service
+  DOCKER_IMAGE: neosenth/vihi-gig-service
+  DOCKER_CACHE: neosenth/cache:vihi-gig-service
   BUILDX_CACHE_DIR: /cache/buildx/shared
   BUILDX_CACHE_LOCK: /cache/buildx/shared.lock
   BUILDX_CACHE_LOCK_TIMEOUT: "180"
@@ -13,7 +13,7 @@ on:
     tags:
       - 'v*.*.*'
 
-jobs:
+gigs:
   build-and-push:
     runs-on: ubuntu-latest
     outputs:
@@ -31,7 +31,7 @@ jobs:
           echo "branch=$(echo ${GITHUB_REF#refs/*/})" >> $GITHUB_OUTPUT
           echo "sha_short=$(git rev-parse --short HEAD)" >> $GITHUB_OUTPUT
 
-      - name: Set job outputs
+      - name: Set gig outputs
         id: set-outputs
         run: |
           echo "sha_short=${{ steps.conf.outputs.sha_short }}" >> $GITHUB_OUTPUT

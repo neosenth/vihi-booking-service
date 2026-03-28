@@ -8,46 +8,46 @@ import (
 
 	"connectrpc.com/connect"
 	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
-	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
-	"git.xsenth.com/neosenth/vihi-gen-go/job/v1/jobv1connect"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/middleware"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/service"
-	"git.xsenth.com/neosenth/vihi-job-service/pkg/errutil"
+	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
+	"git.xsenth.com/neosenth/vihi-gen-go/gig/v1/gigv1connect"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/middleware"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/service"
+	"git.xsenth.com/neosenth/vihi-gig-service/pkg/errutil"
 	"github.com/google/uuid"
 )
 
 // Service names for gRPC reflection
 const (
-	JobServiceName         = jobv1connect.JobServiceName
-	InternalJobServiceName = jobv1connect.InternalJobServiceName
+	GigServiceName         = gigv1connect.GigServiceName
+	InternalGigServiceName = gigv1connect.InternalGigServiceName
 )
 
 // Handler constructors matching the generated connect handlers
 var (
-	NewJobServiceHandler         = jobv1connect.NewJobServiceHandler
-	NewInternalJobServiceHandler = jobv1connect.NewInternalJobServiceHandler
+	NewGigServiceHandler         = gigv1connect.NewGigServiceHandler
+	NewInternalGigServiceHandler = gigv1connect.NewInternalGigServiceHandler
 )
 
 // ================================================================
-// JobHandler — implements JobServiceHandler
+// GigHandler — implements GigServiceHandler
 // ================================================================
 
-type JobHandler struct {
-	jobService *service.JobService
+type GigHandler struct {
+	gigService *service.GigService
 }
 
-func NewJobHandler(jobService *service.JobService) *JobHandler {
-	return &JobHandler{jobService: jobService}
+func NewGigHandler(gigService *service.GigService) *GigHandler {
+	return &GigHandler{gigService: gigService}
 }
 
-var _ jobv1connect.JobServiceHandler = (*JobHandler)(nil)
+var _ gigv1connect.GigServiceHandler = (*GigHandler)(nil)
 
-// ================== JOB CRUD ==================
+// ================== GIG CRUD ==================
 
-func (h *JobHandler) CreateJob(
+func (h *GigHandler) CreateGig(
 	ctx context.Context,
-	req *connect.Request[jobv1.CreateJobRequest],
-) (*connect.Response[jobv1.CreateJobResponse], error) {
+	req *connect.Request[gigv1.CreateGigRequest],
+) (*connect.Response[gigv1.CreateGigResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -63,11 +63,11 @@ func (h *JobHandler) CreateJob(
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	model := createJobRequestToModel(req.Msg)
-	created, err := h.jobService.CreateJob(ctx, userID, model, req.Msg.ReservationId)
+	model := createGigRequestToModel(req.Msg)
+	created, err := h.gigService.CreateGig(ctx, userID, model, req.Msg.ReservationId)
 	if err != nil {
 		log.Printf(
-			"[JobCreate] request failed user=%s content=%s reservation_present=%t err=%v",
+			"[GigCreate] request failed user=%s content=%s reservation_present=%t err=%v",
 			userID,
 			req.Msg.ContentId,
 			req.Msg.ReservationId != "",
@@ -76,90 +76,90 @@ func (h *JobHandler) CreateJob(
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.CreateJobResponse{
-		Job: jobToProto(created),
+	return connect.NewResponse(&gigv1.CreateGigResponse{
+		Gig: gigToProto(created),
 	}), nil
 }
 
-func (h *JobHandler) GetJob(
+func (h *GigHandler) GetGig(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetJobRequest],
-) (*connect.Response[jobv1.GetJobResponse], error) {
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	req *connect.Request[gigv1.GetGigRequest],
+) (*connect.Response[gigv1.GetGigResponse], error) {
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	job, err := h.jobService.GetJob(ctx, jobID)
+	gig, err := h.gigService.GetGig(ctx, gigID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.GetJobResponse{
-		Job: jobToProto(job),
+	return connect.NewResponse(&gigv1.GetGigResponse{
+		Gig: gigToProto(gig),
 	}), nil
 }
 
-func (h *JobHandler) UpdateJob(
+func (h *GigHandler) UpdateGig(
 	ctx context.Context,
-	req *connect.Request[jobv1.UpdateJobRequest],
-) (*connect.Response[jobv1.UpdateJobResponse], error) {
+	req *connect.Request[gigv1.UpdateGigRequest],
+) (*connect.Response[gigv1.UpdateGigResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	// Get existing job first for partial update merge
-	existing, err := h.jobService.GetJob(ctx, jobID)
+	// Get existing gig first for partial update merge
+	existing, err := h.gigService.GetGig(ctx, gigID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	model := updateJobRequestToModel(req.Msg, existing)
-	model.ID = jobID
+	model := updateGigRequestToModel(req.Msg, existing)
+	model.ID = gigID
 
-	updated, err := h.jobService.UpdateJob(ctx, userID, model)
+	updated, err := h.gigService.UpdateGig(ctx, userID, model)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.UpdateJobResponse{
-		Job: jobToProto(updated),
+	return connect.NewResponse(&gigv1.UpdateGigResponse{
+		Gig: gigToProto(updated),
 	}), nil
 }
 
-func (h *JobHandler) CancelJob(
+func (h *GigHandler) CancelGig(
 	ctx context.Context,
-	req *connect.Request[jobv1.CancelJobRequest],
-) (*connect.Response[jobv1.CancelJobResponse], error) {
+	req *connect.Request[gigv1.CancelGigRequest],
+) (*connect.Response[gigv1.CancelGigResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	if err := h.jobService.CancelJob(ctx, userID, jobID); err != nil {
+	if err := h.gigService.CancelGig(ctx, userID, gigID); err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.CancelJobResponse{
+	return connect.NewResponse(&gigv1.CancelGigResponse{
 		Success: true,
 	}), nil
 }
 
-func (h *JobHandler) ListMyPostedJobs(
+func (h *GigHandler) ListMyPostedGigs(
 	ctx context.Context,
-	req *connect.Request[jobv1.ListMyPostedJobsRequest],
-) (*connect.Response[jobv1.ListMyPostedJobsResponse], error) {
+	req *connect.Request[gigv1.ListMyPostedGigsRequest],
+) (*connect.Response[gigv1.ListMyPostedGigsResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -168,26 +168,26 @@ func (h *JobHandler) ListMyPostedJobs(
 	page, pageSize := extractPagination(req.Msg.Pagination)
 	statusFilter := ""
 	if req.Msg.StatusFilter != nil {
-		statusFilter = jobStatusFromProto(*req.Msg.StatusFilter)
+		statusFilter = gigStatusFromProto(*req.Msg.StatusFilter)
 	}
 
-	jobs, total, err := h.jobService.ListMyPostedJobs(ctx, userID, statusFilter, page, pageSize)
+	gigs, total, err := h.gigService.ListMyPostedGigs(ctx, userID, statusFilter, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.ListMyPostedJobsResponse{
-		Jobs:       jobsToProto(jobs),
+	return connect.NewResponse(&gigv1.ListMyPostedGigsResponse{
+		Gigs:       gigsToProto(gigs),
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
 
-// ================== BIDDING ==================
+// ================== QUOTING ==================
 
-func (h *JobHandler) PlaceBid(
+func (h *GigHandler) PlaceQuote(
 	ctx context.Context,
-	req *connect.Request[jobv1.PlaceBidRequest],
-) (*connect.Response[jobv1.PlaceBidResponse], error) {
+	req *connect.Request[gigv1.PlaceQuoteRequest],
+) (*connect.Response[gigv1.PlaceQuoteResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -196,57 +196,57 @@ func (h *JobHandler) PlaceBid(
 	if req.Msg.Amount <= 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	if _, err := uuid.Parse(req.Msg.JobId); err != nil {
+	if _, err := uuid.Parse(req.Msg.GigId); err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	model := placeBidRequestToModel(req.Msg)
-	bid, quota, err := h.jobService.PlaceBid(ctx, userID, model)
+	model := placeQuoteRequestToModel(req.Msg)
+	quote, quota, err := h.gigService.PlaceQuote(ctx, userID, model)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.PlaceBidResponse{
-		Bid:   bidToProto(bid),
+	return connect.NewResponse(&gigv1.PlaceQuoteResponse{
+		Quote:   quoteToProto(quote),
 		Quota: quotaToProto(quota),
 	}), nil
 }
 
-func (h *JobHandler) WithdrawBid(
+func (h *GigHandler) WithdrawQuote(
 	ctx context.Context,
-	req *connect.Request[jobv1.WithdrawBidRequest],
-) (*connect.Response[jobv1.WithdrawBidResponse], error) {
+	req *connect.Request[gigv1.WithdrawQuoteRequest],
+) (*connect.Response[gigv1.WithdrawQuoteResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	bidID, err := uuid.Parse(req.Msg.BidId)
+	quoteID, err := uuid.Parse(req.Msg.QuoteId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	quota, err := h.jobService.WithdrawBid(ctx, userID, bidID)
+	quota, err := h.gigService.WithdrawQuote(ctx, userID, quoteID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.WithdrawBidResponse{
+	return connect.NewResponse(&gigv1.WithdrawQuoteResponse{
 		Success: true,
 		Quota:   quotaToProto(quota),
 	}), nil
 }
 
-func (h *JobHandler) GetJobBids(
+func (h *GigHandler) GetGigQuotes(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetJobBidsRequest],
-) (*connect.Response[jobv1.GetJobBidsResponse], error) {
+	req *connect.Request[gigv1.GetGigQuotesRequest],
+) (*connect.Response[gigv1.GetGigQuotesResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
@@ -254,24 +254,24 @@ func (h *JobHandler) GetJobBids(
 	page, pageSize := extractPagination(req.Msg.Pagination)
 	statusFilter := ""
 	if req.Msg.StatusFilter != nil {
-		statusFilter = bidStatusFromProto(*req.Msg.StatusFilter)
+		statusFilter = quoteStatusFromProto(*req.Msg.StatusFilter)
 	}
 
-	bids, total, err := h.jobService.GetJobBids(ctx, jobID, statusFilter, page, pageSize)
+	quotes, total, err := h.gigService.GetGigQuotes(ctx, gigID, statusFilter, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.GetJobBidsResponse{
-		Bids:       bidsToProto(bids),
+	return connect.NewResponse(&gigv1.GetGigQuotesResponse{
+		Quotes:       quotesToProto(quotes),
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
 
-func (h *JobHandler) GetMyBids(
+func (h *GigHandler) GetMyQuotes(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetMyBidsRequest],
-) (*connect.Response[jobv1.GetMyBidsResponse], error) {
+	req *connect.Request[gigv1.GetMyQuotesRequest],
+) (*connect.Response[gigv1.GetMyQuotesResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -280,128 +280,128 @@ func (h *JobHandler) GetMyBids(
 	page, pageSize := extractPagination(req.Msg.Pagination)
 	statusFilter := ""
 	if req.Msg.StatusFilter != nil {
-		statusFilter = bidStatusFromProto(*req.Msg.StatusFilter)
+		statusFilter = quoteStatusFromProto(*req.Msg.StatusFilter)
 	}
 
-	bids, total, err := h.jobService.GetMyBids(ctx, userID, statusFilter, page, pageSize)
+	quotes, total, err := h.gigService.GetMyQuotes(ctx, userID, statusFilter, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.GetMyBidsResponse{
-		Bids:       bidsToProto(bids),
+	return connect.NewResponse(&gigv1.GetMyQuotesResponse{
+		Quotes:       quotesToProto(quotes),
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
 
-func (h *JobHandler) AcceptBid(
+func (h *GigHandler) AcceptQuote(
 	ctx context.Context,
-	req *connect.Request[jobv1.AcceptBidRequest],
-) (*connect.Response[jobv1.AcceptBidResponse], error) {
+	req *connect.Request[gigv1.AcceptQuoteRequest],
+) (*connect.Response[gigv1.AcceptQuoteResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	bidID, err := uuid.Parse(req.Msg.BidId)
+	quoteID, err := uuid.Parse(req.Msg.QuoteId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	bid, err := h.jobService.AcceptBid(ctx, userID, bidID)
+	quote, err := h.gigService.AcceptQuote(ctx, userID, quoteID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	resp := &jobv1.AcceptBidResponse{
-		Bid: bidToProto(bid),
+	resp := &gigv1.AcceptQuoteResponse{
+		Quote: quoteToProto(quote),
 	}
-	if bid.ConversationID.Valid {
-		resp.ConversationId = bid.ConversationID.UUID.String()
+	if quote.ConversationID.Valid {
+		resp.ConversationId = quote.ConversationID.UUID.String()
 	}
 
 	return connect.NewResponse(resp), nil
 }
 
-func (h *JobHandler) RejectBid(
+func (h *GigHandler) RejectQuote(
 	ctx context.Context,
-	req *connect.Request[jobv1.RejectBidRequest],
-) (*connect.Response[jobv1.RejectBidResponse], error) {
+	req *connect.Request[gigv1.RejectQuoteRequest],
+) (*connect.Response[gigv1.RejectQuoteResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	bidID, err := uuid.Parse(req.Msg.BidId)
+	quoteID, err := uuid.Parse(req.Msg.QuoteId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	if err := h.jobService.RejectBid(ctx, userID, bidID); err != nil {
+	if err := h.gigService.RejectQuote(ctx, userID, quoteID); err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.RejectBidResponse{
+	return connect.NewResponse(&gigv1.RejectQuoteResponse{
 		Success: true,
 	}), nil
 }
 
-// ================== BID QUOTA ==================
+// ================== QUOTE QUOTA ==================
 
-func (h *JobHandler) GetMyBidQuota(
+func (h *GigHandler) GetMyQuoteQuota(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetMyBidQuotaRequest],
-) (*connect.Response[jobv1.GetMyBidQuotaResponse], error) {
+	req *connect.Request[gigv1.GetMyQuoteQuotaRequest],
+) (*connect.Response[gigv1.GetMyQuoteQuotaResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	quota, err := h.jobService.GetMyBidQuota(ctx, userID)
+	quota, err := h.gigService.GetMyQuoteQuota(ctx, userID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.GetMyBidQuotaResponse{
+	return connect.NewResponse(&gigv1.GetMyQuoteQuotaResponse{
 		Quota: quotaToProto(quota),
 	}), nil
 }
 
-func (h *JobHandler) GetMyJobPostingQuota(
+func (h *GigHandler) GetMyGigPostingQuota(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetMyJobPostingQuotaRequest],
-) (*connect.Response[jobv1.GetMyJobPostingQuotaResponse], error) {
+	req *connect.Request[gigv1.GetMyGigPostingQuotaRequest],
+) (*connect.Response[gigv1.GetMyGigPostingQuotaResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	quota, err := h.jobService.GetMyJobPostingQuota(ctx, userID)
+	quota, err := h.gigService.GetMyGigPostingQuota(ctx, userID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.GetMyJobPostingQuotaResponse{
-		Quota: jobPostingQuotaToProto(quota),
+	return connect.NewResponse(&gigv1.GetMyGigPostingQuotaResponse{
+		Quota: gigPostingQuotaToProto(quota),
 	}), nil
 }
 
-func (h *JobHandler) ReserveJobPostSlot(
+func (h *GigHandler) ReserveGigPostSlot(
 	ctx context.Context,
-	req *connect.Request[jobv1.ReserveJobPostSlotRequest],
-) (*connect.Response[jobv1.ReserveJobPostSlotResponse], error) {
+	req *connect.Request[gigv1.ReserveGigPostSlotRequest],
+) (*connect.Response[gigv1.ReserveGigPostSlotResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	reservation, quota, allowed, err := h.jobService.ReserveJobPostSlot(ctx, userID)
+	reservation, quota, allowed, err := h.gigService.ReserveGigPostSlot(ctx, userID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	resp := &jobv1.ReserveJobPostSlotResponse{
+	resp := &gigv1.ReserveGigPostSlotResponse{
 		Allowed: allowed,
-		Quota:   jobPostingQuotaToProto(quota),
+		Quota:   gigPostingQuotaToProto(quota),
 	}
 	if reservation != nil {
 		resp.ReservationId = reservation.ID
@@ -410,10 +410,10 @@ func (h *JobHandler) ReserveJobPostSlot(
 	return connect.NewResponse(resp), nil
 }
 
-func (h *JobHandler) ReleaseJobPostSlot(
+func (h *GigHandler) ReleaseGigPostSlot(
 	ctx context.Context,
-	req *connect.Request[jobv1.ReleaseJobPostSlotRequest],
-) (*connect.Response[jobv1.ReleaseJobPostSlotResponse], error) {
+	req *connect.Request[gigv1.ReleaseGigPostSlotRequest],
+) (*connect.Response[gigv1.ReleaseGigPostSlotResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -422,49 +422,49 @@ func (h *JobHandler) ReleaseJobPostSlot(
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	success, err := h.jobService.ReleaseJobPostSlot(ctx, userID, req.Msg.GetReservationId())
+	success, err := h.gigService.ReleaseGigPostSlot(ctx, userID, req.Msg.GetReservationId())
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.ReleaseJobPostSlotResponse{Success: success}), nil
+	return connect.NewResponse(&gigv1.ReleaseGigPostSlotResponse{Success: success}), nil
 }
 
 // ================== HIRING ==================
 
-func (h *JobHandler) HireBidder(
+func (h *GigHandler) HireQuoter(
 	ctx context.Context,
-	req *connect.Request[jobv1.HireBidderRequest],
-) (*connect.Response[jobv1.HireBidderResponse], error) {
+	req *connect.Request[gigv1.HireQuoterRequest],
+) (*connect.Response[gigv1.HireQuoterResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	bidID, err := uuid.Parse(req.Msg.BidId)
+	quoteID, err := uuid.Parse(req.Msg.QuoteId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	job, bid, err := h.jobService.HireBidder(ctx, userID, bidID)
+	gig, quote, err := h.gigService.HireQuoter(ctx, userID, quoteID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	resp := &jobv1.HireBidderResponse{
-		Job: jobToProto(job),
-		Bid: bidToProto(bid),
+	resp := &gigv1.HireQuoterResponse{
+		Gig: gigToProto(gig),
+		Quote: quoteToProto(quote),
 	}
-	if bid.ConversationID.Valid {
-		resp.ConversationId = bid.ConversationID.UUID.String()
+	if quote.ConversationID.Valid {
+		resp.ConversationId = quote.ConversationID.UUID.String()
 	}
 
 	return connect.NewResponse(resp), nil
 }
 
-func (h *JobHandler) StartJob(
+func (h *GigHandler) StartGig(
 	ctx context.Context,
-	req *connect.Request[jobv1.StartJobRequest],
-) (*connect.Response[jobv1.StartJobResponse], error) {
+	req *connect.Request[gigv1.StartGigRequest],
+) (*connect.Response[gigv1.StartGigResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -473,25 +473,25 @@ func (h *JobHandler) StartJob(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	snapshot, job, order, err := h.jobService.StartJob(ctx, userID, workflowID, jobID, req.Msg.ExpectedVersion)
+	snapshot, gig, order, err := h.gigService.StartGig(ctx, userID, workflowID, gigID, req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.StartJobResponse{
+	return connect.NewResponse(&gigv1.StartGigResponse{
 		Snapshot: snapshot,
-		Job:      jobToProto(job),
+		Gig:      gigToProto(gig),
 		Order:    orderToProto(order),
 	}), nil
 }
 
-func (h *JobHandler) RequestJobCompletion(
+func (h *GigHandler) RequestGigCompletion(
 	ctx context.Context,
-	req *connect.Request[jobv1.RequestJobCompletionRequest],
-) (*connect.Response[jobv1.RequestJobCompletionResponse], error) {
+	req *connect.Request[gigv1.RequestGigCompletionRequest],
+) (*connect.Response[gigv1.RequestGigCompletionResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -500,25 +500,25 @@ func (h *JobHandler) RequestJobCompletion(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	snapshot, job, order, err := h.jobService.RequestJobCompletion(ctx, userID, workflowID, jobID, req.Msg.Summary, req.Msg.ExpectedVersion)
+	snapshot, gig, order, err := h.gigService.RequestGigCompletion(ctx, userID, workflowID, gigID, req.Msg.Summary, req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.RequestJobCompletionResponse{
+	return connect.NewResponse(&gigv1.RequestGigCompletionResponse{
 		Snapshot: snapshot,
-		Job:      jobToProto(job),
+		Gig:      gigToProto(gig),
 		Order:    orderToProto(order),
 	}), nil
 }
 
-func (h *JobHandler) RequestJobCancellation(
+func (h *GigHandler) RequestGigCancellation(
 	ctx context.Context,
-	req *connect.Request[jobv1.RequestJobCancellationRequest],
-) (*connect.Response[jobv1.RequestJobCancellationResponse], error) {
+	req *connect.Request[gigv1.RequestGigCancellationRequest],
+) (*connect.Response[gigv1.RequestGigCancellationResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -527,25 +527,25 @@ func (h *JobHandler) RequestJobCancellation(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	snapshot, job, order, err := h.jobService.RequestJobCancellation(ctx, userID, workflowID, jobID, req.Msg.Reason, req.Msg.ExpectedVersion)
+	snapshot, gig, order, err := h.gigService.RequestGigCancellation(ctx, userID, workflowID, gigID, req.Msg.Reason, req.Msg.ExpectedVersion)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.RequestJobCancellationResponse{
+	return connect.NewResponse(&gigv1.RequestGigCancellationResponse{
 		Snapshot: snapshot,
-		Job:      jobToProto(job),
+		Gig:      gigToProto(gig),
 		Order:    orderToProto(order),
 	}), nil
 }
 
-func (h *JobHandler) ExecuteJobWorkflowAction(
+func (h *GigHandler) ExecuteGigWorkflowAction(
 	ctx context.Context,
-	req *connect.Request[jobv1.ExecuteJobWorkflowActionRequest],
-) (*connect.Response[jobv1.ExecuteJobWorkflowActionResponse], error) {
+	req *connect.Request[gigv1.ExecuteGigWorkflowActionRequest],
+) (*connect.Response[gigv1.ExecuteGigWorkflowActionResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -554,43 +554,43 @@ func (h *JobHandler) ExecuteJobWorkflowAction(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	var bidID uuid.UUID
-	if strings.TrimSpace(req.Msg.BidId) != "" {
-		bidID, err = uuid.Parse(req.Msg.BidId)
+	var quoteID uuid.UUID
+	if strings.TrimSpace(req.Msg.QuoteId) != "" {
+		quoteID, err = uuid.Parse(req.Msg.QuoteId)
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 		}
 	}
-	snapshot, job, bid, order, reopened, err := h.jobService.ExecuteWorkflowAction(
+	snapshot, gig, quote, order, reopened, err := h.gigService.ExecuteWorkflowAction(
 		ctx,
 		userID,
 		workflowID,
-		jobID,
-		bidID,
+		gigID,
+		quoteID,
 		req.Msg.ActionType,
 		req.Msg.ExpectedVersion,
 		req.Msg.HappyCode,
 		req.Msg.Reason,
-		req.Msg.ReopenJob,
+		req.Msg.ReopenGig,
 	)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	resp := &jobv1.ExecuteJobWorkflowActionResponse{
+	resp := &gigv1.ExecuteGigWorkflowActionResponse{
 		Snapshot: snapshot,
 		Reopened: reopened,
 	}
-	if job != nil {
-		resp.Job = jobToProto(job)
+	if gig != nil {
+		resp.Gig = gigToProto(gig)
 	}
-	if bid != nil {
-		resp.Bid = bidToProto(bid)
-		if bid.ConversationID.Valid {
-			resp.ConversationId = bid.ConversationID.UUID.String()
+	if quote != nil {
+		resp.Quote = quoteToProto(quote)
+		if quote.ConversationID.Valid {
+			resp.ConversationId = quote.ConversationID.UUID.String()
 		}
 	}
 	if order != nil {
@@ -599,251 +599,251 @@ func (h *JobHandler) ExecuteJobWorkflowAction(
 	return connect.NewResponse(resp), nil
 }
 
-func (h *JobHandler) AcknowledgeHire(
+func (h *GigHandler) AcknowledgeHire(
 	ctx context.Context,
-	req *connect.Request[jobv1.AcknowledgeHireRequest],
-) (*connect.Response[jobv1.AcknowledgeHireResponse], error) {
+	req *connect.Request[gigv1.AcknowledgeHireRequest],
+) (*connect.Response[gigv1.AcknowledgeHireResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	job, order, err := h.jobService.AcknowledgeHire(ctx, userID, jobID)
+	gig, order, err := h.gigService.AcknowledgeHire(ctx, userID, gigID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.AcknowledgeHireResponse{
-		Job:   jobToProto(job),
+	return connect.NewResponse(&gigv1.AcknowledgeHireResponse{
+		Gig:   gigToProto(gig),
 		Order: orderToProto(order),
 	}), nil
 }
 
-func (h *JobHandler) IssueHappyCode(
+func (h *GigHandler) IssueHappyCode(
 	ctx context.Context,
-	req *connect.Request[jobv1.IssueHappyCodeRequest],
-) (*connect.Response[jobv1.IssueHappyCodeResponse], error) {
+	req *connect.Request[gigv1.IssueHappyCodeRequest],
+) (*connect.Response[gigv1.IssueHappyCodeResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	code, job, order, err := h.jobService.IssueHappyCode(ctx, userID, jobID)
+	code, gig, order, err := h.gigService.IssueHappyCode(ctx, userID, gigID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.IssueHappyCodeResponse{
+	return connect.NewResponse(&gigv1.IssueHappyCodeResponse{
 		HappyCode: code,
-		Job:       jobToProto(job),
+		Gig:       gigToProto(gig),
 		Order:     orderToProto(order),
 	}), nil
 }
 
-func (h *JobHandler) GetHappyCodeForPoster(
+func (h *GigHandler) GetHappyCodeForPoster(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetHappyCodeForPosterRequest],
-) (*connect.Response[jobv1.GetHappyCodeForPosterResponse], error) {
+	req *connect.Request[gigv1.GetHappyCodeForPosterRequest],
+) (*connect.Response[gigv1.GetHappyCodeForPosterResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	code, job, order, err := h.jobService.GetHappyCodeForPoster(ctx, userID, jobID)
+	code, gig, order, err := h.gigService.GetHappyCodeForPoster(ctx, userID, gigID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.GetHappyCodeForPosterResponse{
+	return connect.NewResponse(&gigv1.GetHappyCodeForPosterResponse{
 		HappyCode: code,
-		Job:       jobToProto(job),
+		Gig:       gigToProto(gig),
 		Order:     orderToProto(order),
 	}), nil
 }
 
-func (h *JobHandler) ResendHappyCode(
+func (h *GigHandler) ResendHappyCode(
 	ctx context.Context,
-	req *connect.Request[jobv1.ResendHappyCodeRequest],
-) (*connect.Response[jobv1.ResendHappyCodeResponse], error) {
+	req *connect.Request[gigv1.ResendHappyCodeRequest],
+) (*connect.Response[gigv1.ResendHappyCodeResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	job, order, err := h.jobService.ResendHappyCode(ctx, userID, jobID)
+	gig, order, err := h.gigService.ResendHappyCode(ctx, userID, gigID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.ResendHappyCodeResponse{
+	return connect.NewResponse(&gigv1.ResendHappyCodeResponse{
 		Success: true,
-		Job:     jobToProto(job),
+		Gig:     gigToProto(gig),
 		Order:   orderToProto(order),
 	}), nil
 }
 
-func (h *JobHandler) RegenerateHappyCode(
+func (h *GigHandler) RegenerateHappyCode(
 	ctx context.Context,
-	req *connect.Request[jobv1.RegenerateHappyCodeRequest],
-) (*connect.Response[jobv1.RegenerateHappyCodeResponse], error) {
+	req *connect.Request[gigv1.RegenerateHappyCodeRequest],
+) (*connect.Response[gigv1.RegenerateHappyCodeResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	code, job, order, err := h.jobService.RegenerateHappyCode(ctx, userID, jobID)
+	code, gig, order, err := h.gigService.RegenerateHappyCode(ctx, userID, gigID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.RegenerateHappyCodeResponse{
+	return connect.NewResponse(&gigv1.RegenerateHappyCodeResponse{
 		HappyCode: code,
-		Job:       jobToProto(job),
+		Gig:       gigToProto(gig),
 		Order:     orderToProto(order),
 	}), nil
 }
 
-func (h *JobHandler) CompleteJob(
+func (h *GigHandler) CompleteGig(
 	ctx context.Context,
-	req *connect.Request[jobv1.CompleteJobRequest],
-) (*connect.Response[jobv1.CompleteJobResponse], error) {
+	req *connect.Request[gigv1.CompleteGigRequest],
+) (*connect.Response[gigv1.CompleteGigResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	job, err := h.jobService.CompleteJob(ctx, userID, jobID)
+	gig, err := h.gigService.CompleteGig(ctx, userID, gigID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.CompleteJobResponse{
-		Job: jobToProto(job),
+	return connect.NewResponse(&gigv1.CompleteGigResponse{
+		Gig: gigToProto(gig),
 	}), nil
 }
 
-func (h *JobHandler) CompleteJobWithHappyCode(
+func (h *GigHandler) CompleteGigWithHappyCode(
 	ctx context.Context,
-	req *connect.Request[jobv1.CompleteJobWithHappyCodeRequest],
-) (*connect.Response[jobv1.CompleteJobWithHappyCodeResponse], error) {
+	req *connect.Request[gigv1.CompleteGigWithHappyCodeRequest],
+) (*connect.Response[gigv1.CompleteGigWithHappyCodeResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	job, err := h.jobService.CompleteJobWithHappyCode(ctx, userID, jobID, req.Msg.HappyCode)
+	gig, err := h.gigService.CompleteGigWithHappyCode(ctx, userID, gigID, req.Msg.HappyCode)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.CompleteJobWithHappyCodeResponse{
-		Job: jobToProto(job),
+	return connect.NewResponse(&gigv1.CompleteGigWithHappyCodeResponse{
+		Gig: gigToProto(gig),
 	}), nil
 }
 
-func (h *JobHandler) CancelHiring(
+func (h *GigHandler) CancelHiring(
 	ctx context.Context,
-	req *connect.Request[jobv1.CancelHiringRequest],
-) (*connect.Response[jobv1.CancelHiringResponse], error) {
+	req *connect.Request[gigv1.CancelHiringRequest],
+) (*connect.Response[gigv1.CancelHiringResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	job, reopened, err := h.jobService.CancelHiring(ctx, userID, jobID, req.Msg.Reason, req.Msg.ReopenJob)
+	gig, reopened, err := h.gigService.CancelHiring(ctx, userID, gigID, req.Msg.Reason, req.Msg.ReopenGig)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.CancelHiringResponse{
-		Job:      jobToProto(job),
+	return connect.NewResponse(&gigv1.CancelHiringResponse{
+		Gig:      gigToProto(gig),
 		Reopened: reopened,
 	}), nil
 }
 
-func (h *JobHandler) WorkerCancelAfterHire(
+func (h *GigHandler) WorkerCancelAfterHire(
 	ctx context.Context,
-	req *connect.Request[jobv1.WorkerCancelAfterHireRequest],
-) (*connect.Response[jobv1.WorkerCancelAfterHireResponse], error) {
+	req *connect.Request[gigv1.WorkerCancelAfterHireRequest],
+) (*connect.Response[gigv1.WorkerCancelAfterHireResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
 
-	job, err := h.jobService.WorkerCancelAfterHire(ctx, userID, jobID, req.Msg.Reason)
+	gig, err := h.gigService.WorkerCancelAfterHire(ctx, userID, gigID, req.Msg.Reason)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.WorkerCancelAfterHireResponse{
-		Job: jobToProto(job),
+	return connect.NewResponse(&gigv1.WorkerCancelAfterHireResponse{
+		Gig: gigToProto(gig),
 	}), nil
 }
 
-func (h *JobHandler) GetJobOrder(
+func (h *GigHandler) GetGigOrder(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetJobOrderRequest],
-) (*connect.Response[jobv1.GetJobOrderResponse], error) {
+	req *connect.Request[gigv1.GetGigOrderRequest],
+) (*connect.Response[gigv1.GetGigOrderResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
 	}
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	order, err := h.jobService.GetJobOrderForUser(ctx, userID, jobID)
+	order, err := h.gigService.GetGigOrderForUser(ctx, userID, gigID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.GetJobOrderResponse{
+	return connect.NewResponse(&gigv1.GetGigOrderResponse{
 		Order: orderToProto(order),
 	}), nil
 }
 
-func (h *JobHandler) ListMyOrders(
+func (h *GigHandler) ListMyOrders(
 	ctx context.Context,
-	req *connect.Request[jobv1.ListMyOrdersRequest],
-) (*connect.Response[jobv1.ListMyOrdersResponse], error) {
+	req *connect.Request[gigv1.ListMyOrdersRequest],
+) (*connect.Response[gigv1.ListMyOrdersResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -853,20 +853,20 @@ func (h *JobHandler) ListMyOrders(
 	if req.Msg.StatusFilter != nil {
 		status = orderStatusFromProto(*req.Msg.StatusFilter)
 	}
-	orders, total, err := h.jobService.ListMyOrders(ctx, userID, status, page, pageSize)
+	orders, total, err := h.gigService.ListMyOrders(ctx, userID, status, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.ListMyOrdersResponse{
+	return connect.NewResponse(&gigv1.ListMyOrdersResponse{
 		Orders:     ordersToProto(orders),
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
 
-func (h *JobHandler) ListActiveJobsForConversation(
+func (h *GigHandler) ListActiveGigsForConversation(
 	ctx context.Context,
-	req *connect.Request[jobv1.ListActiveJobsForConversationRequest],
-) (*connect.Response[jobv1.ListActiveJobsForConversationResponse], error) {
+	req *connect.Request[gigv1.ListActiveGigsForConversationRequest],
+) (*connect.Response[gigv1.ListActiveGigsForConversationResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -875,19 +875,19 @@ func (h *JobHandler) ListActiveJobsForConversation(
 	if err != nil || req.Msg.ConversationId == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid conversation_id"))
 	}
-	entries, err := h.jobService.ListActiveJobsForConversation(ctx, userID, conversationID)
+	entries, err := h.gigService.ListActiveGigsForConversation(ctx, userID, conversationID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	workflowItems, err := h.jobService.ListWorkflowItemsForConversation(ctx, userID, conversationID)
+	workflowItems, err := h.gigService.ListWorkflowItemsForConversation(ctx, userID, conversationID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	items := make([]*jobv1.ChatJobRibbonItem, 0, len(entries))
+	items := make([]*gigv1.ChatGigRibbonItem, 0, len(entries))
 	for _, e := range entries {
-		items = append(items, chatJobRibbonEntryToProto(e))
+		items = append(items, chatGigRibbonEntryToProto(e))
 	}
-	return connect.NewResponse(&jobv1.ListActiveJobsForConversationResponse{
+	return connect.NewResponse(&gigv1.ListActiveGigsForConversationResponse{
 		Items:         items,
 		WorkflowItems: workflowItems,
 	}), nil
@@ -895,25 +895,25 @@ func (h *JobHandler) ListActiveJobsForConversation(
 
 // ================== RATINGS ==================
 
-func (h *JobHandler) InitiateReviewMediaUpload(
+func (h *GigHandler) InitiateReviewMediaUpload(
 	ctx context.Context,
-	req *connect.Request[jobv1.InitiateReviewMediaUploadRequest],
-) (*connect.Response[jobv1.InitiateReviewMediaUploadResponse], error) {
+	req *connect.Request[gigv1.InitiateReviewMediaUploadRequest],
+) (*connect.Response[gigv1.InitiateReviewMediaUploadResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
 	}
 	kind := ""
 	switch req.Msg.MediaKind {
-	case jobv1.ReviewMediaKind_REVIEW_MEDIA_KIND_IMAGE:
+	case gigv1.ReviewMediaKind_REVIEW_MEDIA_KIND_IMAGE:
 		kind = "image"
-	case jobv1.ReviewMediaKind_REVIEW_MEDIA_KIND_VIDEO:
+	case gigv1.ReviewMediaKind_REVIEW_MEDIA_KIND_VIDEO:
 		kind = "video"
 	default:
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid media_kind"))
 	}
 
-	uploadID, uploadURL, headers, expiresAt, err := h.jobService.InitiateReviewMediaUpload(
+	uploadID, uploadURL, headers, expiresAt, err := h.gigService.InitiateReviewMediaUpload(
 		ctx,
 		userID,
 		req.Msg.Filename,
@@ -924,7 +924,7 @@ func (h *JobHandler) InitiateReviewMediaUpload(
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.InitiateReviewMediaUploadResponse{
+	return connect.NewResponse(&gigv1.InitiateReviewMediaUploadResponse{
 		UploadId:  uploadID,
 		UploadUrl: uploadURL,
 		Headers:   headers,
@@ -932,15 +932,15 @@ func (h *JobHandler) InitiateReviewMediaUpload(
 	}), nil
 }
 
-func (h *JobHandler) ConfirmReviewMediaUpload(
+func (h *GigHandler) ConfirmReviewMediaUpload(
 	ctx context.Context,
-	req *connect.Request[jobv1.ConfirmReviewMediaUploadRequest],
-) (*connect.Response[jobv1.ConfirmReviewMediaUploadResponse], error) {
+	req *connect.Request[gigv1.ConfirmReviewMediaUploadRequest],
+) (*connect.Response[gigv1.ConfirmReviewMediaUploadResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
 	}
-	mediaURL, thumbnailURL, err := h.jobService.ConfirmReviewMediaUpload(
+	mediaURL, thumbnailURL, err := h.gigService.ConfirmReviewMediaUpload(
 		ctx,
 		userID,
 		req.Msg.UploadId,
@@ -949,28 +949,28 @@ func (h *JobHandler) ConfirmReviewMediaUpload(
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.ConfirmReviewMediaUploadResponse{
+	return connect.NewResponse(&gigv1.ConfirmReviewMediaUploadResponse{
 		MediaUrl:     mediaURL,
 		ThumbnailUrl: thumbnailURL,
 	}), nil
 }
 
-func (h *JobHandler) SubmitRating(
+func (h *GigHandler) SubmitRating(
 	ctx context.Context,
-	req *connect.Request[jobv1.SubmitRatingRequest],
-) (*connect.Response[jobv1.SubmitRatingResponse], error) {
+	req *connect.Request[gigv1.SubmitRatingRequest],
+) (*connect.Response[gigv1.SubmitRatingResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
 	}
 
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid job_id"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid gig_id"))
 	}
 
-	rating, err := h.jobService.SubmitRating(
-		ctx, userID, jobID,
+	rating, err := h.gigService.SubmitRating(
+		ctx, userID, gigID,
 		int(req.Msg.Score), req.Msg.ReviewText,
 		req.Msg.PhotoUrls, req.Msg.VideoUrls,
 	)
@@ -978,36 +978,36 @@ func (h *JobHandler) SubmitRating(
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.SubmitRatingResponse{
+	return connect.NewResponse(&gigv1.SubmitRatingResponse{
 		Rating: ratingToProto(rating),
 	}), nil
 }
 
-func (h *JobHandler) GetJobRatings(
+func (h *GigHandler) GetGigRatings(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetJobRatingsRequest],
-) (*connect.Response[jobv1.GetJobRatingsResponse], error) {
-	jobID, err := uuid.Parse(req.Msg.JobId)
+	req *connect.Request[gigv1.GetGigRatingsRequest],
+) (*connect.Response[gigv1.GetGigRatingsResponse], error) {
+	gigID, err := uuid.Parse(req.Msg.GigId)
 	if err != nil {
-		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid job_id"))
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid gig_id"))
 	}
 
 	page, pageSize := extractPagination(req.Msg.Pagination)
-	ratings, total, err := h.jobService.GetJobRatingsPaginated(ctx, jobID, page, pageSize)
+	ratings, total, err := h.gigService.GetGigRatingsPaginated(ctx, gigID, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.GetJobRatingsResponse{
+	return connect.NewResponse(&gigv1.GetGigRatingsResponse{
 		Ratings:    ratingsToProto(ratings),
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
 
-func (h *JobHandler) GetRatingById(
+func (h *GigHandler) GetRatingById(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetRatingByIdRequest],
-) (*connect.Response[jobv1.GetRatingByIdResponse], error) {
+	req *connect.Request[gigv1.GetRatingByIdRequest],
+) (*connect.Response[gigv1.GetRatingByIdResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
@@ -1016,68 +1016,68 @@ func (h *JobHandler) GetRatingById(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	rating, err := h.jobService.GetRatingByID(ctx, userID, ratingID)
+	rating, err := h.gigService.GetRatingByID(ctx, userID, ratingID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.GetRatingByIdResponse{
+	return connect.NewResponse(&gigv1.GetRatingByIdResponse{
 		Rating: ratingToProto(rating),
 	}), nil
 }
 
-func (h *JobHandler) GetUserRatings(
+func (h *GigHandler) GetUserRatings(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetUserRatingsRequest],
-) (*connect.Response[jobv1.GetUserRatingsResponse], error) {
+	req *connect.Request[gigv1.GetUserRatingsRequest],
+) (*connect.Response[gigv1.GetUserRatingsResponse], error) {
 	targetUserID, err := uuid.Parse(req.Msg.UserId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid user_id"))
 	}
 	page, pageSize := extractPagination(req.Msg.Pagination)
-	ratings, total, err := h.jobService.GetUserRatings(ctx, targetUserID, page, pageSize)
+	ratings, total, err := h.gigService.GetUserRatings(ctx, targetUserID, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&jobv1.GetUserRatingsResponse{
+	return connect.NewResponse(&gigv1.GetUserRatingsResponse{
 		Ratings:    ratingsToProto(ratings),
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
 
-func (h *JobHandler) GetUserRatingSummary(
+func (h *GigHandler) GetUserRatingSummary(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetUserRatingSummaryRequest],
-) (*connect.Response[jobv1.GetUserRatingSummaryResponse], error) {
+	req *connect.Request[gigv1.GetUserRatingSummaryRequest],
+) (*connect.Response[gigv1.GetUserRatingSummaryResponse], error) {
 	targetUserID, err := uuid.Parse(req.Msg.UserId)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid user_id"))
 	}
 
-	summary, err := h.jobService.GetUserRatingSummary(ctx, targetUserID)
+	summary, err := h.gigService.GetUserRatingSummary(ctx, targetUserID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.GetUserRatingSummaryResponse{
+	return connect.NewResponse(&gigv1.GetUserRatingSummaryResponse{
 		Summary: userRatingSummaryToProto(summary),
 	}), nil
 }
 
 // ================== DISCOVERY ==================
 
-func (h *JobHandler) SearchJobs(
+func (h *GigHandler) SearchGigs(
 	ctx context.Context,
-	req *connect.Request[jobv1.SearchJobsRequest],
-) (*connect.Response[jobv1.SearchJobsResponse], error) {
+	req *connect.Request[gigv1.SearchGigsRequest],
+) (*connect.Response[gigv1.SearchGigsResponse], error) {
 	page, pageSize := extractPagination(req.Msg.Pagination)
 
-	jobTypeStr := ""
-	if req.Msg.JobType != nil {
-		jobTypeStr = jobTypeFromProto(*req.Msg.JobType)
+	gigTypeStr := ""
+	if req.Msg.GigType != nil {
+		gigTypeStr = gigTypeFromProto(*req.Msg.GigType)
 	}
 	urgencyStr := ""
 	if req.Msg.Urgency != nil {
-		urgencyStr = jobUrgencyFromProto(*req.Msg.Urgency)
+		urgencyStr = gigUrgencyFromProto(*req.Msg.Urgency)
 	}
 
 	var estimatedPriceMin, estimatedPriceMax int64
@@ -1088,21 +1088,21 @@ func (h *JobHandler) SearchJobs(
 		estimatedPriceMax = *req.Msg.EstimatedPriceMax
 	}
 
-	jobs, total, err := h.jobService.SearchJobs(ctx, req.Msg.Query, req.Msg.Tags, jobTypeStr, urgencyStr, estimatedPriceMin, estimatedPriceMax, page, pageSize)
+	gigs, total, err := h.gigService.SearchGigs(ctx, req.Msg.Query, req.Msg.Tags, gigTypeStr, urgencyStr, estimatedPriceMin, estimatedPriceMax, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.SearchJobsResponse{
-		Jobs:       jobsToProto(jobs),
+	return connect.NewResponse(&gigv1.SearchGigsResponse{
+		Gigs:       gigsToProto(gigs),
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
 
-func (h *JobHandler) GetNearbyJobs(
+func (h *GigHandler) GetNearbyGigs(
 	ctx context.Context,
-	req *connect.Request[jobv1.GetNearbyJobsRequest],
-) (*connect.Response[jobv1.GetNearbyJobsResponse], error) {
+	req *connect.Request[gigv1.GetNearbyGigsRequest],
+) (*connect.Response[gigv1.GetNearbyGigsResponse], error) {
 	page, pageSize := extractPagination(req.Msg.Pagination)
 
 	radiusKm := req.Msg.RadiusKm
@@ -1110,13 +1110,13 @@ func (h *JobHandler) GetNearbyJobs(
 		radiusKm = 50.0 // default
 	}
 
-	jobs, total, err := h.jobService.GetNearbyJobs(ctx, req.Msg.Latitude, req.Msg.Longitude, radiusKm, page, pageSize)
+	gigs, total, err := h.gigService.GetNearbyGigs(ctx, req.Msg.Latitude, req.Msg.Longitude, radiusKm, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&jobv1.GetNearbyJobsResponse{
-		Jobs:       jobsToProto(jobs),
+	return connect.NewResponse(&gigv1.GetNearbyGigsResponse{
+		Gigs:       gigsToProto(gigs),
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
@@ -1156,17 +1156,17 @@ func createPaginationResponse(page, pageSize int, total int64) *commonv1.Paginat
 	}
 }
 
-func bidStatusFromProto(s jobv1.BidStatus) string {
+func quoteStatusFromProto(s gigv1.QuoteStatus) string {
 	switch s {
-	case jobv1.BidStatus_BID_STATUS_PENDING:
+	case gigv1.QuoteStatus_QUOTE_STATUS_PENDING:
 		return "pending"
-	case jobv1.BidStatus_BID_STATUS_ACCEPTED:
+	case gigv1.QuoteStatus_QUOTE_STATUS_ACCEPTED:
 		return "accepted"
-	case jobv1.BidStatus_BID_STATUS_REJECTED:
+	case gigv1.QuoteStatus_QUOTE_STATUS_REJECTED:
 		return "rejected"
-	case jobv1.BidStatus_BID_STATUS_WITHDRAWN:
+	case gigv1.QuoteStatus_QUOTE_STATUS_WITHDRAWN:
 		return "withdrawn"
-	case jobv1.BidStatus_BID_STATUS_HIRED:
+	case gigv1.QuoteStatus_QUOTE_STATUS_HIRED:
 		return "hired"
 	default:
 		return ""

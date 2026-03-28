@@ -15,7 +15,7 @@ type Config struct {
 	Redis          RedisConfig
 	S3             S3Config
 	NATS           NATSConfig
-	Job            JobConfig
+	Gig            GigConfig
 	UserService    UserServiceConfig
 	ChatService    ChatServiceConfig
 	ContentService ContentServiceConfig
@@ -87,18 +87,18 @@ type NATSConfig struct {
 
 // NATSSubjects defines the NATS subjects to produce to
 type NATSSubjects struct {
-	JobEvents         string
+	GigEvents         string
 	VideoLifecycleRaw string
 }
 
-// JobConfig holds job-specific settings
-type JobConfig struct {
-	DefaultBidQuota        int
-	MaxJobsPerDay          int
-	JobPostReservationTTL  time.Duration
+// GigConfig holds gig-specific settings
+type GigConfig struct {
+	DefaultQuoteQuota        int
+	MaxGigsPerDay          int
+	GigPostReservationTTL  time.Duration
 	DefaultCurrency        string
 	DefaultRadiusKm        float64
-	ExpiryCheckInterval    time.Duration // how often to run job expiry (open jobs with deadline < now → expired)
+	ExpiryCheckInterval    time.Duration // how often to run gig expiry (open gigs with deadline < now → expired)
 	ReviewMaxTextLength    int
 	ReviewMaxPhotos        int
 	ReviewMaxVideos        int
@@ -124,23 +124,23 @@ type ContentServiceConfig struct {
 func Load() (*Config, error) {
 	cfg := &Config{
 		Service: ServiceConfig{
-			Name:            getEnvOrDefault("SERVICE_NAME", "vihi-job-service"),
+			Name:            getEnvOrDefault("SERVICE_NAME", "vihi-gig-service"),
 			Host:            getEnvOrDefault("SERVICE_HOST", "0.0.0.0"),
 			Port:            getEnvAsIntOrDefault("SERVICE_PORT", 8011),
 			Environment:     getEnvOrDefault("ENVIRONMENT", "development"),
 			LogLevel:        getEnvOrDefault("LOG_LEVEL", "info"),
-			ServiceName:     getEnvOrDefault("SERVICE_NAME", "job-service"),
+			ServiceName:     getEnvOrDefault("SERVICE_NAME", "gig-service"),
 			PublicEndpoints: make(map[string]bool),
 			InternalEndpoints: map[string]bool{
-				"/job.v1.InternalJobService/GetJobByContentId":          true,
-				"/job.v1.InternalJobService/BatchGetJobsByContentIds":   true,
-				"/job.v1.InternalJobService/BatchGetBidStatesByBidder":  true,
-				"/job.v1.InternalJobService/ValidateJobPostReservation": true,
-				"/job.v1.InternalJobService/ListMyPostedJobs":           true, // feed-service GetJobPostedFeed
-				"/job.v1.InternalJobService/ListMyOrders":               true, // feed-service GetJobDoneFeed
-				"/job.v1.InternalJobService/BatchGetJobsByJobIds":       true, // feed-service GetJobDoneFeed
-				"/job.v1.InternalJobService/CanArchiveContent":          true,
-				"/job.v1.InternalJobService/CanBlockUsers":              true,
+				"/gig.v1.InternalGigService/GetGigByContentId":          true,
+				"/gig.v1.InternalGigService/BatchGetGigsByContentIds":   true,
+				"/gig.v1.InternalGigService/BatchGetQuoteStatesByQuoter":  true,
+				"/gig.v1.InternalGigService/ValidateGigPostReservation": true,
+				"/gig.v1.InternalGigService/ListMyPostedGigs":           true, // feed-service GetGigPostedFeed
+				"/gig.v1.InternalGigService/ListMyOrders":               true, // feed-service GetGigDoneFeed
+				"/gig.v1.InternalGigService/BatchGetGigsByGigIds":       true, // feed-service GetGigDoneFeed
+				"/gig.v1.InternalGigService/CanArchiveContent":          true,
+				"/gig.v1.InternalGigService/CanBlockUsers":              true,
 			},
 			EnableReflection: getEnvAsBoolOrDefault("SERVICE_ENABLE_REFLECTION", true),
 			MediaAuthSecret:  getEnvOrDefault("MEDIA_CDN_AUTH_SECRET", ""),
@@ -151,7 +151,7 @@ func Load() (*Config, error) {
 			Port:            getEnvAsIntOrDefault("DB_PORT", 5432),
 			User:            getEnvOrDefault("DB_USER", "vihi"),
 			Password:        getEnvOrDefault("DB_PASSWORD", "vihi"),
-			Database:        getEnvOrDefault("DB_NAME", "vihi_job_db"),
+			Database:        getEnvOrDefault("DB_NAME", "vihi_gig_db"),
 			SSLMode:         getEnvOrDefault("DB_SSLMODE", "disable"),
 			MaxOpenConns:    getEnvAsIntOrDefault("DB_MAX_OPEN_CONNS", 25),
 			MaxIdleConns:    getEnvAsIntOrDefault("DB_MAX_IDLE_CONNS", 5),
@@ -171,23 +171,23 @@ func Load() (*Config, error) {
 		NATS: NATSConfig{
 			Servers:   getEnvAsSlice("NATS_SERVERS", []string{}, ","),
 			AuthToken: getEnvOrDefault("NATS_AUTH_TOKEN", ""),
-			Durable:   getEnvOrDefault("NATS_DURABLE", "vihi-job-service"),
+			Durable:   getEnvOrDefault("NATS_DURABLE", "vihi-gig-service"),
 			Subjects: NATSSubjects{
-				JobEvents:         getEnvOrDefault("NATS_SUBJECT_JOB_EVENTS", "vihi.job.events.v1"),
+				GigEvents:         getEnvOrDefault("NATS_SUBJECT_GIG_EVENTS", "vihi.gig.events.v1"),
 				VideoLifecycleRaw: getEnvOrDefault("NATS_SUBJECT_VIDEO_LIFECYCLE", "vihi.video.lifecycle.events.v1"),
 			},
 		},
-		Job: JobConfig{
-			DefaultBidQuota:        getEnvAsIntOrDefault("JOB_DEFAULT_BID_QUOTA", 5),
-			MaxJobsPerDay:          getEnvAsIntOrDefault("JOB_MAX_JOBS_PER_DAY", 3),
-			JobPostReservationTTL:  getEnvAsDurationOrDefault("JOB_POST_RESERVATION_TTL", 15*time.Minute),
-			DefaultCurrency:        getEnvOrDefault("JOB_DEFAULT_CURRENCY", "INR"),
-			ExpiryCheckInterval:    getEnvAsDurationOrDefault("JOB_EXPIRY_CHECK_INTERVAL", 15*time.Minute),
-			DefaultRadiusKm:        getEnvAsFloat64OrDefault("JOB_DEFAULT_RADIUS_KM", 50.0),
-			ReviewMaxTextLength:    getEnvAsIntOrDefault("JOB_REVIEW_MAX_TEXT_LENGTH", 2000),
-			ReviewMaxPhotos:        getEnvAsIntOrDefault("JOB_REVIEW_MAX_PHOTOS", 6),
-			ReviewMaxVideos:        getEnvAsIntOrDefault("JOB_REVIEW_MAX_VIDEOS", 2),
-			ReviewRateLimitPerHour: getEnvAsIntOrDefault("JOB_REVIEW_RATE_LIMIT_PER_HOUR", 20),
+		Gig: GigConfig{
+			DefaultQuoteQuota:        getEnvAsIntOrDefault("GIG_DEFAULT_QUOTE_QUOTA", 5),
+			MaxGigsPerDay:          getEnvAsIntOrDefault("GIG_MAX_GIGS_PER_DAY", 3),
+			GigPostReservationTTL:  getEnvAsDurationOrDefault("GIG_POST_RESERVATION_TTL", 15*time.Minute),
+			DefaultCurrency:        getEnvOrDefault("GIG_DEFAULT_CURRENCY", "INR"),
+			ExpiryCheckInterval:    getEnvAsDurationOrDefault("GIG_EXPIRY_CHECK_INTERVAL", 15*time.Minute),
+			DefaultRadiusKm:        getEnvAsFloat64OrDefault("GIG_DEFAULT_RADIUS_KM", 50.0),
+			ReviewMaxTextLength:    getEnvAsIntOrDefault("GIG_REVIEW_MAX_TEXT_LENGTH", 2000),
+			ReviewMaxPhotos:        getEnvAsIntOrDefault("GIG_REVIEW_MAX_PHOTOS", 6),
+			ReviewMaxVideos:        getEnvAsIntOrDefault("GIG_REVIEW_MAX_VIDEOS", 2),
+			ReviewRateLimitPerHour: getEnvAsIntOrDefault("GIG_REVIEW_RATE_LIMIT_PER_HOUR", 20),
 		},
 		UserService: UserServiceConfig{
 			BaseURL: getEnvOrDefault("USER_SERVICE_BASE_URL", "http://vihi-user-service:8001"),
@@ -229,26 +229,26 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("NATS_AUTH_TOKEN is required when NATS_SERVERS is configured")
 		}
 	}
-	if c.Job.DefaultBidQuota < 1 {
-		return fmt.Errorf("JOB_DEFAULT_BID_QUOTA must be at least 1")
+	if c.Gig.DefaultQuoteQuota < 1 {
+		return fmt.Errorf("GIG_DEFAULT_QUOTE_QUOTA must be at least 1")
 	}
-	if c.Job.MaxJobsPerDay < 1 {
-		return fmt.Errorf("JOB_MAX_JOBS_PER_DAY must be at least 1")
+	if c.Gig.MaxGigsPerDay < 1 {
+		return fmt.Errorf("GIG_MAX_GIGS_PER_DAY must be at least 1")
 	}
-	if c.Job.JobPostReservationTTL < time.Minute {
-		return fmt.Errorf("JOB_POST_RESERVATION_TTL must be at least 1m")
+	if c.Gig.GigPostReservationTTL < time.Minute {
+		return fmt.Errorf("GIG_POST_RESERVATION_TTL must be at least 1m")
 	}
-	if c.Job.ReviewMaxTextLength < 1 {
-		return fmt.Errorf("JOB_REVIEW_MAX_TEXT_LENGTH must be at least 1")
+	if c.Gig.ReviewMaxTextLength < 1 {
+		return fmt.Errorf("GIG_REVIEW_MAX_TEXT_LENGTH must be at least 1")
 	}
-	if c.Job.ReviewMaxPhotos < 0 {
-		return fmt.Errorf("JOB_REVIEW_MAX_PHOTOS cannot be negative")
+	if c.Gig.ReviewMaxPhotos < 0 {
+		return fmt.Errorf("GIG_REVIEW_MAX_PHOTOS cannot be negative")
 	}
-	if c.Job.ReviewMaxVideos < 0 {
-		return fmt.Errorf("JOB_REVIEW_MAX_VIDEOS cannot be negative")
+	if c.Gig.ReviewMaxVideos < 0 {
+		return fmt.Errorf("GIG_REVIEW_MAX_VIDEOS cannot be negative")
 	}
-	if c.Job.ReviewRateLimitPerHour < 1 {
-		return fmt.Errorf("JOB_REVIEW_RATE_LIMIT_PER_HOUR must be at least 1")
+	if c.Gig.ReviewRateLimitPerHour < 1 {
+		return fmt.Errorf("GIG_REVIEW_RATE_LIMIT_PER_HOUR must be at least 1")
 	}
 	if strings.TrimSpace(c.S3.AccessKeyID) == "" {
 		return fmt.Errorf("S3_ACCESS_KEY_ID is required")
@@ -308,7 +308,7 @@ func loadRedisConfig() RedisConfig {
 		SentinelPassword: getEnvOrDefault("REDIS_SENTINEL_PASSWORD", ""),
 		SentinelAddrs:    sentinelAddrs,
 		MasterName:       getEnvOrDefault("REDIS_MASTER_NAME", "mymaster"),
-		KeyPrefix:        getEnvOrDefault("REDIS_KEY_PREFIX", "job-service"),
+		KeyPrefix:        getEnvOrDefault("REDIS_KEY_PREFIX", "gig-service"),
 		DB:               getEnvAsIntOrDefault("REDIS_DB", 0),
 		PoolSize:         getEnvAsIntOrDefault("REDIS_POOL_SIZE", 10),
 		MinIdleConns:     getEnvAsIntOrDefault("REDIS_MIN_IDLE_CONNS", 2),

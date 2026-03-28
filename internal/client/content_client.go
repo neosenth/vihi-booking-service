@@ -12,7 +12,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-gen-go/content/v1/contentv1connect"
 )
 
-// ContentClient calls InternalContentService for content/job projection updates.
+// ContentClient calls InternalContentService for content/gig projection updates.
 type ContentClient struct {
 	client contentv1connect.InternalContentServiceClient
 }
@@ -31,14 +31,14 @@ func NewContentClient(baseURL string, timeout time.Duration) *ContentClient {
 	}
 }
 
-func (c *ContentClient) AttachJobExtension(ctx context.Context, reqMsg *contentv1.AttachJobExtensionRequest) error {
+func (c *ContentClient) AttachGigExtension(ctx context.Context, reqMsg *contentv1.AttachGigExtensionRequest) error {
 	if c == nil {
 		return nil
 	}
 	req := connect.NewRequest(reqMsg)
 	req.Header().Set(serviceNameHeader, serviceName)
-	if _, err := c.client.AttachJobExtension(ctx, req); err != nil {
-		return fmt.Errorf("content service AttachJobExtension: %w", err)
+	if _, err := c.client.AttachGigExtension(ctx, req); err != nil {
+		return fmt.Errorf("content service AttachGigExtension: %w", err)
 	}
 	return nil
 }

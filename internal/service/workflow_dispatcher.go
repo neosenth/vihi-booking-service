@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
+	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/encoding/protojson"
 )
@@ -28,7 +28,7 @@ const (
 
 var workflowOutboxJitter = rand.New(rand.NewSource(time.Now().UnixNano()))
 
-func (s *JobService) StartWorkflowOutboxDispatcher(ctx context.Context) {
+func (s *GigService) StartWorkflowOutboxDispatcher(ctx context.Context) {
 	if s == nil || s.outboxRepo == nil {
 		return
 	}
@@ -52,7 +52,7 @@ func (s *JobService) StartWorkflowOutboxDispatcher(ctx context.Context) {
 	}
 }
 
-func (s *JobService) runWorkflowOutboxPass(ctx context.Context, workerID string) {
+func (s *GigService) runWorkflowOutboxPass(ctx context.Context, workerID string) {
 	events, err := s.outboxRepo.LeasePending(ctx, workerID, defaultOutboxBatchSize, defaultOutboxLease)
 	if err != nil {
 		log.Printf("[workflow-outbox] lease failed worker=%s: %v", workerID, err)
@@ -100,7 +100,7 @@ func nextOutboxRetryDelay(attempt int) time.Duration {
 	return time.Duration(backoff) + jitter
 }
 
-func (s *JobService) dispatchOutboxEvent(ctx context.Context, event *models.JobOutboxEvent) error {
+func (s *GigService) dispatchOutboxEvent(ctx context.Context, event *models.GigOutboxEvent) error {
 	switch event.Destination {
 	case models.WorkflowOutboxDestinationContent:
 		return s.dispatchContentOutboxEvent(ctx, event)
@@ -113,25 +113,25 @@ func (s *JobService) dispatchOutboxEvent(ctx context.Context, event *models.JobO
 	}
 }
 
-func (s *JobService) dispatchContentOutboxEvent(ctx context.Context, event *models.JobOutboxEvent) error {
+func (s *GigService) dispatchContentOutboxEvent(ctx context.Context, event *models.GigOutboxEvent) error {
 	if s.contentClient == nil {
 		return nil
 	}
-	var payload jobLifecycleOutboxPayload
+	var payload gigLifecycleOutboxPayload
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return fmt.Errorf("decode content outbox payload: %w", err)
 	}
-	jobID, err := uuid.Parse(strings.TrimSpace(payload.JobID))
+	gigID, err := uuid.Parse(strings.TrimSpace(payload.GigID))
 	if err != nil {
-		return fmt.Errorf("parse content outbox job_id: %w", err)
+		return fmt.Errorf("parse content outbox gig_id: %w", err)
 	}
-	if err := s.syncJobContentProjectionByJobID(ctx, jobID); err != nil {
+	if err := s.syncGigContentProjectionByGigID(ctx, gigID); err != nil {
 		return fmt.Errorf("dispatch content outbox (%s): %w", event.Operation, err)
 	}
 	return nil
 }
 
-func (s *JobService) dispatchChatOutboxEvent(ctx context.Context, event *models.JobOutboxEvent) error {
+func (s *GigService) dispatchChatOutboxEvent(ctx context.Context, event *models.GigOutboxEvent) error {
 	if s.chatClient == nil {
 		return fmt.Errorf("chat client unavailable")
 	}
@@ -139,7 +139,7 @@ func (s *JobService) dispatchChatOutboxEvent(ctx context.Context, event *models.
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return fmt.Errorf("decode chat outbox payload: %w", err)
 	}
-	card := &jobv1.WorkflowCard{}
+	card := &gigv1.WorkflowCard{}
 	if err := protojson.Unmarshal(payload.SmartCardJSON, card); err != nil {
 		return fmt.Errorf("decode workflow card: %w", err)
 	}
@@ -148,7 +148,7 @@ func (s *JobService) dispatchChatOutboxEvent(ctx context.Context, event *models.
 		payload.ConversationID,
 		payload.ActorID,
 		firstNonEmpty(payload.RecipientID, payload.VisibleToUserID),
-		payload.JobID,
+		payload.GigID,
 		payload.WorkflowInstanceID,
 		payload.SmartProjectionKey,
 		payload.VisibleToUserID,
@@ -162,17 +162,17 @@ func (s *JobService) dispatchChatOutboxEvent(ctx context.Context, event *models.
 	return nil
 }
 
-func (s *JobService) dispatchNATSOutboxEvent(ctx context.Context, event *models.JobOutboxEvent) error {
-	if s.jobProducer == nil {
+func (s *GigService) dispatchNATSOutboxEvent(ctx context.Context, event *models.GigOutboxEvent) error {
+	if s.gigProducer == nil {
 		return nil
 	}
-	var payload natsJobEventOutboxPayload
+	var payload natsGigEventOutboxPayload
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return fmt.Errorf("decode nats outbox payload: %w", err)
 	}
 	publishCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	if err := s.jobProducer.Publish(publishCtx, payload.Event); err != nil {
+	if err := s.gigProducer.Publish(publishCtx, payload.Event); err != nil {
 		return fmt.Errorf("dispatch nats outbox: %w", err)
 	}
 	return nil
@@ -188,7 +188,7 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func (s *JobService) logWorkflowOutboxStats(ctx context.Context) {
+func (s *GigService) logWorkflowOutboxStats(ctx context.Context) {
 	if s == nil || s.outboxRepo == nil {
 		return
 	}

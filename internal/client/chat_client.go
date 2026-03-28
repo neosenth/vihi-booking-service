@@ -11,7 +11,7 @@ import (
 
 	chatv1 "git.xsenth.com/neosenth/vihi-gen-go/chat/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/chat/v1/chatv1connect"
-	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
+	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 )
 
 const (
@@ -53,13 +53,13 @@ func NewChatClient(baseURL string, timeout time.Duration) *ChatClient {
 }
 
 // GetOrCreateConversation creates (or retrieves) a direct conversation between two users.
-// posterID is the acting user (set via X-User-Id header); bidderID is the other party.
-// jobID is optional; when creating a new conversation for a job, pass it so the conversation is tagged.
+// posterID is the acting user (set via X-User-Id header); quoterID is the other party.
+// gigID is optional; when creating a new conversation for a gig, pass it so the conversation is tagged.
 // Returns the conversation ID.
-func (c *ChatClient) GetOrCreateConversation(ctx context.Context, posterID, bidderID string, jobID string) (string, error) {
-	reqMsg := &chatv1.GetOrCreateConversationRequest{OtherUserId: bidderID}
-	if jobID != "" {
-		reqMsg.JobId = &jobID
+func (c *ChatClient) GetOrCreateConversation(ctx context.Context, posterID, quoterID string, gigID string) (string, error) {
+	reqMsg := &chatv1.GetOrCreateConversationRequest{OtherUserId: quoterID}
+	if gigID != "" {
+		reqMsg.GigId = &gigID
 	}
 	req := connect.NewRequest(reqMsg)
 	req.Header().Set(headerServiceName, serviceName)
@@ -98,14 +98,14 @@ func (c *ChatClient) SendTextMessage(ctx context.Context, conversationID, sender
 
 func (c *ChatClient) UpsertWorkflowCard(
 	ctx context.Context,
-	conversationID, senderID, recipientID, jobID, workflowInstanceID, projectionKey, visibleToUserID string,
+	conversationID, senderID, recipientID, gigID, workflowInstanceID, projectionKey, visibleToUserID string,
 	version int64,
 	eventID string,
-	card *jobv1.WorkflowCard,
+	card *gigv1.WorkflowCard,
 ) (*chatv1.Message, error) {
 	reqMsg := &chatv1.UpsertSmartCardRequest{
 		ConversationId:     conversationID,
-		JobId:              jobID,
+		GigId:              gigID,
 		WorkflowInstanceId: workflowInstanceID,
 		SmartProjectionKey: projectionKey,
 		SmartVersion:       version,

@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
@@ -31,13 +31,13 @@ func (r *RatingRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, rating *mo
 
 func (r *RatingRepository) create(ctx context.Context, exec dbExecutor, rating *models.Rating) (*models.Rating, error) {
 	query := `
-		INSERT INTO ratings (job_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls)
+		INSERT INTO ratings (gig_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id, job_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at`
+		RETURNING id, gig_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at`
 
 	created := &models.Rating{}
 	err := exec.QueryRowxContext(ctx, query,
-		rating.JobID, rating.RaterID, rating.RatedUserID, rating.RaterRole,
+		rating.GigID, rating.RaterID, rating.RatedUserID, rating.RaterRole,
 		rating.Score, rating.ReviewText, rating.PhotoURLs, rating.VideoURLs,
 	).StructScan(created)
 	if err != nil {
@@ -48,7 +48,7 @@ func (r *RatingRepository) create(ctx context.Context, exec dbExecutor, rating *
 
 func (r *RatingRepository) GetByID(ctx context.Context, ratingID uuid.UUID) (*models.Rating, error) {
 	query := `
-		SELECT id, job_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
+		SELECT id, gig_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
 		FROM ratings
 		WHERE id = $1`
 
@@ -62,16 +62,16 @@ func (r *RatingRepository) GetByID(ctx context.Context, ratingID uuid.UUID) (*mo
 	return rating, nil
 }
 
-// GetByJobID returns all ratings for a job.
-func (r *RatingRepository) GetByJobID(ctx context.Context, jobID uuid.UUID) ([]*models.Rating, error) {
-	ratings, _, err := r.GetByJobIDPaginated(ctx, jobID, 1, 100)
+// GetByGigID returns all ratings for a gig.
+func (r *RatingRepository) GetByGigID(ctx context.Context, gigID uuid.UUID) ([]*models.Rating, error) {
+	ratings, _, err := r.GetByGigIDPaginated(ctx, gigID, 1, 100)
 	return ratings, err
 }
 
-// GetByJobIDPaginated returns ratings for a job with paging.
-func (r *RatingRepository) GetByJobIDPaginated(
+// GetByGigIDPaginated returns ratings for a gig with paging.
+func (r *RatingRepository) GetByGigIDPaginated(
 	ctx context.Context,
-	jobID uuid.UUID,
+	gigID uuid.UUID,
 	page int,
 	pageSize int,
 ) ([]*models.Rating, int64, error) {
@@ -87,19 +87,19 @@ func (r *RatingRepository) GetByJobIDPaginated(
 	offset := (page - 1) * pageSize
 
 	var total int64
-	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM ratings WHERE job_id = $1`, jobID); err != nil {
-		return nil, 0, fmt.Errorf("count ratings by job: %w", err)
+	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM ratings WHERE gig_id = $1`, gigID); err != nil {
+		return nil, 0, fmt.Errorf("count ratings by gig: %w", err)
 	}
 
 	query := `
-		SELECT id, job_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
-		FROM ratings WHERE job_id = $1
+		SELECT id, gig_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
+		FROM ratings WHERE gig_id = $1
 		ORDER BY created_at DESC
 		LIMIT $2 OFFSET $3`
 
 	var ratings []*models.Rating
-	if err := r.db.SelectContext(ctx, &ratings, query, jobID, pageSize, offset); err != nil {
-		return nil, 0, fmt.Errorf("get ratings by job: %w", err)
+	if err := r.db.SelectContext(ctx, &ratings, query, gigID, pageSize, offset); err != nil {
+		return nil, 0, fmt.Errorf("get ratings by gig: %w", err)
 	}
 	return ratings, total, nil
 }
@@ -128,7 +128,7 @@ func (r *RatingRepository) GetByRatedUserIDPaginated(
 	}
 
 	query := `
-		SELECT id, job_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
+		SELECT id, gig_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
 		FROM ratings
 		WHERE rated_user_id = $1
 		ORDER BY created_at DESC
@@ -141,24 +141,24 @@ func (r *RatingRepository) GetByRatedUserIDPaginated(
 	return ratings, total, nil
 }
 
-// ExistsByJobAndRater checks if a user already rated a specific job.
-func (r *RatingRepository) ExistsByJobAndRater(ctx context.Context, jobID, raterID uuid.UUID) (bool, error) {
+// ExistsByGigAndRater checks if a user already rated a specific gig.
+func (r *RatingRepository) ExistsByGigAndRater(ctx context.Context, gigID, raterID uuid.UUID) (bool, error) {
 	var exists bool
 	err := r.db.GetContext(ctx, &exists,
-		`SELECT EXISTS(SELECT 1 FROM ratings WHERE job_id = $1 AND rater_id = $2)`, jobID, raterID)
+		`SELECT EXISTS(SELECT 1 FROM ratings WHERE gig_id = $1 AND rater_id = $2)`, gigID, raterID)
 	return exists, err
 }
 
 // GetUserRatingSummary returns aggregated rating data for a user.
-// Returns one row even when the user has no ratings (so cancellation_count and completed_jobs counts are correct).
+// Returns one row even when the user has no ratings (so cancellation_count and completed_gigs counts are correct).
 func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid.UUID) (*models.UserRatingSummary, error) {
 	query := `
 		SELECT
 			$1::uuid AS user_id,
 			COALESCE((SELECT AVG(score) FROM ratings WHERE rated_user_id = $1), 0) AS avg_rating,
 			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1) AS total_ratings,
-			(SELECT COUNT(*) FROM jobs WHERE hired_user_id = $1 AND status = 'completed') AS completed_jobs_as_worker,
-			(SELECT COUNT(*) FROM jobs WHERE poster_id = $1 AND status = 'completed') AS completed_jobs_as_poster,
+			(SELECT COUNT(*) FROM gigs WHERE hired_user_id = $1 AND status = 'completed') AS completed_gigs_as_worker,
+			(SELECT COUNT(*) FROM gigs WHERE poster_id = $1 AND status = 'completed') AS completed_gigs_as_poster,
 			(SELECT COUNT(*) FROM cancellation_records WHERE user_id = $1) AS cancellation_count`
 
 	summary := &models.UserRatingSummary{}

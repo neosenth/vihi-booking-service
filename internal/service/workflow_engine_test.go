@@ -3,35 +3,35 @@ package service
 import (
 	"testing"
 
-	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
+	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
 )
 
 func TestWorkflowStateToProto_AwaitingStartApproval(t *testing.T) {
-	if got := workflowStateToProto(models.WorkflowStateAwaitingStartApproval); got != jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_AWAITING_START_APPROVAL {
+	if got := workflowStateToProto(models.WorkflowStateAwaitingStartApproval); got != gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_AWAITING_START_APPROVAL {
 		t.Fatalf("expected awaiting start approval proto state, got %v", got)
 	}
 }
 
 func TestWorkflowActionsForViewer_RequestAndApproveStart(t *testing.T) {
-	svc := &JobService{}
+	svc := &GigService{}
 	posterID := uuid.New()
 	workerID := uuid.New()
-	jobID := uuid.New()
+	gigID := uuid.New()
 
-	job := &models.Job{ID: jobID}
+	gig := &models.Gig{ID: gigID}
 
-	workerWorkflow := &models.JobWorkflowInstance{
+	workerWorkflow := &models.GigWorkflowInstance{
 		PosterID: posterID,
 		WorkerID: workerID,
 		State:    models.WorkflowStateAwaitingWorkerStart,
 	}
-	primary, secondary, requiresAttention := svc.workflowActionsForViewer(nil, workerWorkflow, job, workerID)
+	primary, secondary, requiresAttention := svc.workflowActionsForViewer(nil, workerWorkflow, gig, workerID)
 	if primary == nil {
 		t.Fatalf("expected worker primary action")
 	}
-	if primary.ActionType != jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_START_JOB {
+	if primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG {
 		t.Fatalf("expected start action, got %v", primary.ActionType)
 	}
 	if primary.Label != "Request Start" {
@@ -40,20 +40,20 @@ func TestWorkflowActionsForViewer_RequestAndApproveStart(t *testing.T) {
 	if !requiresAttention {
 		t.Fatalf("expected worker start request to require attention")
 	}
-	if len(secondary) != 1 || secondary[0].ActionType != jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_BACK_OUT {
+	if len(secondary) != 1 || secondary[0].ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_BACK_OUT {
 		t.Fatalf("expected back out secondary action, got %#v", secondary)
 	}
 
-	posterWorkflow := &models.JobWorkflowInstance{
+	posterWorkflow := &models.GigWorkflowInstance{
 		PosterID: posterID,
 		WorkerID: workerID,
 		State:    models.WorkflowStateAwaitingStartApproval,
 	}
-	primary, secondary, requiresAttention = svc.workflowActionsForViewer(nil, posterWorkflow, job, posterID)
+	primary, secondary, requiresAttention = svc.workflowActionsForViewer(nil, posterWorkflow, gig, posterID)
 	if primary == nil {
 		t.Fatalf("expected poster primary action")
 	}
-	if primary.ActionType != jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_START_JOB {
+	if primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG {
 		t.Fatalf("expected approve start action type, got %v", primary.ActionType)
 	}
 	if primary.Label != "Approve Start" {

@@ -9,7 +9,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-func (s *JobService) generateMediaToken() (string, error) {
+func (s *GigService) generateMediaToken() (string, error) {
 	secret := strings.TrimSpace(s.cfg.Service.MediaAuthSecret)
 	if secret == "" {
 		return "", fmt.Errorf("MEDIA_CDN_AUTH_SECRET not configured")
@@ -21,7 +21,7 @@ func (s *JobService) generateMediaToken() (string, error) {
 	return token.SignedString([]byte(secret))
 }
 
-func (s *JobService) getCDNURL(s3Key string, token string) string {
+func (s *GigService) getCDNURL(s3Key string, token string) string {
 	domain := strings.TrimSpace(s.cfg.Service.MediaCDNDomain)
 	if domain == "" {
 		return ""

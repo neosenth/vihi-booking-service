@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-job-service/internal/config"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/repository"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/service"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/config"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/repository"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/service"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
@@ -32,13 +32,13 @@ func main() {
 	}
 	defer db.Close()
 
-	svc := service.NewJobService(
-		repository.NewJobRepository(db),
+	svc := service.NewGigService(
+		repository.NewGigRepository(db),
 		repository.NewOrderRepository(db),
 		repository.NewWorkflowRepository(db),
 		repository.NewWorkflowEventRepository(db),
 		repository.NewWorkflowOutboxRepository(db),
-		repository.NewBidRepository(db),
+		repository.NewQuoteRepository(db),
 		repository.NewQuotaRepository(db),
 		repository.NewRatingRepository(db),
 		repository.NewCancellationRepository(db),
@@ -66,7 +66,7 @@ func main() {
 	}
 }
 
-func runStats(svc *service.JobService) {
+func runStats(svc *service.GigService) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	stats, err := svc.GetWorkflowOutboxStats(ctx)
@@ -80,7 +80,7 @@ func runStats(svc *service.JobService) {
 	log.Printf("pending=%d dead_letter=%d oldest_pending=%s", stats.PendingCount, stats.DeadLetterCount, oldest)
 }
 
-func runReplay(svc *service.JobService, args []string) {
+func runReplay(svc *service.GigService, args []string) {
 	filter := mustParseFilter(args)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -91,7 +91,7 @@ func runReplay(svc *service.JobService, args []string) {
 	log.Printf("replayed=%d", count)
 }
 
-func runRequeueDead(svc *service.JobService, args []string) {
+func runRequeueDead(svc *service.GigService, args []string) {
 	filter := mustParseFilter(args)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -102,7 +102,7 @@ func runRequeueDead(svc *service.JobService, args []string) {
 	log.Printf("requeued_dead_letters=%d", count)
 }
 
-func runRebuild(svc *service.JobService, args []string) {
+func runRebuild(svc *service.GigService, args []string) {
 	filter := mustParseFilter(args)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -116,7 +116,7 @@ func runRebuild(svc *service.JobService, args []string) {
 func mustParseFilter(args []string) service.WorkflowRepairFilter {
 	fs := flag.NewFlagSet("workflow-outbox-filter", flag.ExitOnError)
 	workflowID := fs.String("workflow-id", "", "workflow instance UUID")
-	jobID := fs.String("job-id", "", "job UUID")
+	gigID := fs.String("gig-id", "", "gig UUID")
 	conversationID := fs.String("conversation-id", "", "conversation UUID")
 	fromText := fs.String("from", "", "UTC RFC3339 lower bound")
 	toText := fs.String("to", "", "UTC RFC3339 upper bound")
@@ -126,7 +126,7 @@ func mustParseFilter(args []string) service.WorkflowRepairFilter {
 
 	return service.WorkflowRepairFilter{
 		WorkflowInstanceID: parseOptionalUUID("workflow-id", *workflowID),
-		JobID:              parseOptionalUUID("job-id", *jobID),
+		GigID:              parseOptionalUUID("gig-id", *gigID),
 		ConversationID:     parseOptionalUUID("conversation-id", *conversationID),
 		From:               parseOptionalTime("from", *fromText),
 		To:                 parseOptionalTime("to", *toText),

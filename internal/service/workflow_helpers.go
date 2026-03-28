@@ -6,19 +6,19 @@ import (
 	"fmt"
 	"math/big"
 
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
-	"git.xsenth.com/neosenth/vihi-job-service/pkg/errutil"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/pkg/errutil"
 	"github.com/google/uuid"
 )
 
 const happyCodeDigits = 4
 
-func (s *JobService) loadOrderAndConversation(ctx context.Context, job *models.Job) (*models.JobOrder, uuid.UUID, *models.Bid, error) {
-	if job == nil || !job.HiredBidID.Valid {
+func (s *GigService) loadOrderAndConversation(ctx context.Context, gig *models.Gig) (*models.GigOrder, uuid.UUID, *models.Quote, error) {
+	if gig == nil || !gig.HiredQuoteID.Valid {
 		return nil, uuid.Nil, nil, errutil.ErrNotFound
 	}
 
-	order, err := s.orderRepo.GetByJobID(ctx, job.ID)
+	order, err := s.orderRepo.GetByGigID(ctx, gig.ID)
 	if err != nil {
 		return nil, uuid.Nil, nil, err
 	}
@@ -26,15 +26,15 @@ func (s *JobService) loadOrderAndConversation(ctx context.Context, job *models.J
 		return nil, uuid.Nil, nil, errutil.ErrNotFound
 	}
 
-	bid, err := s.bidRepo.GetByID(ctx, job.HiredBidID.UUID)
+	quote, err := s.quoteRepo.GetByID(ctx, gig.HiredQuoteID.UUID)
 	if err != nil {
 		return nil, uuid.Nil, nil, err
 	}
-	if bid == nil || !bid.ConversationID.Valid {
+	if quote == nil || !quote.ConversationID.Valid {
 		return nil, uuid.Nil, nil, errutil.ErrNotFound
 	}
 
-	return order, bid.ConversationID.UUID, bid, nil
+	return order, quote.ConversationID.UUID, quote, nil
 }
 
 func generateHappyCode() (string, error) {

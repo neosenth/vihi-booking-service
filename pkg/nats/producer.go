@@ -10,51 +10,51 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// Event types for vihi.job.events.v1 (consumed by notification-service)
+// Event types for vihi.gig.events.v1 (consumed by notification-service)
 const (
-	EventCreated       = "job.created"
-	EventUpdated       = "job.updated"
-	EventBidPlaced     = "job.bid.placed"
-	EventBidAccepted   = "job.bid.accepted"
-	EventBidRejected   = "job.bid.rejected"
-	EventHired         = "job.hired"
-	EventCompleted     = "job.completed"
-	EventCancelled     = "job.cancelled"
-	EventQuotaRefunded = "job.quota_refunded"
-	EventBidWithdrawn  = "job.bid.withdrawn"
+	EventCreated       = "gig.created"
+	EventUpdated       = "gig.updated"
+	EventQuotePlaced     = "gig.quote.placed"
+	EventQuoteAccepted   = "gig.quote.accepted"
+	EventQuoteRejected   = "gig.quote.rejected"
+	EventHired         = "gig.hired"
+	EventCompleted     = "gig.completed"
+	EventCancelled     = "gig.cancelled"
+	EventQuotaRefunded = "gig.quota_refunded"
+	EventQuoteWithdrawn  = "gig.quote.withdrawn"
 )
 
-// JobEventPayload is the JSON payload for job events (must match notification-service consumer)
-type JobEventPayload struct {
+// GigEventPayload is the JSON payload for gig events (must match notification-service consumer)
+type GigEventPayload struct {
 	Event             string   `json:"event"`
 	EventID           string   `json:"event_id,omitempty"`
 	AggregateKey      string   `json:"aggregate_key,omitempty"`
-	JobID             string   `json:"job_id,omitempty"`
-	BidID             string   `json:"bid_id,omitempty"`
+	GigID             string   `json:"gig_id,omitempty"`
+	QuoteID             string   `json:"quote_id,omitempty"`
 	ConversationID    string   `json:"conversation_id,omitempty"`
 	ActorID           string   `json:"-"`
 	ActorUsername     string   `json:"actor_username,omitempty"`
 	ActorAvatarURL    string   `json:"actor_avatar_url,omitempty"`
 	ThumbnailURL      string   `json:"thumbnail_url,omitempty"`
 	PosterID          string   `json:"poster_id,omitempty"`
-	BidderID          string   `json:"bidder_id,omitempty"`
+	QuoterID          string   `json:"quoter_id,omitempty"`
 	HiredUserID       string   `json:"hired_user_id,omitempty"`
 	WorkerID          string   `json:"worker_id,omitempty"`
-	JobTitle          string   `json:"job_title,omitempty"`
+	GigTitle          string   `json:"gig_title,omitempty"`
 	Amount            int64    `json:"amount,omitempty"`
 	QuotaRefunded     bool     `json:"quota_refunded,omitempty"`
-	RejectedBidderIDs []string `json:"rejected_bidder_ids,omitempty"`
+	RejectedQuoterIDs []string `json:"rejected_quoter_ids,omitempty"`
 	CancelledBy       string   `json:"cancelled_by,omitempty"`
 }
 
-// Producer publishes job events to NATS for notification (and future feed) consumers
+// Producer publishes gig events to NATS for notification (and future feed) consumers
 type Producer struct {
 	nc      *nats.Conn
 	js      nats.JetStreamContext
 	subject string
 }
 
-// NewProducer creates a NATS producer for job events
+// NewProducer creates a NATS producer for gig events
 func NewProducer(servers []string, authToken, subject string) (*Producer, error) {
 	if len(servers) == 0 || subject == "" {
 		return nil, fmt.Errorf("NATS server URL and subject required")
@@ -66,7 +66,7 @@ func NewProducer(servers []string, authToken, subject string) (*Producer, error)
 	if strings.TrimSpace(authToken) == "" {
 		return nil, fmt.Errorf("NATS auth token is empty")
 	}
-	nc, err := nats.Connect(natsServers, nats.Token(authToken), nats.Name("vihi-job-service-producer"))
+	nc, err := nats.Connect(natsServers, nats.Token(authToken), nats.Name("vihi-gig-service-producer"))
 	if err != nil {
 		return nil, fmt.Errorf("connect NATS: %w", err)
 	}
@@ -82,12 +82,12 @@ func NewProducer(servers []string, authToken, subject string) (*Producer, error)
 	}, nil
 }
 
-// Publish sends a job event to NATS.
-func (p *Producer) Publish(ctx context.Context, payload JobEventPayload) error {
+// Publish sends a gig event to NATS.
+func (p *Producer) Publish(ctx context.Context, payload GigEventPayload) error {
 	if p == nil || p.js == nil {
 		return nil
 	}
-	payload = decorateJobEventPayload(payload)
+	payload = decorateGigEventPayload(payload)
 	value, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("marshal event %s: %w", payload.Event, err)
@@ -115,48 +115,48 @@ func (p *Producer) Close() error {
 	return nil
 }
 
-func decorateJobEventPayload(payload JobEventPayload) JobEventPayload {
-	payload.JobID = strings.TrimSpace(payload.JobID)
-	payload.BidID = strings.TrimSpace(payload.BidID)
+func decorateGigEventPayload(payload GigEventPayload) GigEventPayload {
+	payload.GigID = strings.TrimSpace(payload.GigID)
+	payload.QuoteID = strings.TrimSpace(payload.QuoteID)
 	payload.ConversationID = strings.TrimSpace(payload.ConversationID)
 	payload.AggregateKey = strings.TrimSpace(payload.AggregateKey)
 	payload.EventID = strings.TrimSpace(payload.EventID)
 
 	if payload.AggregateKey == "" {
-		payload.AggregateKey = jobAggregateKey(payload.JobID, payload.ConversationID)
+		payload.AggregateKey = gigAggregateKey(payload.GigID, payload.ConversationID)
 	}
 	if payload.EventID == "" {
-		payload.EventID = jobEventID(payload.Event, payload.JobID, payload.BidID, payload.ConversationID)
+		payload.EventID = gigEventID(payload.Event, payload.GigID, payload.QuoteID, payload.ConversationID)
 	}
 	return payload
 }
 
-func jobAggregateKey(jobID, conversationID string) string {
+func gigAggregateKey(gigID, conversationID string) string {
 	if conversationID != "" {
 		return "conversation:" + conversationID
 	}
-	if jobID != "" {
-		return "job:" + jobID
+	if gigID != "" {
+		return "gig:" + gigID
 	}
-	return "job:unknown"
+	return "gig:unknown"
 }
 
-func jobEventID(event, jobID, bidID, conversationID string) string {
+func gigEventID(event, gigID, quoteID, conversationID string) string {
 	event = strings.TrimSpace(event)
-	if bidID != "" {
+	if quoteID != "" {
 		if conversationID != "" {
-			return fmt.Sprintf("conversation:%s:bid:%s:%s", conversationID, bidID, event)
+			return fmt.Sprintf("conversation:%s:quote:%s:%s", conversationID, quoteID, event)
 		}
-		if jobID != "" {
-			return fmt.Sprintf("job:%s:bid:%s:%s", jobID, bidID, event)
+		if gigID != "" {
+			return fmt.Sprintf("gig:%s:quote:%s:%s", gigID, quoteID, event)
 		}
-		return fmt.Sprintf("bid:%s:%s", bidID, event)
+		return fmt.Sprintf("quote:%s:%s", quoteID, event)
 	}
 	if conversationID != "" {
 		return fmt.Sprintf("conversation:%s:%s", conversationID, event)
 	}
-	if jobID != "" {
-		return fmt.Sprintf("job:%s:%s", jobID, event)
+	if gigID != "" {
+		return fmt.Sprintf("gig:%s:%s", gigID, event)
 	}
 	return uuid.NewString() + ":" + event
 }

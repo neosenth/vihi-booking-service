@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
@@ -31,13 +31,13 @@ func (r *CancellationRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, reco
 
 func (r *CancellationRepository) create(ctx context.Context, exec dbExecutor, record *models.CancellationRecord) (*models.CancellationRecord, error) {
 	query := `
-		INSERT INTO cancellation_records (job_id, user_id, role, reason)
+		INSERT INTO cancellation_records (gig_id, user_id, role, reason)
 		VALUES ($1, $2, $3, $4)
-		RETURNING id, job_id, user_id, role, reason, created_at`
+		RETURNING id, gig_id, user_id, role, reason, created_at`
 
 	created := &models.CancellationRecord{}
 	err := exec.QueryRowxContext(ctx, query,
-		record.JobID, record.UserID, record.Role, record.Reason,
+		record.GigID, record.UserID, record.Role, record.Reason,
 	).StructScan(created)
 	if err != nil {
 		return nil, fmt.Errorf("create cancellation record: %w", err)

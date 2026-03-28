@@ -7,60 +7,60 @@ import (
 	"strings"
 	"time"
 
-	jobv1 "git.xsenth.com/neosenth/vihi-gen-go/job/v1"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
-	"git.xsenth.com/neosenth/vihi-job-service/pkg/errutil"
+	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/pkg/errutil"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
 
-func workflowStateToProto(state string) jobv1.JobWorkflowState {
+func workflowStateToProto(state string) gigv1.GigWorkflowState {
 	switch state {
 	case models.WorkflowStateAwaitingHire:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_AWAITING_HIRE
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_AWAITING_HIRE
 	case models.WorkflowStateAwaitingWorkerStart:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_AWAITING_WORKER_START
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_AWAITING_WORKER_START
 	case models.WorkflowStateAwaitingStartApproval:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_AWAITING_START_APPROVAL
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_AWAITING_START_APPROVAL
 	case models.WorkflowStateInProgress:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_IN_PROGRESS
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_IN_PROGRESS
 	case models.WorkflowStateCompletionRequested:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_COMPLETION_REQUESTED
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_COMPLETION_REQUESTED
 	case models.WorkflowStateHappyCodeIssued:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_HAPPY_CODE_ISSUED
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_HAPPY_CODE_ISSUED
 	case models.WorkflowStateCompleted:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_COMPLETED
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_COMPLETED
 	case models.WorkflowStateCancelledByPoster:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_CANCELLED_BY_POSTER
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLED_BY_POSTER
 	case models.WorkflowStateCancelledByWorker:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_CANCELLED_BY_WORKER
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLED_BY_WORKER
 	case models.WorkflowStateCancellationRequestedPoster:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_CANCELLATION_REQUESTED_BY_POSTER
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLATION_REQUESTED_BY_POSTER
 	case models.WorkflowStateCancellationRequestedWorker:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_CANCELLATION_REQUESTED_BY_WORKER
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLATION_REQUESTED_BY_WORKER
 	case models.WorkflowStateSuperseded:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_SUPERSEDED
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_SUPERSEDED
 	default:
-		return jobv1.JobWorkflowState_JOB_WORKFLOW_STATE_UNSPECIFIED
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_UNSPECIFIED
 	}
 }
 
-func workflowViewerRole(workflow *models.JobWorkflowInstance, viewerID uuid.UUID) jobv1.JobWorkflowViewerRole {
+func workflowViewerRole(workflow *models.GigWorkflowInstance, viewerID uuid.UUID) gigv1.GigWorkflowViewerRole {
 	if workflow == nil {
-		return jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_UNSPECIFIED
+		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_UNSPECIFIED
 	}
 	switch viewerID {
 	case workflow.PosterID:
-		return jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER
+		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER
 	case workflow.WorkerID:
-		return jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_WORKER
+		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER
 	default:
-		return jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_UNSPECIFIED
+		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_UNSPECIFIED
 	}
 }
 
-func workflowAction(actionType jobv1.JobWorkflowActionType, label string, style jobv1.WorkflowActionStyle, confirmTitle, confirmBody string) *jobv1.WorkflowAction {
-	out := &jobv1.WorkflowAction{
+func workflowAction(actionType gigv1.GigWorkflowActionType, label string, style gigv1.WorkflowActionStyle, confirmTitle, confirmBody string) *gigv1.WorkflowAction {
+	out := &gigv1.WorkflowAction{
 		ActionType: actionType,
 		Label:      label,
 		Style:      style,
@@ -108,128 +108,128 @@ func workflowProjectionKey(workflowID uuid.UUID, viewerID uuid.UUID) string {
 	return fmt.Sprintf("workflow:%s:viewer:%s:active", workflowID.String(), viewerID.String())
 }
 
-func (s *JobService) hasUserRatedJob(ctx context.Context, jobID, userID uuid.UUID) bool {
+func (s *GigService) hasUserRatedGig(ctx context.Context, gigID, userID uuid.UUID) bool {
 	if s.ratingRepo == nil {
 		return false
 	}
-	exists, err := s.ratingRepo.ExistsByJobAndRater(ctx, jobID, userID)
+	exists, err := s.ratingRepo.ExistsByGigAndRater(ctx, gigID, userID)
 	return err == nil && exists
 }
 
-func (s *JobService) workflowActionsForViewer(
+func (s *GigService) workflowActionsForViewer(
 	ctx context.Context,
-	workflow *models.JobWorkflowInstance,
-	job *models.Job,
+	workflow *models.GigWorkflowInstance,
+	gig *models.Gig,
 	viewerID uuid.UUID,
-) (primary *jobv1.WorkflowAction, secondary []*jobv1.WorkflowAction, requiresAttention bool) {
+) (primary *gigv1.WorkflowAction, secondary []*gigv1.WorkflowAction, requiresAttention bool) {
 	role := workflowViewerRole(workflow, viewerID)
 	switch workflow.State {
 	case models.WorkflowStateAwaitingHire:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER {
-			return workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_HIRE, "Hire", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				[]*jobv1.WorkflowAction{
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_REJECT, "Reject", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Reject bid?", "This closes this accepted bid path."),
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_HIRE, "Hire", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+				[]*gigv1.WorkflowAction{
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REJECT, "Reject", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Reject quote?", "This closes this accepted quote path."),
 				},
 				true
 		}
 	case models.WorkflowStateAwaitingWorkerStart:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_WORKER {
-			return workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_START_JOB, "Request Start", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				[]*jobv1.WorkflowAction{
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_BACK_OUT, "Back Out", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Back out of this job?", "The job will reopen and this hire attempt will end."),
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG, "Request Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+				[]*gigv1.WorkflowAction{
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_BACK_OUT, "Back Out", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Back out of this gig?", "The gig will reopen and this hire attempt will end."),
 				},
 				true
 		}
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
 			return nil,
-				[]*jobv1.WorkflowAction{
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN, "Cancel & Reopen", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel hire and reopen job?", "The hired worker will be removed and the job will reopen."),
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_CANCEL_JOB, "Cancel Job", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel this job?", "This closes the job instead of reopening it."),
+				[]*gigv1.WorkflowAction{
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN, "Cancel & Reopen", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel hire and reopen gig?", "The hired worker will be removed and the gig will reopen."),
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_GIG, "Cancel Gig", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel this gig?", "This closes the gig instead of reopening it."),
 				},
 				false
 		}
 	case models.WorkflowStateAwaitingStartApproval:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER {
-			return workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_START_JOB, "Approve Start", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				[]*jobv1.WorkflowAction{
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN, "Cancel & Reopen", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel hire and reopen job?", "The hired worker will be removed and the job will reopen."),
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_CANCEL_JOB, "Cancel Job", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel this job?", "This closes the job instead of reopening it."),
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG, "Approve Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+				[]*gigv1.WorkflowAction{
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN, "Cancel & Reopen", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel hire and reopen gig?", "The hired worker will be removed and the gig will reopen."),
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_GIG, "Cancel Gig", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Cancel this gig?", "This closes the gig instead of reopening it."),
 				},
 				true
 		}
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_WORKER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
 			return nil,
-				[]*jobv1.WorkflowAction{
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_BACK_OUT, "Back Out", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Back out of this job?", "The job will reopen and this hire attempt will end."),
+				[]*gigv1.WorkflowAction{
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_BACK_OUT, "Back Out", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Back out of this gig?", "The gig will reopen and this hire attempt will end."),
 				},
 				false
 		}
 	case models.WorkflowStateInProgress:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_WORKER {
-			return workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION, "Request Completion", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				[]*jobv1.WorkflowAction{
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_REQUEST_CANCELLATION, "Request Cancellation", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION, "Request Completion", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+				[]*gigv1.WorkflowAction{
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_CANCELLATION, "Request Cancellation", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
 				},
 				true
 		}
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
 			return nil,
-				[]*jobv1.WorkflowAction{
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_REQUEST_CANCELLATION, "Request Cancellation", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
+				[]*gigv1.WorkflowAction{
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_CANCELLATION, "Request Cancellation", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
 				},
 				false
 		}
 	case models.WorkflowStateCompletionRequested:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER {
-			return workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_ISSUE_HAPPY_CODE, "Issue Happy Code", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				[]*jobv1.WorkflowAction{
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_REQUEST_CANCELLATION, "Request Cancellation", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ISSUE_HAPPY_CODE, "Issue Happy Code", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+				[]*gigv1.WorkflowAction{
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_CANCELLATION, "Request Cancellation", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
 				},
 				true
 		}
 	case models.WorkflowStateHappyCodeIssued:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER {
-			return workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_VIEW_HAPPY_CODE, "View Code", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				[]*jobv1.WorkflowAction{
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_REGENERATE_HAPPY_CODE, "Regenerate", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
-					workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_RESEND_HAPPY_CODE, "Resend", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_VIEW_HAPPY_CODE, "View Code", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+				[]*gigv1.WorkflowAction{
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REGENERATE_HAPPY_CODE, "Regenerate", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RESEND_HAPPY_CODE, "Resend", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
 				},
 				true
 		}
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_WORKER {
-			return workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_ENTER_HAPPY_CODE, "Enter Code", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ENTER_HAPPY_CODE, "Enter Code", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				nil,
 				true
 		}
 	case models.WorkflowStateCompleted:
-		if !s.hasUserRatedJob(ctx, job.ID, viewerID) {
-			return workflowAction(jobv1.JobWorkflowActionType_JOB_WORKFLOW_ACTION_TYPE_RATE_NOW, "Rate Now", jobv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""), nil, true
+		if !s.hasUserRatedGig(ctx, gig.ID, viewerID) {
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_NOW, "Rate Now", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""), nil, true
 		}
 	}
 	return nil, nil, false
 }
 
-func (s *JobService) buildWorkflowCardForViewer(
+func (s *GigService) buildWorkflowCardForViewer(
 	ctx context.Context,
-	workflow *models.JobWorkflowInstance,
-	job *models.Job,
-	bid *models.Bid,
+	workflow *models.GigWorkflowInstance,
+	gig *models.Gig,
+	quote *models.Quote,
 	viewerID uuid.UUID,
-) *jobv1.WorkflowCard {
-	thumbnailURL := s.jobContentThumbnailURL(ctx, job.ContentID)
-	return s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, job, bid, viewerID, thumbnailURL)
+) *gigv1.WorkflowCard {
+	thumbnailURL := s.gigContentThumbnailURL(ctx, gig.ContentID)
+	return s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, viewerID, thumbnailURL)
 }
 
-func (s *JobService) buildWorkflowCardForViewerWithThumbnail(
+func (s *GigService) buildWorkflowCardForViewerWithThumbnail(
 	ctx context.Context,
-	workflow *models.JobWorkflowInstance,
-	job *models.Job,
-	bid *models.Bid,
+	workflow *models.GigWorkflowInstance,
+	gig *models.Gig,
+	quote *models.Quote,
 	viewerID uuid.UUID,
 	thumbnailURL string,
-) *jobv1.WorkflowCard {
-	primary, secondary, requiresAttention := s.workflowActionsForViewer(ctx, workflow, job, viewerID)
-	actions := make([]*jobv1.WorkflowAction, 0, 1+len(secondary))
+) *gigv1.WorkflowCard {
+	primary, secondary, requiresAttention := s.workflowActionsForViewer(ctx, workflow, gig, viewerID)
+	actions := make([]*gigv1.WorkflowAction, 0, 1+len(secondary))
 	if primary != nil {
 		actions = append(actions, primary)
 	}
@@ -239,76 +239,76 @@ func (s *JobService) buildWorkflowCardForViewerWithThumbnail(
 	body := workflowStateLabel(workflow.State)
 	switch workflow.State {
 	case models.WorkflowStateAwaitingHire:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER {
-			body = "You accepted this bid. Choose whether to hire or reject this path."
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
+			body = "You accepted this quote. Choose whether to hire or reject this path."
 		} else {
-			body = "Your bid was accepted. The poster still needs to hire you."
+			body = "Your quote was accepted. The poster still needs to hire you."
 		}
 	case models.WorkflowStateAwaitingWorkerStart:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_WORKER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
 			body = "You were hired. Request start when you are ready to begin."
 		} else {
-			body = "Waiting for the worker to request the job start."
+			body = "Waiting for the worker to request the gig start."
 		}
 	case models.WorkflowStateAwaitingStartApproval:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER {
-			body = "The worker requested to start. Approve to mark the job in progress."
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
+			body = "The worker requested to start. Approve to mark the gig in progress."
 		} else {
-			body = "Start requested. Waiting for the poster to approve the job start."
+			body = "Start requested. Waiting for the poster to approve the gig start."
 		}
 	case models.WorkflowStateInProgress:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_WORKER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
 			body = "Work is in progress. Request completion when you are done."
 		} else {
-			body = "The worker marked this job as started."
+			body = "The worker marked this gig as started."
 		}
 	case models.WorkflowStateCompletionRequested:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
 			body = "The worker requested completion. Issue the happy code to finish the flow."
 		} else {
 			body = "Completion requested. Waiting for the poster to issue a happy code."
 		}
 	case models.WorkflowStateHappyCodeIssued:
-		if role == jobv1.JobWorkflowViewerRole_JOB_WORKFLOW_VIEWER_ROLE_POSTER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
 			body = "Happy code issued. You can view, regenerate, or resend it."
 		} else {
-			body = "A happy code was issued. Enter it to complete the job."
+			body = "A happy code was issued. Enter it to complete the gig."
 		}
 	case models.WorkflowStateCompleted:
 		body = "This workflow is complete."
 	case models.WorkflowStateSuperseded:
-		body = "Another accepted bid path was chosen for this job."
+		body = "Another accepted quote path was chosen for this gig."
 	case models.WorkflowStateCancelledByPoster, models.WorkflowStateCancelledByWorker:
 		body = "This workflow was cancelled."
 	case models.WorkflowStateCancellationRequestedPoster, models.WorkflowStateCancellationRequestedWorker:
 		body = "Cancellation was requested. Waiting for support resolution."
 	}
 
-	cardKind := jobv1.WorkflowCardKind_WORKFLOW_CARD_KIND_INFORMATIONAL
+	cardKind := gigv1.WorkflowCardKind_WORKFLOW_CARD_KIND_INFORMATIONAL
 	if len(actions) > 0 {
-		cardKind = jobv1.WorkflowCardKind_WORKFLOW_CARD_KIND_ACTIONABLE
+		cardKind = gigv1.WorkflowCardKind_WORKFLOW_CARD_KIND_ACTIONABLE
 	}
 	if models.IsWorkflowTerminal(workflow.State) {
-		cardKind = jobv1.WorkflowCardKind_WORKFLOW_CARD_KIND_INFORMATIONAL
+		cardKind = gigv1.WorkflowCardKind_WORKFLOW_CARD_KIND_INFORMATIONAL
 	}
-	return &jobv1.WorkflowCard{
+	return &gigv1.WorkflowCard{
 		WorkflowInstanceId: workflow.ID.String(),
-		JobId:              job.ID.String(),
-		BidId:              bid.ID.String(),
+		GigId:              gig.ID.String(),
+		QuoteId:              quote.ID.String(),
 		ConversationId:     workflow.ConversationID.String(),
 		ViewerRole:         role,
 		WorkflowState:      workflowStateToProto(workflow.State),
 		Version:            workflow.Version,
 		CardKind:           cardKind,
 		ProjectionKey:      workflowProjectionKey(workflow.ID, viewerID),
-		Title:              job.Title,
+		Title:              gig.Title,
 		Body:               body,
-		JobTitle:           job.Title,
+		GigTitle:           gig.Title,
 		StateLabel:         workflowStateLabel(workflow.State),
-		Price:              bid.Amount,
-		Currency:           bid.Currency,
+		Price:              quote.Amount,
+		Currency:           quote.Currency,
 		MediaUrl:           thumbnailURL,
-		ContentId:          job.ContentID.String(),
+		ContentId:          gig.ContentID.String(),
 		RequiresAttention:  requiresAttention,
 		Actions:            actions,
 		UpdatedAt:          workflow.UpdatedAt.UnixMilli(),
@@ -316,64 +316,64 @@ func (s *JobService) buildWorkflowCardForViewerWithThumbnail(
 	}
 }
 
-func (s *JobService) buildWorkflowRibbonItemForViewer(
+func (s *GigService) buildWorkflowRibbonItemForViewer(
 	ctx context.Context,
-	workflow *models.JobWorkflowInstance,
-	job *models.Job,
-	bid *models.Bid,
+	workflow *models.GigWorkflowInstance,
+	gig *models.Gig,
+	quote *models.Quote,
 	viewerID uuid.UUID,
-) *jobv1.WorkflowRibbonItem {
-	card := s.buildWorkflowCardForViewer(ctx, workflow, job, bid, viewerID)
-	return s.buildWorkflowRibbonItemForViewerWithCard(workflow, job, bid, viewerID, card)
+) *gigv1.WorkflowRibbonItem {
+	card := s.buildWorkflowCardForViewer(ctx, workflow, gig, quote, viewerID)
+	return s.buildWorkflowRibbonItemForViewerWithCard(workflow, gig, quote, viewerID, card)
 }
 
-func (s *JobService) buildWorkflowRibbonItemForViewerWithCard(
-	workflow *models.JobWorkflowInstance,
-	job *models.Job,
-	bid *models.Bid,
+func (s *GigService) buildWorkflowRibbonItemForViewerWithCard(
+	workflow *models.GigWorkflowInstance,
+	gig *models.Gig,
+	quote *models.Quote,
 	viewerID uuid.UUID,
-	card *jobv1.WorkflowCard,
-) *jobv1.WorkflowRibbonItem {
+	card *gigv1.WorkflowCard,
+) *gigv1.WorkflowRibbonItem {
 	if card == nil {
 		return nil
 	}
-	var primary *jobv1.WorkflowAction
-	var secondary []*jobv1.WorkflowAction
+	var primary *gigv1.WorkflowAction
+	var secondary []*gigv1.WorkflowAction
 	if len(card.Actions) > 0 {
 		primary = card.Actions[0]
 	}
 	if len(card.Actions) > 1 {
 		secondary = card.Actions[1:]
 	}
-	description := strings.TrimSpace(job.Description.String)
+	description := strings.TrimSpace(gig.Description.String)
 	truncated := description
 	if len(truncated) > maxTruncatedDescLen {
 		truncated = truncated[:maxTruncatedDescLen] + "..."
 	}
-	locationName := strings.TrimSpace(job.LocationName.String)
+	locationName := strings.TrimSpace(gig.LocationName.String)
 	scheduled := int64(0)
-	if job.JobStartBy.Valid {
-		scheduled = job.JobStartBy.Time.UnixMilli()
+	if gig.GigStartBy.Valid {
+		scheduled = gig.GigStartBy.Time.UnixMilli()
 	}
-	return &jobv1.WorkflowRibbonItem{
+	return &gigv1.WorkflowRibbonItem{
 		WorkflowInstanceId:   workflow.ID.String(),
-		JobId:                job.ID.String(),
-		BidId:                bid.ID.String(),
+		GigId:                gig.ID.String(),
+		QuoteId:                quote.ID.String(),
 		ConversationId:       workflow.ConversationID.String(),
 		ViewerRole:           workflowViewerRole(workflow, viewerID),
 		WorkflowState:        workflowStateToProto(workflow.State),
 		Version:              workflow.Version,
-		Title:                job.Title,
+		Title:                gig.Title,
 		Description:          description,
 		TruncatedDescription: truncated,
 		StateLabel:           workflowStateLabel(workflow.State),
 		MediaUrl:             card.MediaUrl,
-		ContentId:            job.ContentID.String(),
-		IsUrgent:             job.Urgency == models.JobUrgencyUrgent,
+		ContentId:            gig.ContentID.String(),
+		IsUrgent:             gig.Urgency == models.GigUrgencyUrgent,
 		LocationName:         locationName,
 		ScheduledTime:        scheduled,
-		Price:                bid.Amount,
-		Currency:             bid.Currency,
+		Price:                quote.Amount,
+		Currency:             quote.Currency,
 		PrimaryAction:        primary,
 		SecondaryActions:     secondary,
 		RequiresAttention:    card.RequiresAttention,
@@ -382,102 +382,102 @@ func (s *JobService) buildWorkflowRibbonItemForViewerWithCard(
 	}
 }
 
-func workflowMilestoneCard(workflow *models.JobWorkflowInstance, job *models.Job, bid *models.Bid, title, body string) *jobv1.WorkflowCard {
-	if workflow == nil || job == nil || bid == nil {
+func workflowMilestoneCard(workflow *models.GigWorkflowInstance, gig *models.Gig, quote *models.Quote, title, body string) *gigv1.WorkflowCard {
+	if workflow == nil || gig == nil || quote == nil {
 		return nil
 	}
-	return &jobv1.WorkflowCard{
+	return &gigv1.WorkflowCard{
 		WorkflowInstanceId: workflow.ID.String(),
-		JobId:              job.ID.String(),
-		BidId:              bid.ID.String(),
+		GigId:              gig.ID.String(),
+		QuoteId:              quote.ID.String(),
 		ConversationId:     workflow.ConversationID.String(),
 		WorkflowState:      workflowStateToProto(workflow.State),
 		Version:            workflow.Version,
-		CardKind:           jobv1.WorkflowCardKind_WORKFLOW_CARD_KIND_MILESTONE,
+		CardKind:           gigv1.WorkflowCardKind_WORKFLOW_CARD_KIND_MILESTONE,
 		ProjectionKey:      fmt.Sprintf("workflow:%s:milestone:%d", workflow.ID.String(), workflow.Version),
 		Title:              title,
 		Body:               body,
-		JobTitle:           job.Title,
+		GigTitle:           gig.Title,
 		StateLabel:         workflowStateLabel(workflow.State),
-		Price:              bid.Amount,
-		Currency:           bid.Currency,
+		Price:              quote.Amount,
+		Currency:           quote.Currency,
 		UpdatedAt:          time.Now().UnixMilli(),
 		IsTerminal:         models.IsWorkflowTerminal(workflow.State),
 	}
 }
 
-func (s *JobService) workflowSnapshotForViewer(
+func (s *GigService) workflowSnapshotForViewer(
 	ctx context.Context,
 	viewerID uuid.UUID,
-	workflow *models.JobWorkflowInstance,
-	job *models.Job,
-	bid *models.Bid,
+	workflow *models.GigWorkflowInstance,
+	gig *models.Gig,
+	quote *models.Quote,
 	displayHappyCode string,
-) *jobv1.WorkflowSnapshot {
-	thumbnailURL := s.jobContentThumbnailURL(ctx, job.ContentID)
-	card := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, job, bid, viewerID, thumbnailURL)
-	cards := make([]*jobv1.WorkflowCard, 0, 1)
+) *gigv1.WorkflowSnapshot {
+	thumbnailURL := s.gigContentThumbnailURL(ctx, gig.ContentID)
+	card := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, viewerID, thumbnailURL)
+	cards := make([]*gigv1.WorkflowCard, 0, 1)
 	if card != nil {
 		cards = append(cards, card)
 	}
-	return &jobv1.WorkflowSnapshot{
-		RibbonItem:       s.buildWorkflowRibbonItemForViewerWithCard(workflow, job, bid, viewerID, card),
+	return &gigv1.WorkflowSnapshot{
+		RibbonItem:       s.buildWorkflowRibbonItemForViewerWithCard(workflow, gig, quote, viewerID, card),
 		Cards:            cards,
 		DisplayHappyCode: strings.TrimSpace(displayHappyCode),
 	}
 }
 
-func (s *JobService) ensureAcceptedWorkflow(ctx context.Context, job *models.Job, bid *models.Bid) (*models.JobWorkflowInstance, error) {
+func (s *GigService) ensureAcceptedWorkflow(ctx context.Context, gig *models.Gig, quote *models.Quote) (*models.GigWorkflowInstance, error) {
 	if s.workflowRepo == nil {
 		return nil, errutil.ErrUnavailable
 	}
-	existing, err := s.workflowRepo.GetLatestActiveByBidID(ctx, bid.ID)
+	existing, err := s.workflowRepo.GetLatestActiveByQuoteID(ctx, quote.ID)
 	if err != nil {
 		return nil, err
 	}
 	if existing != nil {
 		return existing, nil
 	}
-	if !bid.ConversationID.Valid {
-		return nil, errutil.WrapError(errutil.ErrInvalidInput, "accepted bid missing conversation")
+	if !quote.ConversationID.Valid {
+		return nil, errutil.WrapError(errutil.ErrInvalidInput, "accepted quote missing conversation")
 	}
-	return s.workflowRepo.Create(ctx, &models.JobWorkflowInstance{
-		JobID:          job.ID,
-		BidID:          bid.ID,
-		ConversationID: bid.ConversationID.UUID,
-		PosterID:       job.PosterID,
-		WorkerID:       bid.BidderID,
+	return s.workflowRepo.Create(ctx, &models.GigWorkflowInstance{
+		GigID:          gig.ID,
+		QuoteID:          quote.ID,
+		ConversationID: quote.ConversationID.UUID,
+		PosterID:       gig.PosterID,
+		WorkerID:       quote.QuoterID,
 		State:          models.WorkflowStateAwaitingHire,
 		Version:        1,
 	})
 }
 
-func (s *JobService) ensureAcceptedWorkflowTx(ctx context.Context, tx *sqlx.Tx, job *models.Job, bid *models.Bid) (*models.JobWorkflowInstance, error) {
+func (s *GigService) ensureAcceptedWorkflowTx(ctx context.Context, tx *sqlx.Tx, gig *models.Gig, quote *models.Quote) (*models.GigWorkflowInstance, error) {
 	if s.workflowRepo == nil {
 		return nil, errutil.ErrUnavailable
 	}
-	existing, err := s.workflowRepo.GetLatestActiveByBidID(ctx, bid.ID)
+	existing, err := s.workflowRepo.GetLatestActiveByQuoteID(ctx, quote.ID)
 	if err != nil {
 		return nil, err
 	}
 	if existing != nil {
 		return existing, nil
 	}
-	if !bid.ConversationID.Valid {
-		return nil, errutil.WrapError(errutil.ErrInvalidInput, "accepted bid missing conversation")
+	if !quote.ConversationID.Valid {
+		return nil, errutil.WrapError(errutil.ErrInvalidInput, "accepted quote missing conversation")
 	}
-	return s.workflowRepo.CreateTx(ctx, tx, &models.JobWorkflowInstance{
-		JobID:          job.ID,
-		BidID:          bid.ID,
-		ConversationID: bid.ConversationID.UUID,
-		PosterID:       job.PosterID,
-		WorkerID:       bid.BidderID,
+	return s.workflowRepo.CreateTx(ctx, tx, &models.GigWorkflowInstance{
+		GigID:          gig.ID,
+		QuoteID:          quote.ID,
+		ConversationID: quote.ConversationID.UUID,
+		PosterID:       gig.PosterID,
+		WorkerID:       quote.QuoterID,
 		State:          models.WorkflowStateAwaitingHire,
 		Version:        1,
 	})
 }
 
-func (s *JobService) loadWorkflowContext(ctx context.Context, workflowID uuid.UUID) (*models.JobWorkflowInstance, *models.Job, *models.Bid, *models.JobOrder, error) {
+func (s *GigService) loadWorkflowContext(ctx context.Context, workflowID uuid.UUID) (*models.GigWorkflowInstance, *models.Gig, *models.Quote, *models.GigOrder, error) {
 	if s.workflowRepo == nil {
 		return nil, nil, nil, nil, errutil.ErrUnavailable
 	}
@@ -488,25 +488,25 @@ func (s *JobService) loadWorkflowContext(ctx context.Context, workflowID uuid.UU
 	if workflow == nil {
 		return nil, nil, nil, nil, errutil.ErrNotFound
 	}
-	job, err := s.jobRepo.GetByID(ctx, workflow.JobID)
+	gig, err := s.gigRepo.GetByID(ctx, workflow.GigID)
 	if err != nil {
-		return nil, nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "get workflow job")
+		return nil, nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "get workflow gig")
 	}
-	if job == nil {
+	if gig == nil {
 		return nil, nil, nil, nil, errutil.ErrNotFound
 	}
-	bid, err := s.bidRepo.GetByID(ctx, workflow.BidID)
+	quote, err := s.quoteRepo.GetByID(ctx, workflow.QuoteID)
 	if err != nil {
-		return nil, nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "get workflow bid")
+		return nil, nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "get workflow quote")
 	}
-	if bid == nil {
+	if quote == nil {
 		return nil, nil, nil, nil, errutil.ErrNotFound
 	}
-	order, err := s.orderRepo.GetByJobID(ctx, workflow.JobID)
+	order, err := s.orderRepo.GetByGigID(ctx, workflow.GigID)
 	if err != nil {
 		return nil, nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "get workflow order")
 	}
-	return workflow, job, bid, order, nil
+	return workflow, gig, quote, order, nil
 }
 
 func makeNullString(value string) sql.NullString {

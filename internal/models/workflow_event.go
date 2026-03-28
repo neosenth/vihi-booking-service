@@ -12,10 +12,10 @@ const (
 	WorkflowOutboxDestinationChat    = "chat"
 	WorkflowOutboxDestinationNATS    = "nats"
 
-	WorkflowOutboxOperationJobContentSync  = "job_content_sync"
+	WorkflowOutboxOperationGigContentSync  = "gig_content_sync"
 	WorkflowOutboxOperationSmartCardUpsert = "smart_card_upsert"
 	WorkflowOutboxOperationMilestoneUpsert = "workflow_milestone_upsert"
-	WorkflowOutboxOperationJobEventPublish = "job_event_publish"
+	WorkflowOutboxOperationGigEventPublish = "gig_event_publish"
 
 	WorkflowOutboxStatusPending    = "pending"
 	WorkflowOutboxStatusLeased     = "leased"
@@ -23,11 +23,11 @@ const (
 	WorkflowOutboxStatusDeadLetter = "dead_letter"
 )
 
-type JobWorkflowEvent struct {
+type GigWorkflowEvent struct {
 	ID                 uuid.UUID     `db:"id"`
 	WorkflowInstanceID uuid.NullUUID `db:"workflow_instance_id"`
-	JobID              uuid.UUID     `db:"job_id"`
-	BidID              uuid.NullUUID `db:"bid_id"`
+	GigID              uuid.UUID     `db:"gig_id"`
+	QuoteID              uuid.NullUUID `db:"quote_id"`
 	ConversationID     uuid.NullUUID `db:"conversation_id"`
 	EventType          string        `db:"event_type"`
 	WorkflowVersion    int64         `db:"workflow_version"`
@@ -37,7 +37,7 @@ type JobWorkflowEvent struct {
 	CreatedAt          time.Time     `db:"created_at"`
 }
 
-type JobOutboxEvent struct {
+type GigOutboxEvent struct {
 	ID              uuid.UUID      `db:"id"`
 	WorkflowEventID uuid.UUID      `db:"workflow_event_id"`
 	Destination     string         `db:"destination"`

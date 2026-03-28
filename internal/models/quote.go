@@ -7,20 +7,20 @@ import (
 	"github.com/google/uuid"
 )
 
-// Bid status constants
+// Quote status constants
 const (
-	BidStatusPending   = "pending"
-	BidStatusAccepted  = "accepted"
-	BidStatusRejected  = "rejected"
-	BidStatusWithdrawn = "withdrawn"
-	BidStatusHired     = "hired"
+	QuoteStatusPending   = "pending"
+	QuoteStatusAccepted  = "accepted"
+	QuoteStatusRejected  = "rejected"
+	QuoteStatusWithdrawn = "withdrawn"
+	QuoteStatusHired     = "hired"
 )
 
-// Bid represents a bid on a job
-type Bid struct {
+// Quote represents a quote on a gig
+type Quote struct {
 	ID       uuid.UUID `db:"id"`
-	JobID    uuid.UUID `db:"job_id"`
-	BidderID uuid.UUID `db:"bidder_id"`
+	GigID    uuid.UUID `db:"gig_id"`
+	QuoterID uuid.UUID `db:"quoter_id"`
 
 	Amount         int64          `db:"amount"`
 	Currency       string         `db:"currency"`

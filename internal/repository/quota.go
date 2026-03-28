@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/jmoiron/sqlx"
 )
 
-// QuotaRepository handles bid quota database operations
+// QuotaRepository handles quote quota database operations
 type QuotaRepository struct {
 	db *sqlx.DB
 }
@@ -20,22 +20,22 @@ func NewQuotaRepository(db *sqlx.DB) *QuotaRepository {
 }
 
 // GetOrCreate retrieves the quota for today, creating it if needed (UPSERT)
-func (r *QuotaRepository) GetOrCreate(ctx context.Context, identityKey string, defaultLimit int) (*models.BidQuota, error) {
+func (r *QuotaRepository) GetOrCreate(ctx context.Context, identityKey string, defaultLimit int) (*models.QuoteQuota, error) {
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 
 	query := `
-		INSERT INTO bid_quotas (identity_key, quota_date, daily_limit, used_count)
+		INSERT INTO quote_quotas (identity_key, quota_date, daily_limit, used_count)
 		VALUES ($1, $2, $3, 0)
 		ON CONFLICT (identity_key, quota_date) DO NOTHING
 		RETURNING identity_key, quota_date, daily_limit, used_count`
 
-	quota := &models.BidQuota{}
+	quota := &models.QuoteQuota{}
 	err := r.db.QueryRowxContext(ctx, query, identityKey, today, defaultLimit).StructScan(quota)
 	if err != nil {
 		// Row already existed, fetch it
-		getQ := `SELECT identity_key, quota_date, daily_limit, used_count FROM bid_quotas WHERE identity_key = $1 AND quota_date = $2`
+		getQ := `SELECT identity_key, quota_date, daily_limit, used_count FROM quote_quotas WHERE identity_key = $1 AND quota_date = $2`
 		if err := r.db.GetContext(ctx, quota, getQ, identityKey, today); err != nil {
-			return nil, fmt.Errorf("get bid quota: %w", err)
+			return nil, fmt.Errorf("get quote quota: %w", err)
 		}
 	}
 	return quota, nil
@@ -46,7 +46,7 @@ func (r *QuotaRepository) IncrementUsed(ctx context.Context, identityKey string)
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 
 	result, err := r.db.ExecContext(ctx, `
-		UPDATE bid_quotas SET used_count = used_count + 1
+		UPDATE quote_quotas SET used_count = used_count + 1
 		WHERE identity_key = $1 AND quota_date = $2 AND used_count < daily_limit`,
 		identityKey, today)
 	if err != nil {
@@ -64,7 +64,7 @@ func (r *QuotaRepository) IncrementUsedTx(ctx context.Context, tx *sqlx.Tx, iden
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 
 	result, err := tx.ExecContext(ctx, `
-		UPDATE bid_quotas SET used_count = used_count + 1
+		UPDATE quote_quotas SET used_count = used_count + 1
 		WHERE identity_key = $1 AND quota_date = $2 AND used_count < daily_limit`,
 		identityKey, today)
 	if err != nil {
@@ -80,7 +80,7 @@ func (r *QuotaRepository) IncrementUsedTx(ctx context.Context, tx *sqlx.Tx, iden
 // DecrementUsed decrements used_count (for refunds on rejection/withdrawal)
 func (r *QuotaRepository) DecrementUsed(ctx context.Context, identityKey string, quotaDate time.Time) error {
 	_, err := r.db.ExecContext(ctx, `
-		UPDATE bid_quotas SET used_count = GREATEST(used_count - 1, 0)
+		UPDATE quote_quotas SET used_count = GREATEST(used_count - 1, 0)
 		WHERE identity_key = $1 AND quota_date = $2`,
 		identityKey, quotaDate.Truncate(24*time.Hour))
 	if err != nil {

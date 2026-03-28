@@ -3,15 +3,15 @@ package service
 import (
 	"testing"
 
-	"git.xsenth.com/neosenth/vihi-job-service/internal/config"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/config"
 )
 
-func newRatingValidationService() *JobService {
-	return &JobService{
+func newRatingValidationService() *GigService {
+	return &GigService{
 		cfg: &config.Config{
-			Redis:   config.RedisConfig{KeyPrefix: "job-service"},
+			Redis:   config.RedisConfig{KeyPrefix: "gig-service"},
 			Service: config.ServiceConfig{MediaCDNDomain: "media.vihi.neosenth.com"},
-			Job: config.JobConfig{
+			Gig: config.GigConfig{
 				ReviewMaxPhotos: 3,
 				ReviewMaxVideos: 2,
 			},

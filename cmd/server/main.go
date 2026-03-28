@@ -12,14 +12,14 @@ import (
 
 	"connectrpc.com/connect"
 	"connectrpc.com/grpcreflect"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/client"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/config"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/handler"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/middleware"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/repository"
-	"git.xsenth.com/neosenth/vihi-job-service/internal/service"
-	natspkg "git.xsenth.com/neosenth/vihi-job-service/pkg/nats"
-	s3storage "git.xsenth.com/neosenth/vihi-job-service/pkg/s3"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/config"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/handler"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/middleware"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/repository"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/service"
+	natspkg "git.xsenth.com/neosenth/vihi-gig-service/pkg/nats"
+	s3storage "git.xsenth.com/neosenth/vihi-gig-service/pkg/s3"
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
 	"github.com/redis/go-redis/v9"
@@ -28,7 +28,7 @@ import (
 )
 
 func main() {
-	log.Println("Starting vihi-job-service...")
+	log.Println("Starting vihi-gig-service...")
 
 	// Load configuration
 	cfg, err := config.Load()
@@ -59,21 +59,21 @@ func main() {
 	log.Println("Connected to Redis")
 
 	// Initialize repositories
-	jobRepo := repository.NewJobRepository(db)
+	gigRepo := repository.NewGigRepository(db)
 	orderRepo := repository.NewOrderRepository(db)
 	workflowRepo := repository.NewWorkflowRepository(db)
 	workflowEventRepo := repository.NewWorkflowEventRepository(db)
 	outboxRepo := repository.NewWorkflowOutboxRepository(db)
-	bidRepo := repository.NewBidRepository(db)
+	quoteRepo := repository.NewQuoteRepository(db)
 	quotaRepo := repository.NewQuotaRepository(db)
 	ratingRepo := repository.NewRatingRepository(db)
 	cancellationRepo := repository.NewCancellationRepository(db)
 
-	// Initialize user client (for phone lookup in bid quota)
+	// Initialize user client (for phone lookup in quote quota)
 	userClient := client.NewUserClient(cfg.UserService.BaseURL, 5*time.Second)
 	log.Printf("User service client initialized: %s", cfg.UserService.BaseURL)
 
-	// Initialize chat client (for conversation creation on bid accept)
+	// Initialize chat client (for conversation creation on quote accept)
 	chatClient := client.NewChatClient(cfg.ChatService.BaseURL, 5*time.Second)
 	log.Printf("Chat service client initialized: %s", cfg.ChatService.BaseURL)
 
@@ -95,28 +95,28 @@ func main() {
 		log.Fatalf("Failed to initialize S3 client: %v", err)
 	}
 
-	// Optional NATS producer for job events (notifications)
-	var jobProducer *natspkg.Producer
-	if len(cfg.NATS.Servers) > 0 && cfg.NATS.Subjects.JobEvents != "" {
+	// Optional NATS producer for gig events (notifications)
+	var gigProducer *natspkg.Producer
+	if len(cfg.NATS.Servers) > 0 && cfg.NATS.Subjects.GigEvents != "" {
 		var err error
-		jobProducer, err = natspkg.NewProducer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.Subjects.JobEvents)
+		gigProducer, err = natspkg.NewProducer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.Subjects.GigEvents)
 		if err != nil {
-			log.Fatalf("Failed to create job events NATS producer: %v", err)
+			log.Fatalf("Failed to create gig events NATS producer: %v", err)
 		}
-		defer jobProducer.Close()
-		log.Printf("Job events NATS producer initialized: subject=%s", cfg.NATS.Subjects.JobEvents)
+		defer gigProducer.Close()
+		log.Printf("Gig events NATS producer initialized: subject=%s", cfg.NATS.Subjects.GigEvents)
 	} else {
-		log.Println("NATS not configured; job event notifications disabled")
+		log.Println("NATS not configured; gig event notifications disabled")
 	}
 
 	// Initialize service
-	jobService := service.NewJobService(
-		jobRepo,
+	gigService := service.NewGigService(
+		gigRepo,
 		orderRepo,
 		workflowRepo,
 		workflowEventRepo,
 		outboxRepo,
-		bidRepo,
+		quoteRepo,
 		quotaRepo,
 		ratingRepo,
 		cancellationRepo,
@@ -125,13 +125,13 @@ func main() {
 		contentClient,
 		s3Client,
 		redisClient,
-		jobProducer,
+		gigProducer,
 		cfg,
 	)
 
 	// Initialize handlers
-	jobHandler := handler.NewJobHandler(jobService)
-	internalHandler := handler.NewInternalJobHandler(jobService)
+	gigHandler := handler.NewGigHandler(gigService)
+	internalHandler := handler.NewInternalGigHandler(gigService)
 
 	// Create interceptors
 	interceptors := connect.WithInterceptors(
@@ -139,23 +139,23 @@ func main() {
 	)
 
 	// Register Connect-RPC handlers
-	jobPath, jobConnectHandler := handler.NewJobServiceHandler(jobHandler, interceptors)
-	internalPath, internalConnectHandler := handler.NewInternalJobServiceHandler(internalHandler, interceptors)
+	gigPath, gigConnectHandler := handler.NewGigServiceHandler(gigHandler, interceptors)
+	internalPath, internalConnectHandler := handler.NewInternalGigServiceHandler(internalHandler, interceptors)
 
 	// Create HTTP mux
 	mux := http.NewServeMux()
-	mux.Handle(jobPath, jobConnectHandler)
+	mux.Handle(gigPath, gigConnectHandler)
 	mux.Handle(internalPath, internalConnectHandler)
 
 	// gRPC reflection for gateway discovery
 	if cfg.Service.EnableReflection {
 		reflector := grpcreflect.NewStaticReflector(
-			handler.JobServiceName,
-			handler.InternalJobServiceName,
+			handler.GigServiceName,
+			handler.InternalGigServiceName,
 		)
 		mux.Handle(grpcreflect.NewHandlerV1(reflector))
 		mux.Handle(grpcreflect.NewHandlerV1Alpha(reflector))
-		log.Printf("gRPC reflection enabled for %s & %s", handler.JobServiceName, handler.InternalJobServiceName)
+		log.Printf("gRPC reflection enabled for %s & %s", handler.GigServiceName, handler.InternalGigServiceName)
 	}
 
 	// Health check endpoint
@@ -198,17 +198,17 @@ func main() {
 		}
 	}()
 
-	// Job expiry cron: mark open jobs with deadline < now as expired
+	// Gig expiry cron: mark open gigs with deadline < now as expired
 	cronCtx, cronCancel := context.WithCancel(context.Background())
 	defer cronCancel()
-	if cfg.Job.ExpiryCheckInterval > 0 {
-		go runExpiryCron(cronCtx, jobService, cfg.Job.ExpiryCheckInterval)
-		log.Printf("Job expiry cron started (interval=%s)", cfg.Job.ExpiryCheckInterval)
+	if cfg.Gig.ExpiryCheckInterval > 0 {
+		go runExpiryCron(cronCtx, gigService, cfg.Gig.ExpiryCheckInterval)
+		log.Printf("Gig expiry cron started (interval=%s)", cfg.Gig.ExpiryCheckInterval)
 	}
 
 	dispatcherCtx, dispatcherCancel := context.WithCancel(context.Background())
 	defer dispatcherCancel()
-	go jobService.StartWorkflowOutboxDispatcher(dispatcherCtx)
+	go gigService.StartWorkflowOutboxDispatcher(dispatcherCtx)
 
 	// Wait for interrupt signal
 	quit := make(chan os.Signal, 1)
@@ -230,8 +230,8 @@ func main() {
 	log.Println("Server stopped")
 }
 
-// runExpiryCron runs ExpireDueJobs at the given interval until ctx is cancelled.
-func runExpiryCron(ctx context.Context, jobService *service.JobService, interval time.Duration) {
+// runExpiryCron runs ExpireDueGigs at the given interval until ctx is cancelled.
+func runExpiryCron(ctx context.Context, gigService *service.GigService, interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
@@ -239,8 +239,8 @@ func runExpiryCron(ctx context.Context, jobService *service.JobService, interval
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if _, err := jobService.ExpireDueJobs(context.Background()); err != nil {
-				log.Printf("[Job] expiry cron error: %v", err)
+			if _, err := gigService.ExpireDueGigs(context.Background()); err != nil {
+				log.Printf("[Gig] expiry cron error: %v", err)
 			}
 		}
 	}

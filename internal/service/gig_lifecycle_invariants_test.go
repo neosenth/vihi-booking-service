@@ -3,14 +3,14 @@ package service
 import (
 	"testing"
 
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 )
 
 func TestAcceptedDemotionsCount(t *testing.T) {
-	rejected := []models.RejectedBidInfo{
-		{Status: models.BidStatusAccepted},
-		{Status: models.BidStatusPending},
-		{Status: models.BidStatusAccepted},
+	rejected := []models.RejectedQuoteInfo{
+		{Status: models.QuoteStatusAccepted},
+		{Status: models.QuoteStatusPending},
+		{Status: models.QuoteStatusAccepted},
 	}
 	if got := acceptedDemotionsCount(rejected, true); got != 3 {
 		t.Fatalf("includeSelected=true: expected 3, got %d", got)

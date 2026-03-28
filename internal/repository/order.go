@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-job-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
@@ -19,40 +19,40 @@ func NewOrderRepository(db *sqlx.DB) *OrderRepository {
 	return &OrderRepository{db: db}
 }
 
-func (r *OrderRepository) Create(ctx context.Context, order *models.JobOrder) (*models.JobOrder, error) {
+func (r *OrderRepository) Create(ctx context.Context, order *models.GigOrder) (*models.GigOrder, error) {
 	const q = `
-		INSERT INTO job_orders (
-			job_id, poster_id, worker_id, hired_bid_id,
+		INSERT INTO gig_orders (
+			gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id, job_id, poster_id, worker_id, hired_bid_id,
+		RETURNING id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at`
-	out := &models.JobOrder{}
+	out := &models.GigOrder{}
 	if err := r.db.QueryRowxContext(
 		ctx, q,
-		order.JobID, order.PosterID, order.WorkerID, order.HiredBidID,
+		order.GigID, order.PosterID, order.WorkerID, order.HiredQuoteID,
 		order.EstimatedPrice, order.AcceptedPrice, order.Currency, order.Status,
 	).StructScan(out); err != nil {
-		return nil, fmt.Errorf("create job order: %w", err)
+		return nil, fmt.Errorf("create gig order: %w", err)
 	}
 	return out, nil
 }
 
-func (r *OrderRepository) GetByJobID(ctx context.Context, jobID uuid.UUID) (*models.JobOrder, error) {
+func (r *OrderRepository) GetByGigID(ctx context.Context, gigID uuid.UUID) (*models.GigOrder, error) {
 	const q = `
-		SELECT id, job_id, poster_id, worker_id, hired_bid_id,
+		SELECT id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at
-		FROM job_orders WHERE job_id = $1`
-	out := &models.JobOrder{}
-	if err := r.db.GetContext(ctx, out, q, jobID); err != nil {
+		FROM gig_orders WHERE gig_id = $1`
+	out := &models.GigOrder{}
+	if err := r.db.GetContext(ctx, out, q, gigID); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
-		return nil, fmt.Errorf("get order by job id: %w", err)
+		return nil, fmt.Errorf("get order by gig id: %w", err)
 	}
 	return out, nil
 }
@@ -61,7 +61,7 @@ func (r *OrderRepository) HasActiveOrderBetweenUsers(ctx context.Context, userA,
 	const q = `
 		SELECT EXISTS(
 			SELECT 1
-			FROM job_orders
+			FROM gig_orders
 			WHERE status = $3
 			  AND (
 				(poster_id = $1 AND worker_id = $2)
@@ -77,41 +77,41 @@ func (r *OrderRepository) HasActiveOrderBetweenUsers(ctx context.Context, userA,
 	return exists, nil
 }
 
-// BatchGetByJobIDs retrieves orders by multiple job IDs (for ListActiveJobsForConversation).
-func (r *OrderRepository) BatchGetByJobIDs(ctx context.Context, jobIDs []uuid.UUID) (map[uuid.UUID]*models.JobOrder, error) {
-	if len(jobIDs) == 0 {
-		return make(map[uuid.UUID]*models.JobOrder), nil
+// BatchGetByGigIDs retrieves orders by multiple gig IDs (for ListActiveGigsForConversation).
+func (r *OrderRepository) BatchGetByGigIDs(ctx context.Context, gigIDs []uuid.UUID) (map[uuid.UUID]*models.GigOrder, error) {
+	if len(gigIDs) == 0 {
+		return make(map[uuid.UUID]*models.GigOrder), nil
 	}
 	query, args, err := sqlx.In(`
-		SELECT id, job_id, poster_id, worker_id, hired_bid_id,
+		SELECT id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at
-		FROM job_orders WHERE job_id IN (?)`, jobIDs)
+		FROM gig_orders WHERE gig_id IN (?)`, gigIDs)
 	if err != nil {
 		return nil, fmt.Errorf("batch get orders: %w", err)
 	}
 	query = r.db.Rebind(query)
-	var orders []*models.JobOrder
+	var orders []*models.GigOrder
 	if err := r.db.SelectContext(ctx, &orders, query, args...); err != nil {
 		return nil, fmt.Errorf("batch get orders: %w", err)
 	}
-	result := make(map[uuid.UUID]*models.JobOrder, len(orders))
+	result := make(map[uuid.UUID]*models.GigOrder, len(orders))
 	for _, o := range orders {
-		result[o.JobID] = o
+		result[o.GigID] = o
 	}
 	return result, nil
 }
 
-func (r *OrderRepository) ListByUser(ctx context.Context, userID uuid.UUID, status string, page, pageSize int) ([]*models.JobOrder, int64, error) {
+func (r *OrderRepository) ListByUser(ctx context.Context, userID uuid.UUID, status string, page, pageSize int) ([]*models.GigOrder, int64, error) {
 	countArgs := []interface{}{userID}
-	countQ := `SELECT COUNT(*) FROM job_orders WHERE (poster_id = $1 OR worker_id = $1)`
+	countQ := `SELECT COUNT(*) FROM gig_orders WHERE (poster_id = $1 OR worker_id = $1)`
 	dataQ := `
-		SELECT id, job_id, poster_id, worker_id, hired_bid_id,
+		SELECT id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at
-		FROM job_orders WHERE (poster_id = $1 OR worker_id = $1)`
+		FROM gig_orders WHERE (poster_id = $1 OR worker_id = $1)`
 
 	if status != "" {
 		countQ += ` AND status = $2`
@@ -127,36 +127,36 @@ func (r *OrderRepository) ListByUser(ctx context.Context, userID uuid.UUID, stat
 	dataQ += fmt.Sprintf(` ORDER BY created_at DESC LIMIT $%d OFFSET $%d`, len(countArgs)+1, len(countArgs)+2)
 	dataArgs := append(countArgs, pageSize, (page-1)*pageSize)
 
-	var out []*models.JobOrder
+	var out []*models.GigOrder
 	if err := r.db.SelectContext(ctx, &out, dataQ, dataArgs...); err != nil {
 		return nil, 0, fmt.Errorf("list user orders: %w", err)
 	}
 	return out, total, nil
 }
 
-func (r *OrderRepository) UpsertActiveByJob(ctx context.Context, order *models.JobOrder) (*models.JobOrder, error) {
+func (r *OrderRepository) UpsertActiveByGig(ctx context.Context, order *models.GigOrder) (*models.GigOrder, error) {
 	const q = `
-		INSERT INTO job_orders (
-			job_id, poster_id, worker_id, hired_bid_id,
+		INSERT INTO gig_orders (
+			gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT (job_id) DO UPDATE SET
+		ON CONFLICT (gig_id) DO UPDATE SET
 			poster_id = EXCLUDED.poster_id,
 			worker_id = EXCLUDED.worker_id,
-			hired_bid_id = EXCLUDED.hired_bid_id,
+			hired_quote_id = EXCLUDED.hired_quote_id,
 			estimated_price = EXCLUDED.estimated_price,
 			accepted_price = EXCLUDED.accepted_price,
 			currency = EXCLUDED.currency,
 			status = EXCLUDED.status,
 			closed_at = NULL
-		RETURNING id, job_id, poster_id, worker_id, hired_bid_id,
+		RETURNING id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at`
-	out := &models.JobOrder{}
+	out := &models.GigOrder{}
 	if err := r.db.QueryRowxContext(
 		ctx, q,
-		order.JobID, order.PosterID, order.WorkerID, order.HiredBidID,
+		order.GigID, order.PosterID, order.WorkerID, order.HiredQuoteID,
 		order.EstimatedPrice, order.AcceptedPrice, order.Currency, order.Status,
 	).StructScan(out); err != nil {
 		return nil, fmt.Errorf("upsert active order: %w", err)
@@ -164,29 +164,29 @@ func (r *OrderRepository) UpsertActiveByJob(ctx context.Context, order *models.J
 	return out, nil
 }
 
-func (r *OrderRepository) UpsertActiveByJobTx(ctx context.Context, tx *sqlx.Tx, order *models.JobOrder) (*models.JobOrder, error) {
+func (r *OrderRepository) UpsertActiveByGigTx(ctx context.Context, tx *sqlx.Tx, order *models.GigOrder) (*models.GigOrder, error) {
 	const q = `
-		INSERT INTO job_orders (
-			job_id, poster_id, worker_id, hired_bid_id,
+		INSERT INTO gig_orders (
+			gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT (job_id) DO UPDATE SET
+		ON CONFLICT (gig_id) DO UPDATE SET
 			poster_id = EXCLUDED.poster_id,
 			worker_id = EXCLUDED.worker_id,
-			hired_bid_id = EXCLUDED.hired_bid_id,
+			hired_quote_id = EXCLUDED.hired_quote_id,
 			estimated_price = EXCLUDED.estimated_price,
 			accepted_price = EXCLUDED.accepted_price,
 			currency = EXCLUDED.currency,
 			status = EXCLUDED.status,
 			closed_at = NULL
-		RETURNING id, job_id, poster_id, worker_id, hired_bid_id,
+		RETURNING id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at`
-	out := &models.JobOrder{}
+	out := &models.GigOrder{}
 	if err := tx.QueryRowxContext(
 		ctx, q,
-		order.JobID, order.PosterID, order.WorkerID, order.HiredBidID,
+		order.GigID, order.PosterID, order.WorkerID, order.HiredQuoteID,
 		order.EstimatedPrice, order.AcceptedPrice, order.Currency, order.Status,
 	).StructScan(out); err != nil {
 		return nil, fmt.Errorf("upsert active order tx: %w", err)
@@ -194,11 +194,11 @@ func (r *OrderRepository) UpsertActiveByJobTx(ctx context.Context, tx *sqlx.Tx, 
 	return out, nil
 }
 
-func (r *OrderRepository) CloseByJobID(ctx context.Context, jobID uuid.UUID, status string) error {
+func (r *OrderRepository) CloseByGigID(ctx context.Context, gigID uuid.UUID, status string) error {
 	_, err := r.db.ExecContext(
 		ctx,
-		`UPDATE job_orders SET status = $2, closed_at = NOW() WHERE job_id = $1`,
-		jobID,
+		`UPDATE gig_orders SET status = $2, closed_at = NOW() WHERE gig_id = $1`,
+		gigID,
 		status,
 	)
 	if err != nil {
@@ -207,11 +207,11 @@ func (r *OrderRepository) CloseByJobID(ctx context.Context, jobID uuid.UUID, sta
 	return nil
 }
 
-func (r *OrderRepository) CloseByJobIDTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID, status string) error {
+func (r *OrderRepository) CloseByGigIDTx(ctx context.Context, tx *sqlx.Tx, gigID uuid.UUID, status string) error {
 	if _, err := tx.ExecContext(
 		ctx,
-		`UPDATE job_orders SET status = $2, closed_at = NOW(), updated_at = NOW() WHERE job_id = $1`,
-		jobID,
+		`UPDATE gig_orders SET status = $2, closed_at = NOW(), updated_at = NOW() WHERE gig_id = $1`,
+		gigID,
 		status,
 	); err != nil {
 		return fmt.Errorf("close order tx: %w", err)
@@ -219,28 +219,28 @@ func (r *OrderRepository) CloseByJobIDTx(ctx context.Context, tx *sqlx.Tx, jobID
 	return nil
 }
 
-func (r *OrderRepository) MarkWorkerAcknowledgedTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID) error {
+func (r *OrderRepository) MarkWorkerAcknowledgedTx(ctx context.Context, tx *sqlx.Tx, gigID uuid.UUID) error {
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE job_orders
+		UPDATE gig_orders
 		SET worker_acknowledged_at = COALESCE(worker_acknowledged_at, NOW()),
 			updated_at = NOW()
-		WHERE job_id = $1
-	`, jobID); err != nil {
+		WHERE gig_id = $1
+	`, gigID); err != nil {
 		return fmt.Errorf("mark worker acknowledged tx: %w", err)
 	}
 	return nil
 }
 
-func (r *OrderRepository) StoreHappyCodeTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID, code string, issuedAt time.Time) error {
+func (r *OrderRepository) StoreHappyCodeTx(ctx context.Context, tx *sqlx.Tx, gigID uuid.UUID, code string, issuedAt time.Time) error {
 	if _, err := tx.ExecContext(
 		ctx,
-		`UPDATE job_orders
+		`UPDATE gig_orders
 		 SET happy_code = $2,
 		     happy_code_issued_at = COALESCE(happy_code_issued_at, $3),
 		     happy_code_last_sent_at = $3,
 		     updated_at = NOW()
-		 WHERE job_id = $1`,
-		jobID,
+		 WHERE gig_id = $1`,
+		gigID,
 		code,
 		issuedAt.UTC(),
 	); err != nil {
@@ -249,14 +249,14 @@ func (r *OrderRepository) StoreHappyCodeTx(ctx context.Context, tx *sqlx.Tx, job
 	return nil
 }
 
-func (r *OrderRepository) TouchHappyCodeSentTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID, sentAt time.Time) error {
+func (r *OrderRepository) TouchHappyCodeSentTx(ctx context.Context, tx *sqlx.Tx, gigID uuid.UUID, sentAt time.Time) error {
 	if _, err := tx.ExecContext(
 		ctx,
-		`UPDATE job_orders
+		`UPDATE gig_orders
 		 SET happy_code_last_sent_at = $2,
 		     updated_at = NOW()
-		 WHERE job_id = $1`,
-		jobID,
+		 WHERE gig_id = $1`,
+		gigID,
 		sentAt.UTC(),
 	); err != nil {
 		return fmt.Errorf("touch happy code sent tx: %w", err)
@@ -264,15 +264,15 @@ func (r *OrderRepository) TouchHappyCodeSentTx(ctx context.Context, tx *sqlx.Tx,
 	return nil
 }
 
-func (r *OrderRepository) CompleteByJobIDTx(ctx context.Context, tx *sqlx.Tx, jobID uuid.UUID) error {
+func (r *OrderRepository) CompleteByGigIDTx(ctx context.Context, tx *sqlx.Tx, gigID uuid.UUID) error {
 	if _, err := tx.ExecContext(
 		ctx,
-		`UPDATE job_orders
+		`UPDATE gig_orders
 		 SET status = $2,
 		     closed_at = NOW(),
 		     updated_at = NOW()
-		 WHERE job_id = $1 AND status = $3`,
-		jobID,
+		 WHERE gig_id = $1 AND status = $3`,
+		gigID,
 		models.OrderStatusCompleted,
 		models.OrderStatusActive,
 	); err != nil {

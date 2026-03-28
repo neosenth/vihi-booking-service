@@ -2,15 +2,15 @@ package nats
 
 import "testing"
 
-func TestDecorateJobEventPayloadDerivesStableIdentifiers(t *testing.T) {
-	payload := decorateJobEventPayload(JobEventPayload{
-		Event:          EventBidAccepted,
-		JobID:          "job-123",
-		BidID:          "bid-456",
+func TestDecorateGigEventPayloadDerivesStableIdentifiers(t *testing.T) {
+	payload := decorateGigEventPayload(GigEventPayload{
+		Event:          EventQuoteAccepted,
+		GigID:          "gig-123",
+		QuoteID:          "quote-456",
 		ConversationID: "conv-789",
 	})
 
-	if payload.EventID != "conversation:conv-789:bid:bid-456:job.bid.accepted" {
+	if payload.EventID != "conversation:conv-789:quote:quote-456:gig.quote.accepted" {
 		t.Fatalf("unexpected event_id: %q", payload.EventID)
 	}
 	if payload.AggregateKey != "conversation:conv-789" {
@@ -18,16 +18,16 @@ func TestDecorateJobEventPayloadDerivesStableIdentifiers(t *testing.T) {
 	}
 }
 
-func TestDecorateJobEventPayloadFallsBackToJobAggregateKey(t *testing.T) {
-	payload := decorateJobEventPayload(JobEventPayload{
+func TestDecorateGigEventPayloadFallsBackToGigAggregateKey(t *testing.T) {
+	payload := decorateGigEventPayload(GigEventPayload{
 		Event: EventCreated,
-		JobID: "job-123",
+		GigID: "gig-123",
 	})
 
-	if payload.EventID != "job:job-123:job.created" {
+	if payload.EventID != "gig:gig-123:gig.created" {
 		t.Fatalf("unexpected event_id: %q", payload.EventID)
 	}
-	if payload.AggregateKey != "job:job-123" {
+	if payload.AggregateKey != "gig:gig-123" {
 		t.Fatalf("unexpected aggregate_key: %q", payload.AggregateKey)
 	}
 }

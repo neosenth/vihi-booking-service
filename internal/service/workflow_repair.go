@@ -11,7 +11,7 @@ import (
 
 type WorkflowRepairFilter struct {
 	WorkflowInstanceID uuid.UUID
-	JobID              uuid.UUID
+	GigID              uuid.UUID
 	ConversationID     uuid.UUID
 	From               time.Time
 	To                 time.Time
@@ -23,7 +23,7 @@ type WorkflowOutboxStats struct {
 	OldestPendingAt sql.NullTime
 }
 
-func (s *JobService) GetWorkflowOutboxStats(ctx context.Context) (*WorkflowOutboxStats, error) {
+func (s *GigService) GetWorkflowOutboxStats(ctx context.Context) (*WorkflowOutboxStats, error) {
 	if s == nil || s.outboxRepo == nil {
 		return nil, fmt.Errorf("workflow outbox unavailable")
 	}
@@ -38,25 +38,25 @@ func (s *JobService) GetWorkflowOutboxStats(ctx context.Context) (*WorkflowOutbo
 	}, nil
 }
 
-func (s *JobService) ReplayWorkflowOutbox(ctx context.Context, filter WorkflowRepairFilter) (int64, error) {
+func (s *GigService) ReplayWorkflowOutbox(ctx context.Context, filter WorkflowRepairFilter) (int64, error) {
 	if s == nil || s.outboxRepo == nil {
 		return 0, fmt.Errorf("workflow outbox unavailable")
 	}
-	return s.outboxRepo.ReplayByFilter(ctx, filter.WorkflowInstanceID, filter.JobID, filter.ConversationID, filter.From, filter.To)
+	return s.outboxRepo.ReplayByFilter(ctx, filter.WorkflowInstanceID, filter.GigID, filter.ConversationID, filter.From, filter.To)
 }
 
-func (s *JobService) RequeueWorkflowDeadLetters(ctx context.Context, filter WorkflowRepairFilter) (int64, error) {
+func (s *GigService) RequeueWorkflowDeadLetters(ctx context.Context, filter WorkflowRepairFilter) (int64, error) {
 	if s == nil || s.outboxRepo == nil {
 		return 0, fmt.Errorf("workflow outbox unavailable")
 	}
-	return s.outboxRepo.RequeueDeadLetters(ctx, filter.WorkflowInstanceID, filter.JobID, filter.ConversationID, filter.From, filter.To)
+	return s.outboxRepo.RequeueDeadLetters(ctx, filter.WorkflowInstanceID, filter.GigID, filter.ConversationID, filter.From, filter.To)
 }
 
-func (s *JobService) RebuildWorkflowOutbox(ctx context.Context, filter WorkflowRepairFilter) (int, error) {
+func (s *GigService) RebuildWorkflowOutbox(ctx context.Context, filter WorkflowRepairFilter) (int, error) {
 	if s == nil || s.workflowEventRepo == nil || s.outboxRepo == nil {
 		return 0, fmt.Errorf("workflow outbox unavailable")
 	}
-	events, err := s.workflowEventRepo.ListByFilter(ctx, filter.WorkflowInstanceID, filter.JobID, filter.ConversationID, filter.From, filter.To)
+	events, err := s.workflowEventRepo.ListByFilter(ctx, filter.WorkflowInstanceID, filter.GigID, filter.ConversationID, filter.From, filter.To)
 	if err != nil {
 		return 0, err
 	}
@@ -65,7 +65,7 @@ func (s *JobService) RebuildWorkflowOutbox(ctx context.Context, filter WorkflowR
 		if event == nil {
 			continue
 		}
-		tx, txErr := s.bidRepo.BeginTx(ctx)
+		tx, txErr := s.quoteRepo.BeginTx(ctx)
 		if txErr != nil {
 			return rebuilt, fmt.Errorf("begin rebuild tx for workflow event %s: %w", event.ID, txErr)
 		}

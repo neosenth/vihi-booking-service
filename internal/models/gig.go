@@ -7,31 +7,31 @@ import (
 	"github.com/google/uuid"
 )
 
-// Job status constants
+// Gig status constants
 const (
-	JobStatusOpen      = "open"
-	JobStatusHired     = "hired"
-	JobStatusCompleted = "completed"
-	JobStatusCancelled = "cancelled"
-	JobStatusExpired   = "expired"
+	GigStatusOpen      = "open"
+	GigStatusHired     = "hired"
+	GigStatusCompleted = "completed"
+	GigStatusCancelled = "cancelled"
+	GigStatusExpired   = "expired"
 )
 
-// Job type constants
+// Gig type constants
 const (
-	JobTypeOnSite = "on_site"
-	JobTypeRemote = "remote"
-	JobTypeHybrid = "hybrid"
+	GigTypeOnSite = "on_site"
+	GigTypeRemote = "remote"
+	GigTypeHybrid = "hybrid"
 )
 
-// Job urgency constants
+// Gig urgency constants
 const (
-	JobUrgencyNormal   = "normal"
-	JobUrgencyUrgent   = "urgent"
-	JobUrgencyFlexible = "flexible"
+	GigUrgencyNormal   = "normal"
+	GigUrgencyUrgent   = "urgent"
+	GigUrgencyFlexible = "flexible"
 )
 
-// Job represents a gig job posting
-type Job struct {
+// Gig represents a gig gig posting
+type Gig struct {
 	ID        uuid.UUID `db:"id"`
 	ContentID uuid.UUID `db:"content_id"`
 	PosterID  uuid.UUID `db:"poster_id"`
@@ -39,7 +39,7 @@ type Job struct {
 	Title       string         `db:"title"`
 	Description sql.NullString `db:"description"`
 	Tags        StringArray    `db:"tags"`
-	JobType     string         `db:"job_type"`
+	GigType     string         `db:"gig_type"`
 	Urgency     string         `db:"urgency"`
 
 	EstimatedPrice sql.NullInt64 `db:"estimated_price"`
@@ -52,14 +52,14 @@ type Job struct {
 	ServiceRadiusKm sql.NullFloat64 `db:"service_radius_km"`
 
 	Deadline          sql.NullTime   `db:"deadline"`
-	JobStartBy        sql.NullTime   `db:"job_start_by"`
-	JobEndBy          sql.NullTime   `db:"job_end_by"`
+	GigStartBy        sql.NullTime   `db:"gig_start_by"`
+	GigEndBy          sql.NullTime   `db:"gig_end_by"`
 	EstimatedDuration sql.NullString `db:"estimated_duration"`
 
 	Status           string        `db:"status"`
-	TotalBidCount    int           `db:"total_bid_count"`
-	AcceptedBidCount int           `db:"accepted_bid_count"`
-	HiredBidID       uuid.NullUUID `db:"hired_bid_id"`
+	TotalQuoteCount    int           `db:"total_quote_count"`
+	AcceptedQuoteCount int           `db:"accepted_quote_count"`
+	HiredQuoteID       uuid.NullUUID `db:"hired_quote_id"`
 	HiredUserID      uuid.NullUUID `db:"hired_user_id"`
 
 	CreatedAt   time.Time    `db:"created_at"`
