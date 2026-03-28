@@ -346,6 +346,25 @@ func (h *GigHandler) RejectQuote(
 	}), nil
 }
 
+func (h *GigHandler) BatchGetQuoteNotificationViews(
+	ctx context.Context,
+	req *connect.Request[gigv1.BatchGetQuoteNotificationViewsRequest],
+) (*connect.Response[gigv1.BatchGetQuoteNotificationViewsResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+
+	views, err := h.gigService.BatchGetQuoteNotificationViews(ctx, userID, req.Msg.GetQuoteIds())
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	return connect.NewResponse(&gigv1.BatchGetQuoteNotificationViewsResponse{
+		Views: views,
+	}), nil
+}
+
 // ================== QUOTE QUOTA ==================
 
 func (h *GigHandler) GetMyQuoteQuota(
