@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -190,13 +192,13 @@ func Load() (*Config, error) {
 			ReviewRateLimitPerHour: getEnvAsIntOrDefault("GIG_REVIEW_RATE_LIMIT_PER_HOUR", 20),
 		},
 		UserService: UserServiceConfig{
-			BaseURL: getEnvOrDefault("USER_SERVICE_BASE_URL", "http://vihi-user-service:8001"),
+			BaseURL: getEnvOrDefault("USER_SERVICE_BASE_URL", "http://localhost:8001"),
 		},
 		ChatService: ChatServiceConfig{
-			BaseURL: getEnvOrDefault("CHAT_SERVICE_BASE_URL", "http://vihi-chat-service:8005"),
+			BaseURL: getEnvOrDefault("CHAT_SERVICE_BASE_URL", "http://localhost:8004"),
 		},
 		ContentService: ContentServiceConfig{
-			BaseURL: getEnvOrDefault("CONTENT_SERVICE_BASE_URL", "http://vihi-content-service:8016"),
+			BaseURL: getEnvOrDefault("CONTENT_SERVICE_BASE_URL", "http://localhost:8016"),
 		},
 	}
 
@@ -250,6 +252,15 @@ func (c *Config) Validate() error {
 	if c.Gig.ReviewRateLimitPerHour < 1 {
 		return fmt.Errorf("GIG_REVIEW_RATE_LIMIT_PER_HOUR must be at least 1")
 	}
+	if err := validateUpstreamBaseURL("USER_SERVICE_BASE_URL", c.UserService.BaseURL, c.Service.Environment); err != nil {
+		return err
+	}
+	if err := validateUpstreamBaseURL("CHAT_SERVICE_BASE_URL", c.ChatService.BaseURL, c.Service.Environment); err != nil {
+		return err
+	}
+	if err := validateUpstreamBaseURL("CONTENT_SERVICE_BASE_URL", c.ContentService.BaseURL, c.Service.Environment); err != nil {
+		return err
+	}
 	if strings.TrimSpace(c.S3.AccessKeyID) == "" {
 		return fmt.Errorf("S3_ACCESS_KEY_ID is required")
 	}
@@ -263,6 +274,33 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("MEDIA_CDN_DOMAIN is required")
 	}
 	return nil
+}
+
+func validateUpstreamBaseURL(envKey, rawURL, environment string) error {
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" {
+		return fmt.Errorf("%s is required", envKey)
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return fmt.Errorf("%s must be a valid absolute URL", envKey)
+	}
+	if strings.EqualFold(environment, "production") && isLoopbackHost(parsed.Hostname()) {
+		return fmt.Errorf("%s cannot use a loopback host in production", envKey)
+	}
+	return nil
+}
+
+func isLoopbackHost(host string) bool {
+	trimmed := strings.TrimSpace(host)
+	if trimmed == "" {
+		return false
+	}
+	if strings.EqualFold(trimmed, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(trimmed)
+	return ip != nil && ip.IsLoopback()
 }
 
 // DSN returns the PostgreSQL connection string
