@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"sort"
+	"strings"
 	"time"
 
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
@@ -179,7 +180,7 @@ func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uui
 			ActorID:   userID,
 			Workflow:  updated,
 			Gig:       gig,
-			Quote:       quote,
+			Quote:     quote,
 			Milestone: workflowMilestoneCard(updated, gig, quote, "Start requested", "The worker asked to start the gig and is waiting for poster approval."),
 		}); err != nil {
 			return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue start request workflow projection")
@@ -212,7 +213,7 @@ func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uui
 			ActorID:   userID,
 			Workflow:  updated,
 			Gig:       gig,
-			Quote:       quote,
+			Quote:     quote,
 			Milestone: workflowMilestoneCard(updated, gig, quote, "Gig started", "The poster approved the start request and marked this gig in progress."),
 		}); err != nil {
 			return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue start approval workflow projection")
@@ -242,14 +243,28 @@ func (s *GigService) RequestGigCompletion(ctx context.Context, userID, workflowI
 	}
 	next := *workflow
 	now := time.Now().UTC()
-	next.State = models.WorkflowStateCompletionRequested
+	next.State = models.WorkflowStateHappyCodeIssued
 	next.CompletionSummary = makeNullString(summary)
 	next.CompletionRequestedAt = makeNullTime(now)
+	next.HappyCodeIssuedAt = makeNullTime(now)
 	tx, err := s.quoteRepo.BeginTx(ctx)
 	if err != nil {
 		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "begin request completion tx")
 	}
 	defer tx.Rollback()
+	if order == nil {
+		return nil, nil, nil, errutil.ErrNotFound
+	}
+	code := strings.TrimSpace(order.HappyCode.String)
+	if code == "" {
+		code, err = generateHappyCode()
+		if err != nil {
+			return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "generate happy code")
+		}
+	}
+	if err := s.orderRepo.StoreHappyCodeTx(ctx, tx, gig.ID, code, now); err != nil {
+		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "store happy code")
+	}
 	updated, err := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, expectedVersion, &next)
 	if err != nil {
 		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "request completion")
@@ -258,73 +273,35 @@ func (s *GigService) RequestGigCompletion(ctx context.Context, userID, workflowI
 		return nil, nil, nil, errutil.ErrWorkflowVersionConflict
 	}
 	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
-		EventType: workflowEventTypeCompletionRequested,
+		EventType: workflowEventTypeHappyCodeIssued,
 		ActorID:   userID,
 		Workflow:  updated,
 		Gig:       gig,
-		Quote:       quote,
-		Milestone: workflowMilestoneCard(updated, gig, quote, "Completion requested", "The worker requested completion for this gig."),
+		Quote:     quote,
+		Milestone: workflowMilestoneCard(updated, gig, quote, "Completion requested", "The worker requested completion and a happy code was issued automatically."),
 	}); err != nil {
 		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue completion request projection")
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "commit request completion tx")
 	}
+	order, err = s.orderRepo.GetByGigID(ctx, gig.ID)
+	if err != nil {
+		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "reload order")
+	}
 	return s.workflowSnapshotForViewer(ctx, userID, updated, gig, quote, ""), gig, order, nil
 }
 
 func (s *GigService) RequestGigCancellation(ctx context.Context, userID, workflowID, gigID uuid.UUID, reason string, expectedVersion int64) (*gigv1.WorkflowSnapshot, *models.Gig, *models.GigOrder, error) {
-	workflow, gig, quote, order, err := s.loadWorkflowContext(ctx, workflowID)
+	_, _, _, _, err := s.loadWorkflowContext(ctx, workflowID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if workflow.GigID != gigID {
-		return nil, nil, nil, errutil.ErrInvalidInput
-	}
-	if workflow.State != models.WorkflowStateInProgress &&
-		workflow.State != models.WorkflowStateCompletionRequested &&
-		workflow.State != models.WorkflowStateHappyCodeIssued {
-		return nil, nil, nil, errutil.ErrInvalidWorkflowTransition
-	}
-	next := *workflow
-	now := time.Now().UTC()
-	next.CancellationRequestedAt = makeNullTime(now)
-	next.CancellationRequestedBy = uuid.NullUUID{UUID: userID, Valid: userID != uuid.Nil}
-	next.CancellationReason = makeNullString(reason)
-	switch userID {
-	case workflow.PosterID:
-		next.State = models.WorkflowStateCancellationRequestedPoster
-	case workflow.WorkerID:
-		next.State = models.WorkflowStateCancellationRequestedWorker
-	default:
-		return nil, nil, nil, errutil.ErrNotParticipant
-	}
-	tx, err := s.quoteRepo.BeginTx(ctx)
-	if err != nil {
-		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "begin request cancellation tx")
-	}
-	defer tx.Rollback()
-	updated, err := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, expectedVersion, &next)
-	if err != nil {
-		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "request cancellation")
-	}
-	if updated == nil {
-		return nil, nil, nil, errutil.ErrWorkflowVersionConflict
-	}
-	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
-		EventType: workflowEventTypeCancellationRequest,
-		ActorID:   userID,
-		Workflow:  updated,
-		Gig:       gig,
-		Quote:       quote,
-		Milestone: workflowMilestoneCard(updated, gig, quote, "Cancellation requested", "Cancellation was requested and this workflow is now waiting for support resolution."),
-	}); err != nil {
-		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue cancellation request projection")
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "commit request cancellation tx")
-	}
-	return s.workflowSnapshotForViewer(ctx, userID, updated, gig, quote, ""), gig, order, nil
+	_ = userID
+	_ = gigID
+	_ = reason
+	_ = expectedVersion
+	return nil, nil, nil, errutil.ErrInvalidWorkflowTransition
 }
 
 func (s *GigService) ExecuteWorkflowAction(
@@ -377,15 +354,7 @@ func (s *GigService) ExecuteWorkflowAction(
 		quote, _ := s.quoteRepo.GetByID(ctx, quoteID)
 		return snapshot, gig, quote, order, false, nil
 	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ISSUE_HAPPY_CODE:
-		code, gig, order, err := s.issueHappyCodeForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion)
-		if err != nil {
-			return nil, nil, nil, nil, false, err
-		}
-		workflow, _, quote, _, err := s.loadWorkflowContext(ctx, workflowID)
-		if err != nil {
-			return nil, gig, nil, order, false, err
-		}
-		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, code), gig, quote, order, false, nil
+		return nil, nil, nil, nil, false, errutil.ErrInvalidWorkflowTransition
 	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_VIEW_HAPPY_CODE:
 		code, gig, order, err := s.getHappyCodeForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion)
 		if err != nil {
@@ -452,12 +421,7 @@ func (s *GigService) ExecuteWorkflowAction(
 		}
 		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, ""), gig, quote, order, true, nil
 	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_CANCELLATION:
-		snapshot, gig, order, err := s.RequestGigCancellation(ctx, userID, workflowID, gigID, reason, expectedVersion)
-		if err != nil {
-			return nil, nil, nil, nil, false, err
-		}
-		quote, _ := s.quoteRepo.GetByID(ctx, quoteID)
-		return snapshot, gig, quote, order, false, nil
+		return nil, nil, nil, nil, false, errutil.ErrInvalidWorkflowTransition
 	default:
 		return nil, nil, nil, nil, false, errutil.ErrInvalidWorkflowTransition
 	}

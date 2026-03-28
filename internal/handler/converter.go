@@ -6,7 +6,6 @@ import (
 
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/service"
 	"github.com/google/uuid"
 )
 
@@ -17,19 +16,19 @@ func gigToProto(j *models.Gig) *gigv1.Gig {
 		return nil
 	}
 	pb := &gigv1.Gig{
-		Id:               j.ID.String(),
-		ContentId:        j.ContentID.String(),
-		PosterId:         j.PosterID.String(),
-		Title:            j.Title,
-		Tags:             []string(j.Tags),
-		GigType:          gigTypeToProto(j.GigType),
-		Urgency:          gigUrgencyToProto(j.Urgency),
-		Currency:         j.Currency,
-		Status:           gigStatusToProto(j.Status),
+		Id:                 j.ID.String(),
+		ContentId:          j.ContentID.String(),
+		PosterId:           j.PosterID.String(),
+		Title:              j.Title,
+		Tags:               []string(j.Tags),
+		GigType:            gigTypeToProto(j.GigType),
+		Urgency:            gigUrgencyToProto(j.Urgency),
+		Currency:           j.Currency,
+		Status:             gigStatusToProto(j.Status),
 		TotalQuoteCount:    int32(j.TotalQuoteCount),
 		AcceptedQuoteCount: int32(j.AcceptedQuoteCount),
-		CreatedAt:        j.CreatedAt.Unix(),
-		UpdatedAt:        j.UpdatedAt.Unix(),
+		CreatedAt:          j.CreatedAt.Unix(),
+		UpdatedAt:          j.UpdatedAt.Unix(),
 	}
 	if j.Description.Valid {
 		pb.Description = j.Description.String
@@ -151,9 +150,9 @@ func createGigRequestToModel(req *gigv1.CreateGigRequest) *models.Gig {
 	j := &models.Gig{
 		ContentID: uuid.MustParse(req.ContentId),
 		Title:     req.Title,
-		Tags:    models.StringArray(req.Tags),
-		GigType: gigTypeFromProto(req.GigType),
-		Urgency: gigUrgencyFromProto(req.Urgency),
+		Tags:      models.StringArray(req.Tags),
+		GigType:   gigTypeFromProto(req.GigType),
+		Urgency:   gigUrgencyFromProto(req.Urgency),
 	}
 	if req.Description != "" {
 		j.Description = sql.NullString{String: req.Description, Valid: true}
@@ -402,7 +401,7 @@ func orderToProto(o *models.GigOrder) *gigv1.GigOrder {
 		GigId:          o.GigID.String(),
 		PosterId:       o.PosterID.String(),
 		WorkerId:       o.WorkerID.String(),
-		HiredQuoteId:     o.HiredQuoteID.String(),
+		HiredQuoteId:   o.HiredQuoteID.String(),
 		EstimatedPrice: o.EstimatedPrice,
 		AcceptedPrice:  o.AcceptedPrice,
 		Currency:       o.Currency,
@@ -434,34 +433,6 @@ func ordersToProto(orders []*models.GigOrder) []*gigv1.GigOrder {
 		out = append(out, orderToProto(o))
 	}
 	return out
-}
-
-// chatGigRibbonEntryToProto converts service ChatGigRibbonEntry to proto ChatGigRibbonItem.
-func chatGigRibbonEntryToProto(e *service.ChatGigRibbonEntry) *gigv1.ChatGigRibbonItem {
-	if e == nil {
-		return nil
-	}
-	return &gigv1.ChatGigRibbonItem{
-		GigId:                e.GigID,
-		QuoteId:                e.QuoteID,
-		Title:                e.Title,
-		Description:          e.Description,
-		TruncatedDescription: e.TruncatedDesc,
-		StatusLabel:          e.StatusLabel,
-		MediaUrl:             e.MediaURL,
-		ContentId:            e.ContentID,
-		IsUrgent:             e.IsUrgent,
-		LocationName:         e.LocationName,
-		ScheduledTime:        e.ScheduledTime,
-		Price:                e.Price,
-		Currency:             e.Currency,
-		CanCancel:            e.CanCancel,
-		CanStart:             e.CanStart,
-		CanMarkDone:          e.CanMarkDone,
-		CanHire:              e.CanHire,
-		CanReject:            e.CanReject,
-		IsPoster:             e.IsPoster,
-	}
 }
 
 // ================== RATING CONVERTERS ==================

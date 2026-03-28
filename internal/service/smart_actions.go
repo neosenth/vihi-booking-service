@@ -107,14 +107,10 @@ func (s *GigService) AcknowledgeHire(ctx context.Context, userID uuid.UUID, gigI
 }
 
 func (s *GigService) IssueHappyCode(ctx context.Context, userID uuid.UUID, gigID uuid.UUID) (string, *models.Gig, *models.GigOrder, error) {
-	workflow, err := s.workflowRepo.GetActiveHiredByGigID(ctx, gigID)
-	if err != nil {
-		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "load workflow")
-	}
-	if workflow == nil {
-		return "", nil, nil, errutil.ErrNotFound
-	}
-	return s.setHappyCodeForWorkflowAction(ctx, userID, workflow.ID, gigID, workflow.Version, true)
+	_ = ctx
+	_ = userID
+	_ = gigID
+	return "", nil, nil, errutil.ErrInvalidWorkflowTransition
 }
 
 func (s *GigService) RegenerateHappyCode(ctx context.Context, userID uuid.UUID, gigID uuid.UUID) (string, *models.Gig, *models.GigOrder, error) {
@@ -129,7 +125,12 @@ func (s *GigService) RegenerateHappyCode(ctx context.Context, userID uuid.UUID, 
 }
 
 func (s *GigService) issueHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64) (string, *models.Gig, *models.GigOrder, error) {
-	return s.setHappyCodeForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion, true)
+	_ = ctx
+	_ = userID
+	_ = workflowID
+	_ = gigID
+	_ = expectedVersion
+	return "", nil, nil, errutil.ErrInvalidWorkflowTransition
 }
 
 func (s *GigService) regenerateHappyCodeForWorkflowAction(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64) (string, *models.Gig, *models.GigOrder, error) {
@@ -210,7 +211,7 @@ func (s *GigService) setHappyCodeForWorkflowAction(ctx context.Context, userID, 
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
-		Quote:       quote,
+		Quote:     quote,
 		Milestone: milestone,
 	}); err != nil {
 		return "", nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue happy code projection")
@@ -318,7 +319,7 @@ func (s *GigService) resendHappyCodeForWorkflowAction(ctx context.Context, userI
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
-		Quote:       quote,
+		Quote:     quote,
 	}); err != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue resend happy code projection")
 	}
@@ -423,12 +424,12 @@ func (s *GigService) completeGigAndEmit(ctx context.Context, userID uuid.UUID, g
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
-		Quote:       quote,
+		Quote:     quote,
 		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Gig completed", "This gig was completed successfully."),
 		GigEvent: &natspkg.GigEventPayload{
 			Event:          natspkg.EventCompleted,
 			GigID:          gig.ID.String(),
-			QuoteID:          workflow.QuoteID.String(),
+			QuoteID:        workflow.QuoteID.String(),
 			ConversationID: conversationID.String(),
 			PosterID:       gig.PosterID.String(),
 			WorkerID:       workerID,
@@ -485,12 +486,12 @@ func (s *GigService) completeGigAndEmitForWorkflowAction(ctx context.Context, us
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
-		Quote:       quote,
+		Quote:     quote,
 		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Gig completed", "This gig was completed successfully."),
 		GigEvent: &natspkg.GigEventPayload{
 			Event:          natspkg.EventCompleted,
 			GigID:          gig.ID.String(),
-			QuoteID:          gig.HiredQuoteID.UUID.String(),
+			QuoteID:        gig.HiredQuoteID.UUID.String(),
 			ConversationID: workflow.ConversationID.String(),
 			PosterID:       gig.PosterID.String(),
 			WorkerID:       workerID,

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	chatv1 "git.xsenth.com/neosenth/vihi-gen-go/chat/v1"
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
@@ -135,27 +136,26 @@ func (s *GigService) dispatchChatOutboxEvent(ctx context.Context, event *models.
 	if s.chatClient == nil {
 		return fmt.Errorf("chat client unavailable")
 	}
-	var payload chatSmartCardOutboxPayload
+	var payload chatWorkflowProjectionOutboxPayload
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return fmt.Errorf("decode chat outbox payload: %w", err)
 	}
-	card := &gigv1.WorkflowCard{}
-	if err := protojson.Unmarshal(payload.SmartCardJSON, card); err != nil {
-		return fmt.Errorf("decode workflow card: %w", err)
+	var projection *chatv1.ConversationWorkflowProjection
+	if len(payload.ProjectionJSON) > 0 {
+		projection = &chatv1.ConversationWorkflowProjection{}
+		if err := protojson.Unmarshal(payload.ProjectionJSON, projection); err != nil {
+			return fmt.Errorf("decode workflow projection: %w", err)
+		}
 	}
-	_, err := s.chatClient.UpsertWorkflowCard(
-		ctx,
-		payload.ConversationID,
-		payload.ActorID,
-		firstNonEmpty(payload.RecipientID, payload.VisibleToUserID),
-		payload.GigID,
-		payload.WorkflowInstanceID,
-		payload.SmartProjectionKey,
-		payload.VisibleToUserID,
-		payload.SmartVersion,
-		payload.EventID,
-		card,
-	)
+	var milestone *chatv1.WorkflowMilestoneEnvelope
+	if len(payload.MilestoneJSON) > 0 {
+		card := &gigv1.WorkflowCard{}
+		if err := protojson.Unmarshal(payload.MilestoneJSON, card); err != nil {
+			return fmt.Errorf("decode workflow milestone: %w", err)
+		}
+		milestone = &chatv1.WorkflowMilestoneEnvelope{SmartCard: card}
+	}
+	_, err := s.chatClient.UpsertWorkflowProjection(ctx, payload.ActorID, payload.EventID, projection, milestone)
 	if err != nil {
 		return fmt.Errorf("dispatch chat outbox (%s): %w", event.Operation, err)
 	}

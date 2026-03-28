@@ -13,7 +13,6 @@ import (
 	"time"
 
 	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
-	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/config"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
@@ -31,7 +30,7 @@ const (
 	maxEstimatedDurationLength = 100
 	maxGigTags                 = 20
 	maxTagLength               = 50
-	maxQuotePitchLength          = 1000
+	maxQuotePitchLength        = 1000
 	maxServiceRadiusKm         = 500.0
 	defaultReviewPageSize      = 20
 	maxReviewMediaFileSize     = 100 * 1024 * 1024 // 100 MB
@@ -44,7 +43,7 @@ type GigService struct {
 	workflowRepo      *repository.WorkflowRepository
 	workflowEventRepo *repository.WorkflowEventRepository
 	outboxRepo        *repository.WorkflowOutboxRepository
-	quoteRepo           *repository.QuoteRepository
+	quoteRepo         *repository.QuoteRepository
 	quotaRepo         *repository.QuotaRepository
 	ratingRepo        *repository.RatingRepository
 	cancellationRepo  *repository.CancellationRepository
@@ -82,7 +81,7 @@ func NewGigService(
 		workflowRepo:      workflowRepo,
 		workflowEventRepo: workflowEventRepo,
 		outboxRepo:        outboxRepo,
-		quoteRepo:           quoteRepo,
+		quoteRepo:         quoteRepo,
 		quotaRepo:         quotaRepo,
 		ratingRepo:        ratingRepo,
 		cancellationRepo:  cancellationRepo,
@@ -503,12 +502,12 @@ func (s *GigService) WithdrawQuote(ctx context.Context, userID uuid.UUID, quoteI
 			ActorID:   userID,
 			Workflow:  updated,
 			Gig:       gig,
-			Quote:       quote,
+			Quote:     quote,
 			Milestone: workflowMilestoneCard(updated, gig, quote, "Quote withdrawn", "The quoter withdrew from this accepted quote path."),
 			GigEvent: &natspkg.GigEventPayload{
 				Event:    natspkg.EventQuoteWithdrawn,
 				GigID:    quote.GigID.String(),
-				QuoteID:    quote.ID.String(),
+				QuoteID:  quote.ID.String(),
 				ActorID:  userID.String(),
 				QuoterID: userID.String(),
 				PosterID: gig.PosterID.String(),
@@ -648,12 +647,12 @@ func (s *GigService) AcceptQuote(ctx context.Context, userID uuid.UUID, quoteID 
 		ActorID:   userID,
 		Workflow:  workflow,
 		Gig:       gig,
-		Quote:       quote,
+		Quote:     quote,
 		Milestone: workflowMilestoneCard(workflow, gig, quote, "Quote accepted", "This quote was accepted and now has its own workflow in chat."),
 		GigEvent: &natspkg.GigEventPayload{
 			Event:          natspkg.EventQuoteAccepted,
 			GigID:          gig.ID.String(),
-			QuoteID:          quote.ID.String(),
+			QuoteID:        quote.ID.String(),
 			ConversationID: convUUID.String(),
 			ActorID:        userID.String(),
 			PosterID:       gig.PosterID.String(),
@@ -732,12 +731,12 @@ func (s *GigService) RejectQuote(ctx context.Context, userID uuid.UUID, quoteID 
 			ActorID:   userID,
 			Workflow:  updated,
 			Gig:       gig,
-			Quote:       quote,
+			Quote:     quote,
 			Milestone: workflowMilestoneCard(updated, gig, quote, "Quote rejected", "The poster rejected this accepted quote path."),
 			GigEvent: &natspkg.GigEventPayload{
 				Event:         natspkg.EventQuoteRejected,
 				GigID:         gig.ID.String(),
-				QuoteID:         quote.ID.String(),
+				QuoteID:       quote.ID.String(),
 				ActorID:       userID.String(),
 				PosterID:      gig.PosterID.String(),
 				QuoterID:      quote.QuoterID.String(),
@@ -878,7 +877,7 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 		GigID:          gig.ID,
 		PosterID:       gig.PosterID,
 		WorkerID:       quote.QuoterID,
-		HiredQuoteID:     quote.ID,
+		HiredQuoteID:   quote.ID,
 		EstimatedPrice: estimated,
 		AcceptedPrice:  quote.Amount,
 		Currency:       quote.Currency,
@@ -914,12 +913,12 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
-		Quote:       quote,
+		Quote:     quote,
 		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Worker hired", "The poster hired this quoter for the gig."),
 		GigEvent: &natspkg.GigEventPayload{
 			Event:             natspkg.EventHired,
 			GigID:             gig.ID.String(),
-			QuoteID:             quote.ID.String(),
+			QuoteID:           quote.ID.String(),
 			ConversationID:    quote.ConversationID.UUID.String(),
 			PosterID:          gig.PosterID.String(),
 			HiredUserID:       quote.QuoterID.String(),
@@ -942,7 +941,7 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 			ActorID:   userID,
 			Workflow:  other,
 			Gig:       gig,
-			Quote:       otherQuote,
+			Quote:     otherQuote,
 			Milestone: workflowMilestoneCard(other, gig, otherQuote, "Position closed", "Another accepted quote path was hired for this gig."),
 		}); err != nil {
 			return nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue superseded workflow projection")
@@ -1148,12 +1147,12 @@ func (s *GigService) cancelHiringForWorkflowAction(ctx context.Context, userID, 
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
-		Quote:       quote,
+		Quote:     quote,
 		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Workflow cancelled", "The poster cancelled this hire attempt."),
 		GigEvent: &natspkg.GigEventPayload{
 			Event:          natspkg.EventCancelled,
 			GigID:          gig.ID.String(),
-			QuoteID:          workflow.QuoteID.String(),
+			QuoteID:        workflow.QuoteID.String(),
 			ConversationID: workflow.ConversationID.String(),
 			PosterID:       gig.PosterID.String(),
 			WorkerID:       workerID,
@@ -1235,12 +1234,12 @@ func (s *GigService) workerCancelAfterHireForWorkflowAction(ctx context.Context,
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
-		Quote:       quote,
+		Quote:     quote,
 		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Workflow cancelled", "The worker backed out before the gig started."),
 		GigEvent: &natspkg.GigEventPayload{
 			Event:          natspkg.EventCancelled,
 			GigID:          gigID.String(),
-			QuoteID:          quote.ID.String(),
+			QuoteID:        quote.ID.String(),
 			ConversationID: workflow.ConversationID.String(),
 			PosterID:       gig.PosterID.String(),
 			WorkerID:       userID.String(),
@@ -1525,7 +1524,7 @@ func (s *GigService) SubmitRating(
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
-		Quote:       quote,
+		Quote:     quote,
 		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Review submitted", "A review was submitted for this gig."),
 	}); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue rating projection")
@@ -1676,7 +1675,7 @@ func (s *GigService) syncGigContentProjectionByGigID(ctx context.Context, gigID 
 			EstimatedPrice: nullableInt64(gig.EstimatedPrice),
 			AcceptedPrice:  nullableInt64(gig.AcceptedPrice),
 			GigStatus:      gig.Status,
-			QuoteCount:       int32(gig.TotalQuoteCount),
+			QuoteCount:     int32(gig.TotalQuoteCount),
 			Urgency:        gig.Urgency,
 			LocationName:   nullableString(gig.LocationName),
 		},
@@ -1759,96 +1758,9 @@ func (s *GigService) ListMyOrders(ctx context.Context, userID uuid.UUID, status 
 	return s.orderRepo.ListByUser(ctx, userID, status, page, pageSize)
 }
 
-// ChatGigRibbonEntry holds data for one gig ribbon item in chat (one per gig).
-type ChatGigRibbonEntry struct {
-	GigID         string
-	QuoteID         string
-	Title         string
-	Description   string
-	TruncatedDesc string
-	StatusLabel   string
-	MediaURL      string
-	ContentID     string
-	IsUrgent      bool
-	LocationName  string
-	ScheduledTime int64
-	Price         int64
-	Currency      string
-	CanCancel     bool
-	CanStart      bool
-	CanMarkDone   bool
-	CanHire       bool
-	CanReject     bool
-	IsPoster      bool
-}
-
 const (
-	statusLabelGigHiringPending = "Gig Hiring Pending"
-	statusLabelGigStartPending  = "Gig start pending"
-	statusLabelGigInProgress    = "Gig in progress"
-	statusLabelGigCompleted     = "Gig Completed"
-	maxTruncatedDescLen         = 45
+	maxTruncatedDescLen = 45
 )
-
-// ListActiveGigsForConversation returns ribbon items for active workflow instances in a conversation.
-// One entry per workflow instance. User must be poster or quoter for each returned workflow.
-func (s *GigService) ListActiveGigsForConversation(ctx context.Context, userID uuid.UUID, conversationID uuid.UUID) ([]*ChatGigRibbonEntry, error) {
-	items, err := s.ListWorkflowItemsForConversation(ctx, userID, conversationID)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]*ChatGigRibbonEntry, 0, len(items))
-	for _, item := range items {
-		if item == nil {
-			continue
-		}
-		entry := &ChatGigRibbonEntry{
-			GigID:         item.GetGigId(),
-			QuoteID:         item.GetQuoteId(),
-			Title:         item.GetTitle(),
-			Description:   item.GetDescription(),
-			TruncatedDesc: item.GetTruncatedDescription(),
-			StatusLabel:   item.GetStateLabel(),
-			MediaURL:      item.GetMediaUrl(),
-			ContentID:     item.GetContentId(),
-			IsUrgent:      item.GetIsUrgent(),
-			LocationName:  item.GetLocationName(),
-			ScheduledTime: item.GetScheduledTime(),
-			Price:         item.GetPrice(),
-			Currency:      item.GetCurrency(),
-			IsPoster:      item.GetViewerRole() == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER,
-		}
-		if primary := item.GetPrimaryAction(); primary != nil {
-			switch primary.GetActionType() {
-			case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_HIRE:
-				entry.CanHire = true
-			case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG:
-				entry.CanStart = true
-			case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION:
-				entry.CanMarkDone = true
-			case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN,
-				gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_GIG:
-				entry.CanCancel = true
-			}
-		}
-		for _, action := range item.GetSecondaryActions() {
-			switch action.GetActionType() {
-			case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REJECT:
-				entry.CanReject = true
-			case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG:
-				entry.CanStart = true
-			case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION:
-				entry.CanMarkDone = true
-			case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_AND_REOPEN,
-				gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CANCEL_GIG,
-				gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_BACK_OUT:
-				entry.CanCancel = true
-			}
-		}
-		out = append(out, entry)
-	}
-	return out, nil
-}
 
 // ==================== HELPERS ====================
 

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	chatv1 "git.xsenth.com/neosenth/vihi-gen-go/chat/v1"
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-gig-service/pkg/errutil"
@@ -167,24 +168,21 @@ func (s *GigService) workflowActionsForViewer(
 	case models.WorkflowStateInProgress:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
 			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION, "Request Completion", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				[]*gigv1.WorkflowAction{
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_CANCELLATION, "Request Cancellation", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
-				},
+				nil,
 				true
-		}
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-			return nil,
-				[]*gigv1.WorkflowAction{
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_CANCELLATION, "Request Cancellation", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
-				},
-				false
 		}
 	case models.WorkflowStateCompletionRequested:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ISSUE_HAPPY_CODE, "Issue Happy Code", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_VIEW_HAPPY_CODE, "View Code", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				[]*gigv1.WorkflowAction{
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_CANCELLATION, "Request Cancellation", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REGENERATE_HAPPY_CODE, "Regenerate", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RESEND_HAPPY_CODE, "Resend", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
 				},
+				true
+		}
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ENTER_HAPPY_CODE, "Enter Code", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+				nil,
 				true
 		}
 	case models.WorkflowStateHappyCodeIssued:
@@ -264,9 +262,9 @@ func (s *GigService) buildWorkflowCardForViewerWithThumbnail(
 		}
 	case models.WorkflowStateCompletionRequested:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-			body = "The worker requested completion. Issue the happy code to finish the flow."
+			body = "Completion was requested and the happy code is ready to manage."
 		} else {
-			body = "Completion requested. Waiting for the poster to issue a happy code."
+			body = "Completion was requested and the happy code is ready to enter."
 		}
 	case models.WorkflowStateHappyCodeIssued:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
@@ -294,7 +292,7 @@ func (s *GigService) buildWorkflowCardForViewerWithThumbnail(
 	return &gigv1.WorkflowCard{
 		WorkflowInstanceId: workflow.ID.String(),
 		GigId:              gig.ID.String(),
-		QuoteId:              quote.ID.String(),
+		QuoteId:            quote.ID.String(),
 		ConversationId:     workflow.ConversationID.String(),
 		ViewerRole:         role,
 		WorkflowState:      workflowStateToProto(workflow.State),
@@ -358,7 +356,7 @@ func (s *GigService) buildWorkflowRibbonItemForViewerWithCard(
 	return &gigv1.WorkflowRibbonItem{
 		WorkflowInstanceId:   workflow.ID.String(),
 		GigId:                gig.ID.String(),
-		QuoteId:                quote.ID.String(),
+		QuoteId:              quote.ID.String(),
 		ConversationId:       workflow.ConversationID.String(),
 		ViewerRole:           workflowViewerRole(workflow, viewerID),
 		WorkflowState:        workflowStateToProto(workflow.State),
@@ -382,6 +380,31 @@ func (s *GigService) buildWorkflowRibbonItemForViewerWithCard(
 	}
 }
 
+func (s *GigService) buildConversationWorkflowProjectionForViewerWithCard(
+	workflow *models.GigWorkflowInstance,
+	gig *models.Gig,
+	quote *models.Quote,
+	viewerID uuid.UUID,
+	sourceEventID string,
+	card *gigv1.WorkflowCard,
+) *chatv1.ConversationWorkflowProjection {
+	if workflow == nil || gig == nil || quote == nil || card == nil || viewerID == uuid.Nil {
+		return nil
+	}
+	return &chatv1.ConversationWorkflowProjection{
+		ConversationId:     workflow.ConversationID.String(),
+		WorkflowInstanceId: workflow.ID.String(),
+		GigId:              gig.ID.String(),
+		QuoteId:            quote.ID.String(),
+		ViewerId:           viewerID.String(),
+		WorkflowVersion:    workflow.Version,
+		SourceEventId:      strings.TrimSpace(sourceEventID),
+		RibbonItem:         s.buildWorkflowRibbonItemForViewerWithCard(workflow, gig, quote, viewerID, card),
+		ActiveCard:         card,
+		UpdatedAt:          workflow.UpdatedAt.UnixMilli(),
+	}
+}
+
 func workflowMilestoneCard(workflow *models.GigWorkflowInstance, gig *models.Gig, quote *models.Quote, title, body string) *gigv1.WorkflowCard {
 	if workflow == nil || gig == nil || quote == nil {
 		return nil
@@ -389,7 +412,7 @@ func workflowMilestoneCard(workflow *models.GigWorkflowInstance, gig *models.Gig
 	return &gigv1.WorkflowCard{
 		WorkflowInstanceId: workflow.ID.String(),
 		GigId:              gig.ID.String(),
-		QuoteId:              quote.ID.String(),
+		QuoteId:            quote.ID.String(),
 		ConversationId:     workflow.ConversationID.String(),
 		WorkflowState:      workflowStateToProto(workflow.State),
 		Version:            workflow.Version,
@@ -443,7 +466,7 @@ func (s *GigService) ensureAcceptedWorkflow(ctx context.Context, gig *models.Gig
 	}
 	return s.workflowRepo.Create(ctx, &models.GigWorkflowInstance{
 		GigID:          gig.ID,
-		QuoteID:          quote.ID,
+		QuoteID:        quote.ID,
 		ConversationID: quote.ConversationID.UUID,
 		PosterID:       gig.PosterID,
 		WorkerID:       quote.QuoterID,
@@ -468,7 +491,7 @@ func (s *GigService) ensureAcceptedWorkflowTx(ctx context.Context, tx *sqlx.Tx, 
 	}
 	return s.workflowRepo.CreateTx(ctx, tx, &models.GigWorkflowInstance{
 		GigID:          gig.ID,
-		QuoteID:          quote.ID,
+		QuoteID:        quote.ID,
 		ConversationID: quote.ConversationID.UUID,
 		PosterID:       gig.PosterID,
 		WorkerID:       quote.QuoterID,

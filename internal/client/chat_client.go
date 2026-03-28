@@ -11,7 +11,6 @@ import (
 
 	chatv1 "git.xsenth.com/neosenth/vihi-gen-go/chat/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/chat/v1/chatv1connect"
-	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 )
 
 const (
@@ -96,40 +95,37 @@ func (c *ChatClient) SendTextMessage(ctx context.Context, conversationID, sender
 	return resp.Msg.Message.Id, nil
 }
 
-func (c *ChatClient) UpsertWorkflowCard(
+func (c *ChatClient) UpsertWorkflowProjection(
 	ctx context.Context,
-	conversationID, senderID, recipientID, gigID, workflowInstanceID, projectionKey, visibleToUserID string,
-	version int64,
+	actorID string,
 	eventID string,
-	card *gigv1.WorkflowCard,
-) (*chatv1.Message, error) {
-	reqMsg := &chatv1.UpsertSmartCardRequest{
-		ConversationId:     conversationID,
-		GigId:              gigID,
-		WorkflowInstanceId: workflowInstanceID,
-		SmartProjectionKey: projectionKey,
-		SmartVersion:       version,
-		EventId:            strings.TrimSpace(eventID),
-		SmartCard:          card,
-	}
-	if strings.TrimSpace(visibleToUserID) != "" {
-		v := strings.TrimSpace(visibleToUserID)
-		reqMsg.VisibleToUserId = &v
+	projection *chatv1.ConversationWorkflowProjection,
+	milestone *chatv1.WorkflowMilestoneEnvelope,
+) (*chatv1.UpsertWorkflowProjectionResponse, error) {
+	reqMsg := &chatv1.UpsertWorkflowProjectionRequest{
+		Projection: projection,
+		EventId:    strings.TrimSpace(eventID),
+		Milestone:  milestone,
 	}
 	req := connect.NewRequest(reqMsg)
 	req.Header().Set(headerServiceName, serviceName)
-	req.Header().Set(headerActingUser, senderID)
-	if strings.TrimSpace(recipientID) != "" {
-		req.Header().Set(headerTargetUser, recipientID)
+	if strings.TrimSpace(actorID) != "" {
+		req.Header().Set(headerActingUser, strings.TrimSpace(actorID))
 	}
-	resp, err := c.client.UpsertSmartCardInternal(ctx, req)
+	if projection != nil && strings.TrimSpace(projection.GetViewerId()) != "" {
+		req.Header().Set(headerTargetUser, strings.TrimSpace(projection.GetViewerId()))
+	}
+	if milestone != nil && strings.TrimSpace(milestone.GetVisibleToUserId()) != "" {
+		req.Header().Set(headerTargetUser, strings.TrimSpace(milestone.GetVisibleToUserId()))
+	}
+	resp, err := c.client.UpsertWorkflowProjectionInternal(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("chat internal UpsertSmartCardInternal: %w", err)
+		return nil, fmt.Errorf("chat internal UpsertWorkflowProjectionInternal: %w", err)
 	}
-	if resp.Msg.Message == nil {
-		return nil, fmt.Errorf("chat internal UpsertSmartCardInternal: nil message")
+	if resp.Msg == nil {
+		return nil, fmt.Errorf("chat internal UpsertWorkflowProjectionInternal: nil message")
 	}
-	return resp.Msg.Message, nil
+	return resp.Msg, nil
 }
 
 // InitiateMediaUpload requests a presigned URL in chat-service under user context.

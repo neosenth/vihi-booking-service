@@ -207,7 +207,7 @@ func (h *GigHandler) PlaceQuote(
 	}
 
 	return connect.NewResponse(&gigv1.PlaceQuoteResponse{
-		Quote:   quoteToProto(quote),
+		Quote: quoteToProto(quote),
 		Quota: quotaToProto(quota),
 	}), nil
 }
@@ -263,7 +263,7 @@ func (h *GigHandler) GetGigQuotes(
 	}
 
 	return connect.NewResponse(&gigv1.GetGigQuotesResponse{
-		Quotes:       quotesToProto(quotes),
+		Quotes:     quotesToProto(quotes),
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
@@ -289,7 +289,7 @@ func (h *GigHandler) GetMyQuotes(
 	}
 
 	return connect.NewResponse(&gigv1.GetMyQuotesResponse{
-		Quotes:       quotesToProto(quotes),
+		Quotes:     quotesToProto(quotes),
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
@@ -451,7 +451,7 @@ func (h *GigHandler) HireQuoter(
 	}
 
 	resp := &gigv1.HireQuoterResponse{
-		Gig: gigToProto(gig),
+		Gig:   gigToProto(gig),
 		Quote: quoteToProto(quote),
 	}
 	if quote.ConversationID.Valid {
@@ -875,20 +875,11 @@ func (h *GigHandler) ListActiveGigsForConversation(
 	if err != nil || req.Msg.ConversationId == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid conversation_id"))
 	}
-	entries, err := h.gigService.ListActiveGigsForConversation(ctx, userID, conversationID)
-	if err != nil {
-		return nil, errutil.ToConnectError(err)
-	}
 	workflowItems, err := h.gigService.ListWorkflowItemsForConversation(ctx, userID, conversationID)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	items := make([]*gigv1.ChatGigRibbonItem, 0, len(entries))
-	for _, e := range entries {
-		items = append(items, chatGigRibbonEntryToProto(e))
-	}
 	return connect.NewResponse(&gigv1.ListActiveGigsForConversationResponse{
-		Items:         items,
 		WorkflowItems: workflowItems,
 	}), nil
 }
