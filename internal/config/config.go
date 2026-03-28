@@ -89,13 +89,12 @@ type NATSConfig struct {
 
 // NATSSubjects defines the NATS subjects to produce to
 type NATSSubjects struct {
-	GigEvents         string
-	VideoLifecycleRaw string
+	GigEvents string
 }
 
 // GigConfig holds gig-specific settings
 type GigConfig struct {
-	DefaultQuoteQuota        int
+	DefaultQuoteQuota      int
 	MaxGigsPerDay          int
 	GigPostReservationTTL  time.Duration
 	DefaultCurrency        string
@@ -134,15 +133,15 @@ func Load() (*Config, error) {
 			ServiceName:     getEnvOrDefault("SERVICE_NAME", "gig-service"),
 			PublicEndpoints: make(map[string]bool),
 			InternalEndpoints: map[string]bool{
-				"/gig.v1.InternalGigService/GetGigByContentId":          true,
-				"/gig.v1.InternalGigService/BatchGetGigsByContentIds":   true,
-				"/gig.v1.InternalGigService/BatchGetQuoteStatesByQuoter":  true,
-				"/gig.v1.InternalGigService/ValidateGigPostReservation": true,
-				"/gig.v1.InternalGigService/ListMyPostedGigs":           true, // feed-service GetGigPostedFeed
-				"/gig.v1.InternalGigService/ListMyOrders":               true, // feed-service GetGigDoneFeed
-				"/gig.v1.InternalGigService/BatchGetGigsByGigIds":       true, // feed-service GetGigDoneFeed
-				"/gig.v1.InternalGigService/CanArchiveContent":          true,
-				"/gig.v1.InternalGigService/CanBlockUsers":              true,
+				"/gig.v1.InternalGigService/GetGigByContentId":           true,
+				"/gig.v1.InternalGigService/BatchGetGigsByContentIds":    true,
+				"/gig.v1.InternalGigService/BatchGetQuoteStatesByQuoter": true,
+				"/gig.v1.InternalGigService/ValidateGigPostReservation":  true,
+				"/gig.v1.InternalGigService/ListMyPostedGigs":            true, // feed-service GetGigPostedFeed
+				"/gig.v1.InternalGigService/ListMyOrders":                true, // feed-service GetGigDoneFeed
+				"/gig.v1.InternalGigService/BatchGetGigsByGigIds":        true, // feed-service GetGigDoneFeed
+				"/gig.v1.InternalGigService/CanArchiveContent":           true,
+				"/gig.v1.InternalGigService/CanBlockUsers":               true,
 			},
 			EnableReflection: getEnvAsBoolOrDefault("SERVICE_ENABLE_REFLECTION", true),
 			MediaAuthSecret:  getEnvOrDefault("MEDIA_CDN_AUTH_SECRET", ""),
@@ -175,12 +174,11 @@ func Load() (*Config, error) {
 			AuthToken: getEnvOrDefault("NATS_AUTH_TOKEN", ""),
 			Durable:   getEnvOrDefault("NATS_DURABLE", "vihi-gig-service"),
 			Subjects: NATSSubjects{
-				GigEvents:         getEnvOrDefault("NATS_SUBJECT_GIG_EVENTS", "vihi.gig.events.v1"),
-				VideoLifecycleRaw: getEnvOrDefault("NATS_SUBJECT_VIDEO_LIFECYCLE", "vihi.video.lifecycle.events.v1"),
+				GigEvents: getEnvOrDefault("NATS_SUBJECT_GIG_EVENTS", "vihi.gig.events.v1"),
 			},
 		},
 		Gig: GigConfig{
-			DefaultQuoteQuota:        getEnvAsIntOrDefault("GIG_DEFAULT_QUOTE_QUOTA", 5),
+			DefaultQuoteQuota:      getEnvAsIntOrDefault("GIG_DEFAULT_QUOTE_QUOTA", 5),
 			MaxGigsPerDay:          getEnvAsIntOrDefault("GIG_MAX_GIGS_PER_DAY", 3),
 			GigPostReservationTTL:  getEnvAsDurationOrDefault("GIG_POST_RESERVATION_TTL", 15*time.Minute),
 			DefaultCurrency:        getEnvOrDefault("GIG_DEFAULT_CURRENCY", "INR"),
