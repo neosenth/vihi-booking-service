@@ -176,21 +176,6 @@ func main() {
 				return redisClient.Ping(ctx).Err()
 			}),
 		}
-		if strings.TrimSpace(cfg.UserService.BaseURL) != "" {
-			checks = append(checks, readyCheck("user-service", func() error {
-				return checkHTTPDependency(r.Context(), cfg.UserService.BaseURL)
-			}))
-		}
-		if strings.TrimSpace(cfg.ChatService.BaseURL) != "" {
-			checks = append(checks, readyCheck("chat-service", func() error {
-				return checkHTTPDependency(r.Context(), cfg.ChatService.BaseURL)
-			}))
-		}
-		if strings.TrimSpace(cfg.ContentService.BaseURL) != "" {
-			checks = append(checks, readyCheck("content-service", func() error {
-				return checkHTTPDependency(r.Context(), cfg.ContentService.BaseURL)
-			}))
-		}
 		writeReadiness(w, checks)
 	})
 
