@@ -12,10 +12,9 @@ const (
 	WorkflowOutboxDestinationChat    = "chat"
 	WorkflowOutboxDestinationNATS    = "nats"
 
-	WorkflowOutboxOperationGigContentSync           = "gig_content_sync"
-	WorkflowOutboxOperationWorkflowProjectionUpsert = "workflow_projection_upsert"
-	WorkflowOutboxOperationMilestoneUpsert          = "workflow_milestone_upsert"
-	WorkflowOutboxOperationGigEventPublish          = "gig_event_publish"
+	WorkflowOutboxOperationGigContentSync    = "gig_content_sync"
+	WorkflowOutboxOperationApplyWorkflowEvent = "apply_workflow_event"
+	WorkflowOutboxOperationGigEventPublish   = "gig_event_publish"
 
 	WorkflowOutboxStatusPending    = "pending"
 	WorkflowOutboxStatusLeased     = "leased"

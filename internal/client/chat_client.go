@@ -95,35 +95,26 @@ func (c *ChatClient) SendTextMessage(ctx context.Context, conversationID, sender
 	return resp.Msg.Message.Id, nil
 }
 
-func (c *ChatClient) UpsertWorkflowProjection(
+func (c *ChatClient) ApplyWorkflowEvent(
 	ctx context.Context,
 	actorID string,
-	eventID string,
-	projection *chatv1.ConversationWorkflowProjection,
-	milestone *chatv1.WorkflowMilestoneEnvelope,
-) (*chatv1.UpsertWorkflowProjectionResponse, error) {
-	reqMsg := &chatv1.UpsertWorkflowProjectionRequest{
-		Projection: projection,
-		EventId:    strings.TrimSpace(eventID),
-		Milestone:  milestone,
+	reqMsg *chatv1.ApplyWorkflowEventRequest,
+) (*chatv1.ApplyWorkflowEventResponse, error) {
+	if reqMsg == nil {
+		return nil, fmt.Errorf("apply workflow event request is required")
 	}
+	reqMsg.EventId = strings.TrimSpace(reqMsg.GetEventId())
 	req := connect.NewRequest(reqMsg)
 	req.Header().Set(headerServiceName, serviceName)
 	if strings.TrimSpace(actorID) != "" {
 		req.Header().Set(headerActingUser, strings.TrimSpace(actorID))
 	}
-	if projection != nil && strings.TrimSpace(projection.GetViewerId()) != "" {
-		req.Header().Set(headerTargetUser, strings.TrimSpace(projection.GetViewerId()))
-	}
-	if milestone != nil && strings.TrimSpace(milestone.GetVisibleToUserId()) != "" {
-		req.Header().Set(headerTargetUser, strings.TrimSpace(milestone.GetVisibleToUserId()))
-	}
-	resp, err := c.client.UpsertWorkflowProjectionInternal(ctx, req)
+	resp, err := c.client.ApplyWorkflowEventInternal(ctx, req)
 	if err != nil {
-		return nil, fmt.Errorf("chat internal UpsertWorkflowProjectionInternal: %w", err)
+		return nil, fmt.Errorf("chat internal ApplyWorkflowEventInternal: %w", err)
 	}
 	if resp.Msg == nil {
-		return nil, fmt.Errorf("chat internal UpsertWorkflowProjectionInternal: nil message")
+		return nil, fmt.Errorf("chat internal ApplyWorkflowEventInternal: nil response")
 	}
 	return resp.Msg, nil
 }

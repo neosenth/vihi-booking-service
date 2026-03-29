@@ -30,9 +30,10 @@ type workflowEventSnapshot struct {
 	Price                int64                    `json:"price"`
 	Currency             string                   `json:"currency"`
 	ContentID            string                   `json:"content_id"`
-	PosterProjectionJSON json.RawMessage          `json:"poster_projection_json,omitempty"`
-	WorkerProjectionJSON json.RawMessage          `json:"worker_projection_json,omitempty"`
+	PosterViewJSON       json.RawMessage          `json:"poster_view_json,omitempty"`
+	WorkerViewJSON       json.RawMessage          `json:"worker_view_json,omitempty"`
 	MilestoneCardJSON    json.RawMessage          `json:"milestone_card_json,omitempty"`
+	MilestoneEventType   string                   `json:"milestone_event_type,omitempty"`
 	GigEvent             *natspkg.GigEventPayload `json:"gig_event,omitempty"`
 }
 
@@ -53,11 +54,13 @@ const (
 	workflowEventTypeQuoteWithdrawn       = "workflow.quote_withdrawn"
 )
 
-type chatWorkflowProjectionOutboxPayload struct {
-	EventID        string          `json:"event_id"`
-	ActorID        string          `json:"actor_id"`
-	ProjectionJSON json.RawMessage `json:"projection_json,omitempty"`
-	MilestoneJSON  json.RawMessage `json:"milestone_json,omitempty"`
+type chatWorkflowEventOutboxPayload struct {
+	EventID            string          `json:"event_id"`
+	ActorID            string          `json:"actor_id"`
+	PosterViewJSON     json.RawMessage `json:"poster_view_json,omitempty"`
+	WorkerViewJSON     json.RawMessage `json:"worker_view_json,omitempty"`
+	MilestoneJSON      json.RawMessage `json:"milestone_json,omitempty"`
+	MilestoneEventType string          `json:"milestone_event_type,omitempty"`
 }
 
 type natsGigEventOutboxPayload struct {
@@ -206,15 +209,15 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 	}
 	posterCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.PosterID, "")
 	workerCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.WorkerID, "")
-	posterProjection := s.buildConversationWorkflowProjectionForViewerWithCard(workflow, gig, quote, workflow.PosterID, "", posterCard)
-	workerProjection := s.buildConversationWorkflowProjectionForViewerWithCard(workflow, gig, quote, workflow.WorkerID, "", workerCard)
-	posterProjectionJSON, err := marshalWorkflowProjectionJSON(posterProjection)
+	posterView := s.buildConversationWorkflowViewForViewerWithCard(workflow, gig, quote, workflow.PosterID, "", posterCard)
+	workerView := s.buildConversationWorkflowViewForViewerWithCard(workflow, gig, quote, workflow.WorkerID, "", workerCard)
+	posterViewJSON, err := marshalWorkflowViewJSON(posterView)
 	if err != nil {
-		return fmt.Errorf("marshal poster workflow projection: %w", err)
+		return fmt.Errorf("marshal poster workflow view: %w", err)
 	}
-	workerProjectionJSON, err := marshalWorkflowProjectionJSON(workerProjection)
+	workerViewJSON, err := marshalWorkflowViewJSON(workerView)
 	if err != nil {
-		return fmt.Errorf("marshal worker workflow projection: %w", err)
+		return fmt.Errorf("marshal worker workflow view: %w", err)
 	}
 	milestoneCardJSON, err := marshalWorkflowCardJSON(intent.Milestone)
 	if err != nil {
@@ -235,9 +238,10 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 		Price:                quote.Amount,
 		Currency:             quote.Currency,
 		ContentID:            gig.ContentID.String(),
-		PosterProjectionJSON: posterProjectionJSON,
-		WorkerProjectionJSON: workerProjectionJSON,
+		PosterViewJSON:       posterViewJSON,
+		WorkerViewJSON:       workerViewJSON,
 		MilestoneCardJSON:    milestoneCardJSON,
+		MilestoneEventType:   strings.TrimSpace(intent.EventType),
 		GigEvent:             intent.GigEvent,
 	})
 	if err != nil {
@@ -259,22 +263,14 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 		return err
 	}
 
-	if posterProjection != nil {
-		posterProjection.SourceEventId = event.ID.String()
+	if posterView != nil {
+		posterView.SourceEventId = event.ID.String()
 	}
-	if workerProjection != nil {
-		workerProjection.SourceEventId = event.ID.String()
+	if workerView != nil {
+		workerView.SourceEventId = event.ID.String()
 	}
-	if err := s.enqueueWorkflowProjectionTxForViewer(ctx, tx, event, intent.ActorID, posterProjection); err != nil {
+	if err := s.enqueueWorkflowChatEventTx(ctx, tx, event, intent.ActorID, posterView, workerView, intent.EventType, intent.Milestone); err != nil {
 		return err
-	}
-	if err := s.enqueueWorkflowProjectionTxForViewer(ctx, tx, event, intent.ActorID, workerProjection); err != nil {
-		return err
-	}
-	if intent.Milestone != nil {
-		if err := s.enqueueWorkflowMilestoneTx(ctx, tx, event, intent.ActorID, intent.Milestone); err != nil {
-			return err
-		}
 	}
 	if intent.GigEvent != nil {
 		gigEvent := *intent.GigEvent
@@ -298,15 +294,15 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 	return nil
 }
 
-func marshalWorkflowProjectionJSON(projection *chatv1.ConversationWorkflowProjection) (json.RawMessage, error) {
-	if projection == nil {
+func marshalWorkflowViewJSON(view *chatv1.ConversationWorkflowView) (json.RawMessage, error) {
+	if view == nil {
 		return nil, nil
 	}
-	projectionJSON, err := protojson.Marshal(projection)
+	viewJSON, err := protojson.Marshal(view)
 	if err != nil {
 		return nil, err
 	}
-	return json.RawMessage(projectionJSON), nil
+	return json.RawMessage(viewJSON), nil
 }
 
 func marshalWorkflowCardJSON(card *gigv1.WorkflowCard) (json.RawMessage, error) {
@@ -334,53 +330,47 @@ func decodeWorkflowEventSnapshot(event *models.GigWorkflowEvent) (*workflowEvent
 	return snapshot, nil
 }
 
-func (s *GigService) enqueueWorkflowProjectionTxForViewer(ctx context.Context, tx *sqlx.Tx, event *models.GigWorkflowEvent, actorID uuid.UUID, projection *chatv1.ConversationWorkflowProjection) error {
-	if event == nil || projection == nil {
+func (s *GigService) enqueueWorkflowChatEventTx(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	event *models.GigWorkflowEvent,
+	actorID uuid.UUID,
+	posterView *chatv1.ConversationWorkflowView,
+	workerView *chatv1.ConversationWorkflowView,
+	milestoneEventType string,
+	milestoneCard *gigv1.WorkflowCard,
+) error {
+	if event == nil {
 		return nil
 	}
-	projectionJSON, err := protojson.Marshal(projection)
+	posterViewJSON, err := marshalWorkflowViewJSON(posterView)
 	if err != nil {
-		return fmt.Errorf("marshal workflow projection: %w", err)
+		return fmt.Errorf("marshal poster workflow view: %w", err)
 	}
-	encoded, err := json.Marshal(chatWorkflowProjectionOutboxPayload{
-		EventID:        event.ID.String(),
-		ActorID:        actorID.String(),
-		ProjectionJSON: projectionJSON,
+	workerViewJSON, err := marshalWorkflowViewJSON(workerView)
+	if err != nil {
+		return fmt.Errorf("marshal worker workflow view: %w", err)
+	}
+	milestoneJSON, err := marshalWorkflowCardJSON(milestoneCard)
+	if err != nil {
+		return fmt.Errorf("marshal milestone workflow card: %w", err)
+	}
+	encoded, err := json.Marshal(chatWorkflowEventOutboxPayload{
+		EventID:            event.ID.String(),
+		ActorID:            actorID.String(),
+		PosterViewJSON:     posterViewJSON,
+		WorkerViewJSON:     workerViewJSON,
+		MilestoneJSON:      milestoneJSON,
+		MilestoneEventType: strings.TrimSpace(milestoneEventType),
 	})
 	if err != nil {
-		return fmt.Errorf("marshal workflow projection outbox payload: %w", err)
+		return fmt.Errorf("marshal workflow chat-event outbox payload: %w", err)
 	}
 	_, err = s.outboxRepo.EnqueueTx(ctx, tx, &models.GigOutboxEvent{
 		WorkflowEventID: event.ID,
 		Destination:     models.WorkflowOutboxDestinationChat,
-		Operation:       models.WorkflowOutboxOperationWorkflowProjectionUpsert,
-		IdempotencyKey:  fmt.Sprintf("workflow:%s:event:%s:viewer:%s:projection", nullUUIDString(event.WorkflowInstanceID), event.ID, strings.TrimSpace(projection.GetViewerId())),
-		Payload:         models.JSONB(encoded),
-	})
-	return err
-}
-
-func (s *GigService) enqueueWorkflowMilestoneTx(ctx context.Context, tx *sqlx.Tx, event *models.GigWorkflowEvent, actorID uuid.UUID, card *gigv1.WorkflowCard) error {
-	if event == nil || card == nil {
-		return nil
-	}
-	cardJSON, err := protojson.Marshal(card)
-	if err != nil {
-		return fmt.Errorf("marshal workflow milestone card: %w", err)
-	}
-	encoded, err := json.Marshal(chatWorkflowProjectionOutboxPayload{
-		EventID:       event.ID.String(),
-		ActorID:       actorID.String(),
-		MilestoneJSON: cardJSON,
-	})
-	if err != nil {
-		return fmt.Errorf("marshal workflow milestone outbox payload: %w", err)
-	}
-	_, err = s.outboxRepo.EnqueueTx(ctx, tx, &models.GigOutboxEvent{
-		WorkflowEventID: event.ID,
-		Destination:     models.WorkflowOutboxDestinationChat,
-		Operation:       models.WorkflowOutboxOperationMilestoneUpsert,
-		IdempotencyKey:  fmt.Sprintf("workflow:%s:event:%s:milestone", nullUUIDString(event.WorkflowInstanceID), event.ID),
+		Operation:       models.WorkflowOutboxOperationApplyWorkflowEvent,
+		IdempotencyKey:  fmt.Sprintf("workflow:%s:event:%s:chat_apply", nullUUIDString(event.WorkflowInstanceID), event.ID),
 		Payload:         models.JSONB(encoded),
 	})
 	return err
@@ -404,34 +394,31 @@ func (s *GigService) rebuildWorkflowOutboxFromEventTx(ctx context.Context, tx *s
 			return fmt.Errorf("parse workflow actor_id: %w", err)
 		}
 	}
-	if len(snapshot.PosterProjectionJSON) > 0 {
-		projection := &chatv1.ConversationWorkflowProjection{}
-		if err := protojson.Unmarshal(snapshot.PosterProjectionJSON, projection); err != nil {
-			return fmt.Errorf("decode poster projection: %w", err)
+	var posterView *chatv1.ConversationWorkflowView
+	if len(snapshot.PosterViewJSON) > 0 {
+		posterView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(snapshot.PosterViewJSON, posterView); err != nil {
+			return fmt.Errorf("decode poster workflow view: %w", err)
 		}
-		projection.SourceEventId = event.ID.String()
-		if err := s.enqueueWorkflowProjectionTxForViewer(ctx, tx, event, actorID, projection); err != nil {
-			return err
-		}
+		posterView.SourceEventId = event.ID.String()
 	}
-	if len(snapshot.WorkerProjectionJSON) > 0 {
-		projection := &chatv1.ConversationWorkflowProjection{}
-		if err := protojson.Unmarshal(snapshot.WorkerProjectionJSON, projection); err != nil {
-			return fmt.Errorf("decode worker projection: %w", err)
+	var workerView *chatv1.ConversationWorkflowView
+	if len(snapshot.WorkerViewJSON) > 0 {
+		workerView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(snapshot.WorkerViewJSON, workerView); err != nil {
+			return fmt.Errorf("decode worker workflow view: %w", err)
 		}
-		projection.SourceEventId = event.ID.String()
-		if err := s.enqueueWorkflowProjectionTxForViewer(ctx, tx, event, actorID, projection); err != nil {
-			return err
-		}
+		workerView.SourceEventId = event.ID.String()
 	}
+	var milestoneCard *gigv1.WorkflowCard
 	if len(snapshot.MilestoneCardJSON) > 0 {
-		card := &gigv1.WorkflowCard{}
-		if err := protojson.Unmarshal(snapshot.MilestoneCardJSON, card); err != nil {
+		milestoneCard = &gigv1.WorkflowCard{}
+		if err := protojson.Unmarshal(snapshot.MilestoneCardJSON, milestoneCard); err != nil {
 			return fmt.Errorf("decode milestone card: %w", err)
 		}
-		if err := s.enqueueWorkflowMilestoneTx(ctx, tx, event, actorID, card); err != nil {
-			return err
-		}
+	}
+	if err := s.enqueueWorkflowChatEventTx(ctx, tx, event, actorID, posterView, workerView, snapshot.MilestoneEventType, milestoneCard); err != nil {
+		return err
 	}
 	if snapshot.GigEvent != nil {
 		gigEvent := *snapshot.GigEvent

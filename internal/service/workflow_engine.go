@@ -360,18 +360,18 @@ func (s *GigService) buildWorkflowRibbonItemForViewerWithCard(
 	}
 }
 
-func (s *GigService) buildConversationWorkflowProjectionForViewerWithCard(
+func (s *GigService) buildConversationWorkflowViewForViewerWithCard(
 	workflow *models.GigWorkflowInstance,
 	gig *models.Gig,
 	quote *models.Quote,
 	viewerID uuid.UUID,
 	sourceEventID string,
 	card *gigv1.WorkflowCard,
-) *chatv1.ConversationWorkflowProjection {
+) *chatv1.ConversationWorkflowView {
 	if workflow == nil || gig == nil || quote == nil || card == nil || viewerID == uuid.Nil {
 		return nil
 	}
-	return &chatv1.ConversationWorkflowProjection{
+	return &chatv1.ConversationWorkflowView{
 		ConversationId:     workflow.ConversationID.String(),
 		WorkflowInstanceId: workflow.ID.String(),
 		GigId:              gig.ID.String(),
@@ -380,7 +380,7 @@ func (s *GigService) buildConversationWorkflowProjectionForViewerWithCard(
 		WorkflowVersion:    workflow.Version,
 		SourceEventId:      strings.TrimSpace(sourceEventID),
 		RibbonItem:         s.buildWorkflowRibbonItemForViewerWithCard(workflow, gig, quote, viewerID, card),
-		ActiveCard:         card,
+		DetailCard:         card,
 		UpdatedAt:          workflow.UpdatedAt.UnixMilli(),
 	}
 }

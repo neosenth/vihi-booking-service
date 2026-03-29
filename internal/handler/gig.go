@@ -534,10 +534,44 @@ func (h *GigHandler) RequestGigCompletion(
 	}), nil
 }
 
-func (h *GigHandler) ExecuteGigWorkflowAction(
+func (h *GigHandler) GetWorkflowSnapshot(
 	ctx context.Context,
-	req *connect.Request[gigv1.ExecuteGigWorkflowActionRequest],
-) (*connect.Response[gigv1.ExecuteGigWorkflowActionResponse], error) {
+	req *connect.Request[gigv1.GetWorkflowSnapshotRequest],
+) (*connect.Response[gigv1.GetWorkflowSnapshotResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+	workflowID, err := uuid.Parse(req.Msg.WorkflowInstanceId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	snapshot, gig, quote, order, err := h.gigService.GetWorkflowSnapshot(ctx, userID, workflowID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	resp := &gigv1.GetWorkflowSnapshotResponse{
+		Snapshot: snapshot,
+	}
+	if gig != nil {
+		resp.Gig = gigToProto(gig)
+	}
+	if quote != nil {
+		resp.Quote = quoteToProto(quote)
+		if quote.ConversationID.Valid {
+			resp.ConversationId = quote.ConversationID.UUID.String()
+		}
+	}
+	if order != nil {
+		resp.Order = orderToProto(order)
+	}
+	return connect.NewResponse(resp), nil
+}
+
+func (h *GigHandler) ExecuteWorkflowAction(
+	ctx context.Context,
+	req *connect.Request[gigv1.ExecuteWorkflowActionRequest],
+) (*connect.Response[gigv1.ExecuteWorkflowActionResponse], error) {
 	userID := middleware.MustGetUserID(ctx)
 	if userID == uuid.Nil {
 		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
@@ -572,7 +606,7 @@ func (h *GigHandler) ExecuteGigWorkflowAction(
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	resp := &gigv1.ExecuteGigWorkflowActionResponse{
+	resp := &gigv1.ExecuteWorkflowActionResponse{
 		Snapshot: snapshot,
 		Reopened: reopened,
 	}

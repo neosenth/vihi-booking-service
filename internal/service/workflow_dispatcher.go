@@ -136,26 +136,36 @@ func (s *GigService) dispatchChatOutboxEvent(ctx context.Context, event *models.
 	if s.chatClient == nil {
 		return fmt.Errorf("chat client unavailable")
 	}
-	var payload chatWorkflowProjectionOutboxPayload
+	var payload chatWorkflowEventOutboxPayload
 	if err := json.Unmarshal(event.Payload, &payload); err != nil {
 		return fmt.Errorf("decode chat outbox payload: %w", err)
 	}
-	var projection *chatv1.ConversationWorkflowProjection
-	if len(payload.ProjectionJSON) > 0 {
-		projection = &chatv1.ConversationWorkflowProjection{}
-		if err := protojson.Unmarshal(payload.ProjectionJSON, projection); err != nil {
-			return fmt.Errorf("decode workflow projection: %w", err)
+	req := &chatv1.ApplyWorkflowEventRequest{
+		EventId: strings.TrimSpace(payload.EventID),
+	}
+	if len(payload.PosterViewJSON) > 0 {
+		req.PosterView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(payload.PosterViewJSON, req.PosterView); err != nil {
+			return fmt.Errorf("decode poster workflow view: %w", err)
 		}
 	}
-	var milestone *chatv1.WorkflowMilestoneEnvelope
+	if len(payload.WorkerViewJSON) > 0 {
+		req.WorkerView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(payload.WorkerViewJSON, req.WorkerView); err != nil {
+			return fmt.Errorf("decode worker workflow view: %w", err)
+		}
+	}
 	if len(payload.MilestoneJSON) > 0 {
 		card := &gigv1.WorkflowCard{}
 		if err := protojson.Unmarshal(payload.MilestoneJSON, card); err != nil {
 			return fmt.Errorf("decode workflow milestone: %w", err)
 		}
-		milestone = &chatv1.WorkflowMilestoneEnvelope{SmartCard: card}
+		req.Milestone = &chatv1.WorkflowTimelineMessageEnvelope{
+			WorkflowCardSnapshot: card,
+			WorkflowEventType:    strings.TrimSpace(payload.MilestoneEventType),
+		}
 	}
-	_, err := s.chatClient.UpsertWorkflowProjection(ctx, payload.ActorID, payload.EventID, projection, milestone)
+	_, err := s.chatClient.ApplyWorkflowEvent(ctx, payload.ActorID, req)
 	if err != nil {
 		return fmt.Errorf("dispatch chat outbox (%s): %w", event.Operation, err)
 	}

@@ -142,6 +142,25 @@ func (s *GigService) requireActiveHiredWorkflowAction(ctx context.Context, workf
 	return workflow, gig, quote, order, nil
 }
 
+func (s *GigService) GetWorkflowSnapshot(
+	ctx context.Context,
+	userID uuid.UUID,
+	workflowID uuid.UUID,
+) (*gigv1.WorkflowSnapshot, *models.Gig, *models.Quote, *models.GigOrder, error) {
+	workflow, gig, quote, order, err := s.loadWorkflowContext(ctx, workflowID)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	if workflow.PosterID != userID && workflow.WorkerID != userID {
+		return nil, nil, nil, nil, errutil.ErrForbidden
+	}
+	displayHappyCode := ""
+	if workflow.PosterID == userID && order != nil {
+		displayHappyCode = strings.TrimSpace(order.HappyCode.String)
+	}
+	return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, displayHappyCode), gig, quote, order, nil
+}
+
 func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64) (*gigv1.WorkflowSnapshot, *models.Gig, *models.GigOrder, error) {
 	workflow, gig, quote, order, err := s.loadWorkflowContext(ctx, workflowID)
 	if err != nil {
