@@ -32,18 +32,18 @@ func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *mo
 	const q = `
 		INSERT INTO gig_workflow_instances (
 			gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
-			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
-			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
-			cancellation_reason
+			completion_summary, started_at, completion_requested_at, completed_at,
+			poster_review_submitted_at, worker_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by, cancellation_reason
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, COALESCE(NULLIF($7, 0), 1),
 			$8, $9, $10, $11,
-			$12, $13, $14, $15,
-			$16
+			$12, $13, $14, $15, $16, $17
 		)
 		RETURNING id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
-			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
-			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			poster_review_submitted_at, worker_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 	`
 	out := &models.GigWorkflowInstance{}
@@ -60,8 +60,9 @@ func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *mo
 		wf.CompletionSummary,
 		wf.StartedAt,
 		wf.CompletionRequestedAt,
-		wf.HappyCodeIssuedAt,
 		wf.CompletedAt,
+		wf.PosterReviewSubmittedAt,
+		wf.WorkerReviewSubmittedAt,
 		wf.CancelledAt,
 		wf.CancellationRequestedAt,
 		wf.CancellationRequestedBy,
@@ -75,8 +76,9 @@ func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *mo
 func (r *WorkflowRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
 		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
-			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
-			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			poster_review_submitted_at, worker_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE id = $1
@@ -94,8 +96,9 @@ func (r *WorkflowRepository) GetByID(ctx context.Context, id uuid.UUID) (*models
 func (r *WorkflowRepository) GetLatestByGigID(ctx context.Context, gigID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
 		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
-			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
-			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			poster_review_submitted_at, worker_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE gig_id = $1
@@ -115,8 +118,9 @@ func (r *WorkflowRepository) GetLatestByGigID(ctx context.Context, gigID uuid.UU
 func (r *WorkflowRepository) GetLatestActiveByQuoteID(ctx context.Context, quoteID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
 		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
-			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
-			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			poster_review_submitted_at, worker_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE quote_id = $1
@@ -137,8 +141,9 @@ func (r *WorkflowRepository) GetLatestActiveByQuoteID(ctx context.Context, quote
 func (r *WorkflowRepository) GetLatestByQuoteID(ctx context.Context, quoteID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
 		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
-			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
-			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			poster_review_submitted_at, worker_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE quote_id = $1
@@ -158,17 +163,17 @@ func (r *WorkflowRepository) GetLatestByQuoteID(ctx context.Context, quoteID uui
 func (r *WorkflowRepository) GetActiveHiredByGigID(ctx context.Context, gigID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
 		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
-			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
-			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			poster_review_submitted_at, worker_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
-	WHERE gig_id = $1
+		WHERE gig_id = $1
 		  AND state IN (
 			'awaiting_worker_start',
 			'awaiting_start_approval',
 			'in_progress',
 			'completion_requested',
-			'happy_code_issued',
 			'cancellation_requested_by_poster',
 			'cancellation_requested_by_worker'
 		  )
@@ -188,8 +193,9 @@ func (r *WorkflowRepository) GetActiveHiredByGigID(ctx context.Context, gigID uu
 func (r *WorkflowRepository) ListActiveByConversation(ctx context.Context, conversationID uuid.UUID) ([]*models.GigWorkflowInstance, error) {
 	const q = `
 		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
-			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
-			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			poster_review_submitted_at, worker_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE conversation_id = $1
@@ -206,8 +212,9 @@ func (r *WorkflowRepository) ListActiveByConversation(ctx context.Context, conve
 func (r *WorkflowRepository) ListActiveByGigID(ctx context.Context, gigID uuid.UUID) ([]*models.GigWorkflowInstance, error) {
 	const q = `
 		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
-			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
-			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			poster_review_submitted_at, worker_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE gig_id = $1
@@ -237,17 +244,19 @@ func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, i
 		    completion_summary = $3,
 		    started_at = $4,
 		    completion_requested_at = $5,
-		    happy_code_issued_at = $6,
-		    completed_at = $7,
-		    cancelled_at = $8,
-		    cancellation_requested_at = $9,
-		    cancellation_requested_by = $10,
-		    cancellation_reason = $11,
+		    completed_at = $6,
+		    poster_review_submitted_at = $7,
+		    worker_review_submitted_at = $8,
+		    cancelled_at = $9,
+		    cancellation_requested_at = $10,
+		    cancellation_requested_by = $11,
+		    cancellation_reason = $12,
 		    updated_at = NOW()
-		WHERE id = $1 AND version = $12
+		WHERE id = $1 AND version = $13
 		RETURNING id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
-			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
-			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			poster_review_submitted_at, worker_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 	`
 	out := &models.GigWorkflowInstance{}
@@ -259,8 +268,9 @@ func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, i
 		next.CompletionSummary,
 		next.StartedAt,
 		next.CompletionRequestedAt,
-		next.HappyCodeIssuedAt,
 		next.CompletedAt,
+		next.PosterReviewSubmittedAt,
+		next.WorkerReviewSubmittedAt,
 		next.CancelledAt,
 		next.CancellationRequestedAt,
 		next.CancellationRequestedBy,
@@ -295,8 +305,9 @@ func (r *WorkflowRepository) SupersedeOtherAcceptedByGigTx(ctx context.Context, 
 		  AND id <> $2
 		  AND state = 'awaiting_hire'
 		RETURNING id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
-			completion_summary, started_at, completion_requested_at, happy_code_issued_at,
-			completed_at, cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			poster_review_submitted_at, worker_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 	`
 	var out []*models.GigWorkflowInstance

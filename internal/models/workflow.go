@@ -13,7 +13,6 @@ const (
 	WorkflowStateAwaitingStartApproval        = "awaiting_start_approval"
 	WorkflowStateInProgress                   = "in_progress"
 	WorkflowStateCompletionRequested          = "completion_requested"
-	WorkflowStateHappyCodeIssued              = "happy_code_issued"
 	WorkflowStateCompleted                    = "completed"
 	WorkflowStateCancelledByPoster            = "cancelled_by_poster"
 	WorkflowStateCancelledByWorker            = "cancelled_by_worker"
@@ -40,8 +39,9 @@ type GigWorkflowInstance struct {
 	CompletionSummary       sql.NullString `db:"completion_summary"`
 	StartedAt               sql.NullTime   `db:"started_at"`
 	CompletionRequestedAt   sql.NullTime   `db:"completion_requested_at"`
-	HappyCodeIssuedAt       sql.NullTime   `db:"happy_code_issued_at"`
 	CompletedAt             sql.NullTime   `db:"completed_at"`
+	PosterReviewSubmittedAt sql.NullTime   `db:"poster_review_submitted_at"`
+	WorkerReviewSubmittedAt sql.NullTime   `db:"worker_review_submitted_at"`
 	CancelledAt             sql.NullTime   `db:"cancelled_at"`
 	CancellationRequestedAt sql.NullTime   `db:"cancellation_requested_at"`
 	CancellationRequestedBy uuid.NullUUID  `db:"cancellation_requested_by"`

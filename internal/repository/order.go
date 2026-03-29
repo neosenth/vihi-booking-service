@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"time"
 
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
@@ -27,7 +26,6 @@ func (r *OrderRepository) Create(ctx context.Context, order *models.GigOrder) (*
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at`
 	out := &models.GigOrder{}
 	if err := r.db.QueryRowxContext(
@@ -44,7 +42,6 @@ func (r *OrderRepository) GetByGigID(ctx context.Context, gigID uuid.UUID) (*mod
 	const q = `
 		SELECT id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at
 		FROM gig_orders WHERE gig_id = $1`
 	out := &models.GigOrder{}
@@ -85,7 +82,6 @@ func (r *OrderRepository) BatchGetByGigIDs(ctx context.Context, gigIDs []uuid.UU
 	query, args, err := sqlx.In(`
 		SELECT id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at
 		FROM gig_orders WHERE gig_id IN (?)`, gigIDs)
 	if err != nil {
@@ -109,7 +105,6 @@ func (r *OrderRepository) ListByUser(ctx context.Context, userID uuid.UUID, stat
 	dataQ := `
 		SELECT id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at
 		FROM gig_orders WHERE (poster_id = $1 OR worker_id = $1)`
 
@@ -151,7 +146,6 @@ func (r *OrderRepository) UpsertActiveByGig(ctx context.Context, order *models.G
 			closed_at = NULL
 		RETURNING id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at`
 	out := &models.GigOrder{}
 	if err := r.db.QueryRowxContext(
@@ -181,7 +175,6 @@ func (r *OrderRepository) UpsertActiveByGigTx(ctx context.Context, tx *sqlx.Tx, 
 			closed_at = NULL
 		RETURNING id, gig_id, poster_id, worker_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			worker_acknowledged_at, happy_code, happy_code_issued_at, happy_code_last_sent_at,
 			created_at, updated_at, closed_at`
 	out := &models.GigOrder{}
 	if err := tx.QueryRowxContext(
@@ -215,51 +208,6 @@ func (r *OrderRepository) CloseByGigIDTx(ctx context.Context, tx *sqlx.Tx, gigID
 		status,
 	); err != nil {
 		return fmt.Errorf("close order tx: %w", err)
-	}
-	return nil
-}
-
-func (r *OrderRepository) MarkWorkerAcknowledgedTx(ctx context.Context, tx *sqlx.Tx, gigID uuid.UUID) error {
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE gig_orders
-		SET worker_acknowledged_at = COALESCE(worker_acknowledged_at, NOW()),
-			updated_at = NOW()
-		WHERE gig_id = $1
-	`, gigID); err != nil {
-		return fmt.Errorf("mark worker acknowledged tx: %w", err)
-	}
-	return nil
-}
-
-func (r *OrderRepository) StoreHappyCodeTx(ctx context.Context, tx *sqlx.Tx, gigID uuid.UUID, code string, issuedAt time.Time) error {
-	if _, err := tx.ExecContext(
-		ctx,
-		`UPDATE gig_orders
-		 SET happy_code = $2,
-		     happy_code_issued_at = COALESCE(happy_code_issued_at, $3),
-		     happy_code_last_sent_at = $3,
-		     updated_at = NOW()
-		 WHERE gig_id = $1`,
-		gigID,
-		code,
-		issuedAt.UTC(),
-	); err != nil {
-		return fmt.Errorf("store happy code tx: %w", err)
-	}
-	return nil
-}
-
-func (r *OrderRepository) TouchHappyCodeSentTx(ctx context.Context, tx *sqlx.Tx, gigID uuid.UUID, sentAt time.Time) error {
-	if _, err := tx.ExecContext(
-		ctx,
-		`UPDATE gig_orders
-		 SET happy_code_last_sent_at = $2,
-		     updated_at = NOW()
-		 WHERE gig_id = $1`,
-		gigID,
-		sentAt.UTC(),
-	); err != nil {
-		return fmt.Errorf("touch happy code sent tx: %w", err)
 	}
 	return nil
 }

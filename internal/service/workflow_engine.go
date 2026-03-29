@@ -27,8 +27,6 @@ func workflowStateToProto(state string) gigv1.GigWorkflowState {
 		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_IN_PROGRESS
 	case models.WorkflowStateCompletionRequested:
 		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_COMPLETION_REQUESTED
-	case models.WorkflowStateHappyCodeIssued:
-		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_HAPPY_CODE_ISSUED
 	case models.WorkflowStateCompleted:
 		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_COMPLETED
 	case models.WorkflowStateCancelledByPoster:
@@ -86,8 +84,6 @@ func workflowStateLabel(state string) string {
 		return "In progress"
 	case models.WorkflowStateCompletionRequested:
 		return "Completion requested"
-	case models.WorkflowStateHappyCodeIssued:
-		return "Happy code issued"
 	case models.WorkflowStateCompleted:
 		return "Completed"
 	case models.WorkflowStateCancelledByPoster:
@@ -109,18 +105,22 @@ func workflowProjectionKey(workflowID uuid.UUID, viewerID uuid.UUID) string {
 	return fmt.Sprintf("workflow:%s:viewer:%s:active", workflowID.String(), viewerID.String())
 }
 
-func (s *GigService) hasUserRatedGig(ctx context.Context, gigID, userID uuid.UUID) bool {
-	if s.ratingRepo == nil {
+func workflowReviewPendingForViewer(workflow *models.GigWorkflowInstance, viewerID uuid.UUID) bool {
+	if workflow == nil {
 		return false
 	}
-	exists, err := s.ratingRepo.ExistsByGigAndRater(ctx, gigID, userID)
-	return err == nil && exists
+	switch viewerID {
+	case workflow.PosterID:
+		return !workflow.PosterReviewSubmittedAt.Valid
+	case workflow.WorkerID:
+		return !workflow.WorkerReviewSubmittedAt.Valid
+	default:
+		return false
+	}
 }
 
 func (s *GigService) workflowActionsForViewer(
-	ctx context.Context,
 	workflow *models.GigWorkflowInstance,
-	gig *models.Gig,
 	viewerID uuid.UUID,
 ) (primary *gigv1.WorkflowAction, secondary []*gigv1.WorkflowAction, requiresAttention bool) {
 	role := workflowViewerRole(workflow, viewerID)
@@ -135,13 +135,13 @@ func (s *GigService) workflowActionsForViewer(
 		}
 	case models.WorkflowStateAwaitingWorkerStart:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG, "Request Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_START, "Request Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				nil,
 				true
 		}
 	case models.WorkflowStateAwaitingStartApproval:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG, "Approve Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_APPROVE_START, "Approve Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				nil,
 				true
 		}
@@ -151,37 +151,15 @@ func (s *GigService) workflowActionsForViewer(
 				nil,
 				true
 		}
-	case models.WorkflowStateCompletionRequested:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_VIEW_HAPPY_CODE, "View Code", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				[]*gigv1.WorkflowAction{
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REGENERATE_HAPPY_CODE, "Regenerate", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RESEND_HAPPY_CODE, "Resend", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
-				},
-				true
-		}
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ENTER_HAPPY_CODE, "Enter Code", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				nil,
-				true
-		}
-	case models.WorkflowStateHappyCodeIssued:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_VIEW_HAPPY_CODE, "View Code", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				[]*gigv1.WorkflowAction{
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REGENERATE_HAPPY_CODE, "Regenerate", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RESEND_HAPPY_CODE, "Resend", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
-				},
-				true
-		}
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ENTER_HAPPY_CODE, "Enter Code", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-				nil,
-				true
-		}
+		case models.WorkflowStateCompletionRequested:
+			if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
+				return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ACCEPT_COMPLETION, "Accept Completion", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+					nil,
+					true
+			}
 	case models.WorkflowStateCompleted:
-		if !s.hasUserRatedGig(ctx, gig.ID, viewerID) {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_NOW, "Rate Now", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""), nil, true
+		if workflowReviewPendingForViewer(workflow, viewerID) {
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_AND_REVIEW, "Rate and Review", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""), nil, true
 		}
 	}
 	return nil, nil, false
@@ -206,7 +184,7 @@ func (s *GigService) buildWorkflowCardForViewerWithThumbnail(
 	viewerID uuid.UUID,
 	thumbnailURL string,
 ) *gigv1.WorkflowCard {
-	primary, secondary, requiresAttention := s.workflowActionsForViewer(ctx, workflow, gig, viewerID)
+	primary, secondary, requiresAttention := s.workflowActionsForViewer(workflow, viewerID)
 	actions := make([]*gigv1.WorkflowAction, 0, 1+len(secondary))
 	if primary != nil {
 		actions = append(actions, primary)
@@ -242,18 +220,16 @@ func (s *GigService) buildWorkflowCardForViewerWithThumbnail(
 		}
 	case models.WorkflowStateCompletionRequested:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-			body = "Completion was requested and the happy code is ready to manage."
+			body = "The worker requested completion. Accept it once the work is done to your satisfaction."
 		} else {
-			body = "Completion was requested and the happy code is ready to enter."
-		}
-	case models.WorkflowStateHappyCodeIssued:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-			body = "Happy code issued. You can view, regenerate, or resend it."
-		} else {
-			body = "A happy code was issued. Enter it to complete the gig."
+			body = "Completion was requested. Waiting for the poster to accept it."
 		}
 	case models.WorkflowStateCompleted:
-		body = "This workflow is complete."
+		if workflowReviewPendingForViewer(workflow, viewerID) {
+			body = "This gig was completed successfully. Add your rating and review."
+		} else {
+			body = "This gig was completed successfully."
+		}
 	case models.WorkflowStateSuperseded:
 		body = "Another accepted quote path was chosen for this gig."
 	case models.WorkflowStateCancelledByPoster, models.WorkflowStateCancelledByWorker:
@@ -415,7 +391,6 @@ func (s *GigService) workflowSnapshotForViewer(
 	workflow *models.GigWorkflowInstance,
 	gig *models.Gig,
 	quote *models.Quote,
-	displayHappyCode string,
 ) *gigv1.WorkflowSnapshot {
 	thumbnailURL := s.gigContentThumbnailURL(ctx, gig.ContentID)
 	card := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, viewerID, thumbnailURL)
@@ -424,9 +399,8 @@ func (s *GigService) workflowSnapshotForViewer(
 		cards = append(cards, card)
 	}
 	return &gigv1.WorkflowSnapshot{
-		RibbonItem:       s.buildWorkflowRibbonItemForViewerWithCard(workflow, gig, quote, viewerID, card),
-		Cards:            cards,
-		DisplayHappyCode: strings.TrimSpace(displayHappyCode),
+		RibbonItem: s.buildWorkflowRibbonItemForViewerWithCard(workflow, gig, quote, viewerID, card),
+		Cards:      cards,
 	}
 }
 

@@ -1040,9 +1040,6 @@ func (s *GigService) CompleteGig(ctx context.Context, userID uuid.UUID, gigID uu
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "load order")
 	}
-	if gig.HiredUserID.Valid && gig.HiredUserID.UUID == userID && order.HappyCode.Valid && strings.TrimSpace(order.HappyCode.String) != "" {
-		return nil, errutil.ErrHappyCodeRequired
-	}
 	return s.completeGigAndEmit(ctx, userID, gig, order, conversationID)
 }
 
@@ -1512,6 +1509,13 @@ func (s *GigService) SubmitRating(
 	}
 
 	next := *workflow
+	now := time.Now().UTC()
+	switch userID {
+	case workflow.PosterID:
+		next.PosterReviewSubmittedAt = makeNullTime(now)
+	case workflow.WorkerID:
+		next.WorkerReviewSubmittedAt = makeNullTime(now)
+	}
 	updatedWorkflow, err := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, workflow.Version, &next)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "update workflow rating projection state")
@@ -1520,12 +1524,11 @@ func (s *GigService) SubmitRating(
 		return nil, errutil.ErrWorkflowVersionConflict
 	}
 	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
-		EventType: workflowEventTypeRatingSubmitted,
+		EventType: workflowEventTypeReviewStatusUpdated,
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
 		Quote:     quote,
-		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Review submitted", "A review was submitted for this gig."),
 	}); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue rating projection")
 	}

@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 	"time"
 
+	chatv1 "git.xsenth.com/neosenth/vihi-gen-go/chat/v1"
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
@@ -16,155 +18,131 @@ func TestWorkflowStateToProto_AwaitingStartApproval(t *testing.T) {
 	}
 }
 
-func TestWorkflowActionsForViewer_RequestAndApproveStart(t *testing.T) {
+func TestWorkflowActionsForViewer_MatchesWorkflowV3(t *testing.T) {
 	svc := &GigService{}
 	posterID := uuid.New()
 	workerID := uuid.New()
-	gigID := uuid.New()
 
-	gig := &models.Gig{ID: gigID}
+	cases := []struct {
+		name              string
+		state             string
+		viewerID          uuid.UUID
+		wantPrimary       gigv1.GigWorkflowActionType
+		wantLabel         string
+		wantAttention     bool
+		wantSecondary     int
+		wantNoPrimary     bool
+		posterReviewAt    bool
+		workerReviewAt    bool
+	}{
+		{
+			name:          "poster hires from quote accepted",
+			state:         models.WorkflowStateAwaitingHire,
+			viewerID:      posterID,
+			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_HIRE,
+			wantLabel:     "Hire",
+			wantAttention: true,
+			wantSecondary: 1,
+		},
+		{
+			name:          "worker requests start after hire",
+			state:         models.WorkflowStateAwaitingWorkerStart,
+			viewerID:      workerID,
+			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_START,
+			wantLabel:     "Request Start",
+			wantAttention: true,
+		},
+		{
+			name:          "poster approves start",
+			state:         models.WorkflowStateAwaitingStartApproval,
+			viewerID:      posterID,
+			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_APPROVE_START,
+			wantLabel:     "Approve Start",
+			wantAttention: true,
+		},
+		{
+			name:          "worker requests completion",
+			state:         models.WorkflowStateInProgress,
+			viewerID:      workerID,
+			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION,
+			wantLabel:     "Request Completion",
+			wantAttention: true,
+		},
+		{
+			name:          "poster accepts completion",
+			state:         models.WorkflowStateCompletionRequested,
+			viewerID:      posterID,
+			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ACCEPT_COMPLETION,
+			wantLabel:     "Accept Completion",
+			wantAttention: true,
+		},
+		{
+			name:          "completed pending poster review",
+			state:         models.WorkflowStateCompleted,
+			viewerID:      posterID,
+			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_AND_REVIEW,
+			wantLabel:     "Rate and Review",
+			wantAttention: true,
+		},
+		{
+			name:           "completed after poster review is informational",
+			state:          models.WorkflowStateCompleted,
+			viewerID:       posterID,
+			wantNoPrimary:  true,
+			posterReviewAt: true,
+		},
+		{
+			name:          "worker awaiting hire is informational",
+			state:         models.WorkflowStateAwaitingHire,
+			viewerID:      workerID,
+			wantNoPrimary: true,
+		},
+	}
 
-	workerWorkflow := &models.GigWorkflowInstance{
-		PosterID: posterID,
-		WorkerID: workerID,
-		State:    models.WorkflowStateAwaitingWorkerStart,
-	}
-	primary, secondary, requiresAttention := svc.workflowActionsForViewer(nil, workerWorkflow, gig, workerID)
-	if primary == nil {
-		t.Fatalf("expected worker primary action")
-	}
-	if primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG {
-		t.Fatalf("expected start action, got %v", primary.ActionType)
-	}
-	if primary.Label != "Request Start" {
-		t.Fatalf("expected Request Start label, got %q", primary.Label)
-	}
-	if !requiresAttention {
-		t.Fatalf("expected worker start request to require attention")
-	}
-	if len(secondary) != 0 {
-		t.Fatalf("expected no worker secondary actions, got %#v", secondary)
-	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			workflow := &models.GigWorkflowInstance{
+				PosterID: posterID,
+				WorkerID: workerID,
+				State:    tc.state,
+			}
+			if tc.posterReviewAt {
+				workflow.PosterReviewSubmittedAt = sqlNullTimeNow()
+			}
+			if tc.workerReviewAt {
+				workflow.WorkerReviewSubmittedAt = sqlNullTimeNow()
+			}
 
-	posterWorkflow := &models.GigWorkflowInstance{
-		PosterID: posterID,
-		WorkerID: workerID,
-		State:    models.WorkflowStateAwaitingStartApproval,
-	}
-	primary, secondary, requiresAttention = svc.workflowActionsForViewer(nil, posterWorkflow, gig, posterID)
-	if primary == nil {
-		t.Fatalf("expected poster primary action")
-	}
-	if primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG {
-		t.Fatalf("expected approve start action type, got %v", primary.ActionType)
-	}
-	if primary.Label != "Approve Start" {
-		t.Fatalf("expected Approve Start label, got %q", primary.Label)
-	}
-	if !requiresAttention {
-		t.Fatalf("expected poster approval to require attention")
-	}
-	if len(secondary) != 0 {
-		t.Fatalf("expected no poster secondary actions, got %d", len(secondary))
+			primary, secondary, requiresAttention := svc.workflowActionsForViewer(workflow, tc.viewerID)
+			if tc.wantNoPrimary {
+				if primary != nil {
+					t.Fatalf("expected no primary action, got %#v", primary)
+				}
+				if requiresAttention {
+					t.Fatalf("expected no attention requirement")
+				}
+				return
+			}
+			if primary == nil {
+				t.Fatalf("expected primary action")
+			}
+			if primary.ActionType != tc.wantPrimary {
+				t.Fatalf("expected action %v, got %v", tc.wantPrimary, primary.ActionType)
+			}
+			if primary.Label != tc.wantLabel {
+				t.Fatalf("expected label %q, got %q", tc.wantLabel, primary.Label)
+			}
+			if requiresAttention != tc.wantAttention {
+				t.Fatalf("expected attention=%v, got %v", tc.wantAttention, requiresAttention)
+			}
+			if len(secondary) != tc.wantSecondary {
+				t.Fatalf("expected %d secondary actions, got %#v", tc.wantSecondary, secondary)
+			}
+		})
 	}
 }
 
-func TestWorkflowActionsForViewer_NoCancellationAfterStart(t *testing.T) {
-	svc := &GigService{}
-	posterID := uuid.New()
-	workerID := uuid.New()
-	gigID := uuid.New()
-
-	gig := &models.Gig{ID: gigID}
-
-	inProgress := &models.GigWorkflowInstance{
-		PosterID: posterID,
-		WorkerID: workerID,
-		State:    models.WorkflowStateInProgress,
-	}
-	primary, secondary, requiresAttention := svc.workflowActionsForViewer(nil, inProgress, gig, workerID)
-	if primary == nil || primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION {
-		t.Fatalf("expected worker request completion primary action, got %#v", primary)
-	}
-	if len(secondary) != 0 {
-		t.Fatalf("expected no secondary actions after start, got %#v", secondary)
-	}
-	if !requiresAttention {
-		t.Fatalf("expected worker in-progress workflow to require attention")
-	}
-
-	primary, secondary, requiresAttention = svc.workflowActionsForViewer(nil, inProgress, gig, posterID)
-	if primary != nil {
-		t.Fatalf("expected no poster primary action in progress, got %#v", primary)
-	}
-	if len(secondary) != 0 {
-		t.Fatalf("expected no poster secondary actions in progress, got %#v", secondary)
-	}
-	if requiresAttention {
-		t.Fatalf("expected poster in-progress workflow not to require attention")
-	}
-}
-
-func TestWorkflowActionsForViewer_CompletionRequestedShowsHappyCodeActions(t *testing.T) {
-	svc := &GigService{}
-	posterID := uuid.New()
-	workerID := uuid.New()
-	gigID := uuid.New()
-
-	gig := &models.Gig{ID: gigID}
-	workflow := &models.GigWorkflowInstance{
-		PosterID: posterID,
-		WorkerID: workerID,
-		State:    models.WorkflowStateCompletionRequested,
-	}
-
-	primary, secondary, requiresAttention := svc.workflowActionsForViewer(nil, workflow, gig, posterID)
-	if primary == nil || primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_VIEW_HAPPY_CODE {
-		t.Fatalf("expected poster happy-code primary action, got %#v", primary)
-	}
-	if len(secondary) != 2 {
-		t.Fatalf("expected regenerate and resend actions, got %#v", secondary)
-	}
-	if !requiresAttention {
-		t.Fatalf("expected completion requested to require poster attention")
-	}
-
-	primary, secondary, requiresAttention = svc.workflowActionsForViewer(nil, workflow, gig, workerID)
-	if primary == nil || primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ENTER_HAPPY_CODE {
-		t.Fatalf("expected worker enter-code primary action, got %#v", primary)
-	}
-	if len(secondary) != 0 {
-		t.Fatalf("expected no worker secondary actions, got %#v", secondary)
-	}
-	if !requiresAttention {
-		t.Fatalf("expected completion requested to require worker attention")
-	}
-}
-
-func TestWorkflowActionsForViewer_CompletedShowsRateNow(t *testing.T) {
-	svc := &GigService{}
-	viewerID := uuid.New()
-	otherID := uuid.New()
-	gig := &models.Gig{ID: uuid.New()}
-	completed := &models.GigWorkflowInstance{
-		PosterID: viewerID,
-		WorkerID: otherID,
-		State:    models.WorkflowStateCompleted,
-	}
-
-	primary, secondary, requiresAttention := svc.workflowActionsForViewer(nil, completed, gig, viewerID)
-	if primary == nil || primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_NOW {
-		t.Fatalf("expected rate now primary action, got %#v", primary)
-	}
-	if len(secondary) != 0 {
-		t.Fatalf("expected no secondary actions on completed workflow, got %#v", secondary)
-	}
-	if !requiresAttention {
-		t.Fatalf("expected completed unrated workflow to require attention")
-	}
-}
-
-func TestBuildConversationWorkflowViews_ForActiveStates_IncludePosterAndWorker(t *testing.T) {
+func TestBuildConversationWorkflowViews_ForV3States_IncludePosterAndWorker(t *testing.T) {
 	svc := &GigService{}
 	posterID := uuid.New()
 	workerID := uuid.New()
@@ -188,7 +166,6 @@ func TestBuildConversationWorkflowViews_ForActiveStates_IncludePosterAndWorker(t
 		models.WorkflowStateAwaitingStartApproval,
 		models.WorkflowStateInProgress,
 		models.WorkflowStateCompletionRequested,
-		models.WorkflowStateHappyCodeIssued,
 	}
 
 	for _, state := range states {
@@ -203,75 +180,109 @@ func TestBuildConversationWorkflowViews_ForActiveStates_IncludePosterAndWorker(t
 				UpdatedAt:      now,
 			}
 
-			posterCard := svc.buildWorkflowCardForViewerWithThumbnail(
-				context.Background(),
-				workflow,
-				gig,
-				quote,
-				posterID,
-				"",
-			)
-			workerCard := svc.buildWorkflowCardForViewerWithThumbnail(
-				context.Background(),
-				workflow,
-				gig,
-				quote,
-				workerID,
-				"",
-			)
-			if posterCard == nil {
-				t.Fatalf("expected poster detail card for state %s", state)
-			}
-			if workerCard == nil {
-				t.Fatalf("expected worker detail card for state %s", state)
-			}
-
-			posterView := svc.buildConversationWorkflowViewForViewerWithCard(
-				workflow,
-				gig,
-				quote,
-				posterID,
-				"event-1",
-				posterCard,
-			)
-			workerView := svc.buildConversationWorkflowViewForViewerWithCard(
-				workflow,
-				gig,
-				quote,
-				workerID,
-				"event-1",
-				workerCard,
-			)
-			if posterView == nil {
-				t.Fatalf("expected poster workflow view for state %s", state)
-			}
-			if workerView == nil {
-				t.Fatalf("expected worker workflow view for state %s", state)
-			}
-			if posterView.ViewerId != posterID.String() {
-				t.Fatalf("unexpected poster viewer id: %s", posterView.ViewerId)
-			}
-			if workerView.ViewerId != workerID.String() {
-				t.Fatalf("unexpected worker viewer id: %s", workerView.ViewerId)
-			}
-			if posterView.WorkflowInstanceId != workflow.ID.String() {
-				t.Fatalf("unexpected poster workflow id: %s", posterView.WorkflowInstanceId)
-			}
-			if workerView.WorkflowInstanceId != workflow.ID.String() {
-				t.Fatalf("unexpected worker workflow id: %s", workerView.WorkflowInstanceId)
-			}
-			if posterView.DetailCard == nil || posterView.DetailCard.IsTerminal {
-				t.Fatalf("expected active poster detail card for state %s", state)
-			}
-			if workerView.DetailCard == nil || workerView.DetailCard.IsTerminal {
-				t.Fatalf("expected active worker detail card for state %s", state)
-			}
-			if posterView.RibbonItem == nil || posterView.RibbonItem.IsTerminal {
-				t.Fatalf("expected active poster ribbon item for state %s", state)
-			}
-			if workerView.RibbonItem == nil || workerView.RibbonItem.IsTerminal {
-				t.Fatalf("expected active worker ribbon item for state %s", state)
-			}
+			assertConversationWorkflowView(t, svc, workflow, gig, quote, posterID, "event-1", false)
+			assertConversationWorkflowView(t, svc, workflow, gig, quote, workerID, "event-1", false)
 		})
 	}
+}
+
+func TestBuildConversationWorkflowViews_CompletedPendingReviewRemainsActionable(t *testing.T) {
+	svc := &GigService{}
+	posterID := uuid.New()
+	workerID := uuid.New()
+	conversationID := uuid.New()
+	now := time.Unix(1_700_000_000, 0).UTC()
+	gig := &models.Gig{
+		ID:        uuid.New(),
+		PosterID:  posterID,
+		Title:     "Balcony cleanup",
+		ContentID: uuid.New(),
+	}
+	quote := &models.Quote{
+		ID:       uuid.New(),
+		Amount:   100,
+		Currency: "INR",
+	}
+	workflow := &models.GigWorkflowInstance{
+		ID:             uuid.New(),
+		ConversationID: conversationID,
+		PosterID:       posterID,
+		WorkerID:       workerID,
+		State:          models.WorkflowStateCompleted,
+		Version:        8,
+		UpdatedAt:      now,
+		PosterReviewSubmittedAt: sqlNullTimeNow(),
+	}
+
+	posterView := assertConversationWorkflowView(t, svc, workflow, gig, quote, posterID, "event-2", true)
+	if len(posterView.DetailCard.Actions) != 0 {
+		t.Fatalf("expected completed poster card to be informational after poster review")
+	}
+
+	workerView := assertConversationWorkflowView(t, svc, workflow, gig, quote, workerID, "event-2", true)
+	if workerView.DetailCard == nil || len(workerView.DetailCard.Actions) != 1 {
+		t.Fatalf("expected worker completed card to keep one review action, got %#v", workerView.DetailCard)
+	}
+	if workerView.DetailCard.Actions[0].ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_AND_REVIEW {
+		t.Fatalf("expected worker review action, got %#v", workerView.DetailCard.Actions[0])
+	}
+}
+
+func assertConversationWorkflowView(
+	t *testing.T,
+	svc *GigService,
+	workflow *models.GigWorkflowInstance,
+	gig *models.Gig,
+	quote *models.Quote,
+	viewerID uuid.UUID,
+	sourceEventID string,
+	expectTerminal bool,
+) *chatv1.ConversationWorkflowView {
+	t.Helper()
+
+	card := svc.buildWorkflowCardForViewerWithThumbnail(
+		context.Background(),
+		workflow,
+		gig,
+		quote,
+		viewerID,
+		"",
+	)
+	if card == nil {
+		t.Fatalf("expected detail card")
+	}
+	view := svc.buildConversationWorkflowViewForViewerWithCard(
+		workflow,
+		gig,
+		quote,
+		viewerID,
+		sourceEventID,
+		card,
+	)
+	if view == nil {
+		t.Fatalf("expected workflow view")
+	}
+	if view.ViewerId != viewerID.String() {
+		t.Fatalf("unexpected viewer id %s", view.ViewerId)
+	}
+	if view.WorkflowInstanceId != workflow.ID.String() {
+		t.Fatalf("unexpected workflow id %s", view.WorkflowInstanceId)
+	}
+	if view.DetailCard == nil {
+		t.Fatalf("expected detail card on workflow view")
+	}
+	if view.RibbonItem == nil {
+		t.Fatalf("expected ribbon item on workflow view")
+	}
+	if view.DetailCard.IsTerminal != expectTerminal {
+		t.Fatalf("expected detail terminal=%v, got %v", expectTerminal, view.DetailCard.IsTerminal)
+	}
+	if view.RibbonItem.IsTerminal != expectTerminal {
+		t.Fatalf("expected ribbon terminal=%v, got %v", expectTerminal, view.RibbonItem.IsTerminal)
+	}
+	return view
+}
+
+func sqlNullTimeNow() sql.NullTime {
+	return sql.NullTime{Valid: true, Time: time.Unix(1_700_000_100, 0).UTC()}
 }

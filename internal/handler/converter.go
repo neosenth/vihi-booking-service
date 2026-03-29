@@ -412,18 +412,6 @@ func orderToProto(o *models.GigOrder) *gigv1.GigOrder {
 	if o.ClosedAt.Valid {
 		pb.ClosedAt = o.ClosedAt.Time.Unix()
 	}
-	if o.WorkerAcknowledgedAt.Valid {
-		pb.WorkerAcknowledgedAt = o.WorkerAcknowledgedAt.Time.Unix()
-	}
-	if o.HappyCode.Valid {
-		pb.HappyCode = o.HappyCode.String
-	}
-	if o.HappyCodeIssuedAt.Valid {
-		pb.HappyCodeIssuedAt = o.HappyCodeIssuedAt.Time.Unix()
-	}
-	if o.HappyCodeLastSentAt.Valid {
-		pb.HappyCodeLastSentAt = o.HappyCodeLastSentAt.Time.Unix()
-	}
 	return pb
 }
 

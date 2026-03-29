@@ -33,11 +33,6 @@ var (
 	ErrInvalidScore              = errors.New("score must be between 1 and 5")
 	ErrNotParticipant            = errors.New("only gig poster or hired worker can perform this action")
 	ErrNotHiredWorker            = errors.New("only the hired worker can perform this action")
-	ErrHappyCodeRequired         = errors.New("happy code is required to complete this gig")
-	ErrInvalidHappyCode          = errors.New("invalid happy code")
-	ErrHappyCodeNotIssued        = errors.New("happy code has not been issued yet")
-	ErrHappyCodeAttemptsExceeded = errors.New("too many invalid happy code attempts, try again later")
-	ErrHireNotAcknowledged       = errors.New("worker must acknowledge the hire before happy code can be issued")
 	ErrWorkflowVersionConflict   = errors.New("workflow state changed, refresh and try again")
 	ErrInvalidWorkflowTransition = errors.New("invalid workflow transition for current state")
 )
@@ -72,8 +67,6 @@ func ToConnectError(err error) *connect.Error {
 	case errors.Is(err, ErrGigClosed), errors.Is(err, ErrQuoteNotPending), errors.Is(err, ErrQuoteNotAccepted),
 		errors.Is(err, ErrGigNotHired), errors.Is(err, ErrSelfQuote), errors.Is(err, ErrGigNotCompleted),
 		errors.Is(err, ErrInvalidScore),
-		errors.Is(err, ErrHappyCodeRequired), errors.Is(err, ErrInvalidHappyCode),
-		errors.Is(err, ErrHappyCodeNotIssued), errors.Is(err, ErrHappyCodeAttemptsExceeded), errors.Is(err, ErrHireNotAcknowledged),
 		errors.Is(err, ErrWorkflowVersionConflict), errors.Is(err, ErrInvalidWorkflowTransition):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	default:

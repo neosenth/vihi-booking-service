@@ -4,7 +4,6 @@ import (
 	"context"
 	"log"
 	"sort"
-	"strings"
 	"time"
 
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
@@ -80,6 +79,11 @@ func (s *GigService) ListWorkflowItemsForConversation(ctx context.Context, userI
 		if gig == nil || quote == nil {
 			continue
 		}
+		if models.IsWorkflowTerminal(workflow.State) {
+			if workflow.State != models.WorkflowStateCompleted || !workflowReviewPendingForViewer(workflow, userID) {
+				continue
+			}
+		}
 		card := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, userID, thumbnailByContentID[gig.ContentID.String()])
 		item := s.buildWorkflowRibbonItemForViewerWithCard(workflow, gig, quote, userID, card)
 		if item != nil {
@@ -154,11 +158,7 @@ func (s *GigService) GetWorkflowSnapshot(
 	if workflow.PosterID != userID && workflow.WorkerID != userID {
 		return nil, nil, nil, nil, errutil.ErrForbidden
 	}
-	displayHappyCode := ""
-	if workflow.PosterID == userID && order != nil {
-		displayHappyCode = strings.TrimSpace(order.HappyCode.String)
-	}
-	return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, displayHappyCode), gig, quote, order, nil
+	return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote), gig, quote, order, nil
 }
 
 func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64) (*gigv1.WorkflowSnapshot, *models.Gig, *models.GigOrder, error) {
@@ -189,11 +189,6 @@ func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uui
 		if updated == nil {
 			return nil, nil, nil, errutil.ErrWorkflowVersionConflict
 		}
-		if order != nil && !order.WorkerAcknowledgedAt.Valid {
-			if execErr := s.orderRepo.MarkWorkerAcknowledgedTx(ctx, tx, gig.ID); execErr != nil {
-				return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "acknowledge worker start request")
-			}
-		}
 		if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
 			EventType: workflowEventTypeStartRequested,
 			ActorID:   userID,
@@ -208,7 +203,7 @@ func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uui
 			return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "commit workflow start request")
 		}
 		order, _ = s.orderRepo.GetByGigID(ctx, gig.ID)
-		return s.workflowSnapshotForViewer(ctx, userID, updated, gig, quote, ""), gig, order, nil
+		return s.workflowSnapshotForViewer(ctx, userID, updated, gig, quote), gig, order, nil
 	case models.WorkflowStateAwaitingStartApproval:
 		if workflow.PosterID != userID {
 			return nil, nil, nil, errutil.ErrNotGigPoster
@@ -228,7 +223,7 @@ func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uui
 			return nil, nil, nil, errutil.ErrWorkflowVersionConflict
 		}
 		if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
-			EventType: workflowEventTypeStartApproved,
+			EventType: workflowEventTypeStarted,
 			ActorID:   userID,
 			Workflow:  updated,
 			Gig:       gig,
@@ -240,7 +235,7 @@ func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uui
 		if err := tx.Commit(); err != nil {
 			return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "commit start approval")
 		}
-		return s.workflowSnapshotForViewer(ctx, userID, updated, gig, quote, ""), gig, order, nil
+		return s.workflowSnapshotForViewer(ctx, userID, updated, gig, quote), gig, order, nil
 	default:
 		return nil, nil, nil, errutil.ErrInvalidWorkflowTransition
 	}
@@ -262,28 +257,14 @@ func (s *GigService) RequestGigCompletion(ctx context.Context, userID, workflowI
 	}
 	next := *workflow
 	now := time.Now().UTC()
-	next.State = models.WorkflowStateHappyCodeIssued
+	next.State = models.WorkflowStateCompletionRequested
 	next.CompletionSummary = makeNullString(summary)
 	next.CompletionRequestedAt = makeNullTime(now)
-	next.HappyCodeIssuedAt = makeNullTime(now)
 	tx, err := s.quoteRepo.BeginTx(ctx)
 	if err != nil {
 		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "begin request completion tx")
 	}
 	defer tx.Rollback()
-	if order == nil {
-		return nil, nil, nil, errutil.ErrNotFound
-	}
-	code := strings.TrimSpace(order.HappyCode.String)
-	if code == "" {
-		code, err = generateHappyCode()
-		if err != nil {
-			return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "generate happy code")
-		}
-	}
-	if err := s.orderRepo.StoreHappyCodeTx(ctx, tx, gig.ID, code, now); err != nil {
-		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "store happy code")
-	}
 	updated, err := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, expectedVersion, &next)
 	if err != nil {
 		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "request completion")
@@ -292,12 +273,12 @@ func (s *GigService) RequestGigCompletion(ctx context.Context, userID, workflowI
 		return nil, nil, nil, errutil.ErrWorkflowVersionConflict
 	}
 	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
-		EventType: workflowEventTypeHappyCodeIssued,
+		EventType: workflowEventTypeCompletionRequested,
 		ActorID:   userID,
 		Workflow:  updated,
 		Gig:       gig,
 		Quote:     quote,
-		Milestone: workflowMilestoneCard(updated, gig, quote, "Completion requested", "The worker requested completion and a happy code was issued automatically."),
+		Milestone: workflowMilestoneCard(updated, gig, quote, "Completion requested", "The worker requested completion and is waiting for the poster to accept it."),
 	}); err != nil {
 		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue completion request projection")
 	}
@@ -308,7 +289,7 @@ func (s *GigService) RequestGigCompletion(ctx context.Context, userID, workflowI
 	if err != nil {
 		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "reload order")
 	}
-	return s.workflowSnapshotForViewer(ctx, userID, updated, gig, quote, ""), gig, order, nil
+	return s.workflowSnapshotForViewer(ctx, userID, updated, gig, quote), gig, order, nil
 }
 
 func (s *GigService) ExecuteWorkflowAction(
@@ -316,7 +297,6 @@ func (s *GigService) ExecuteWorkflowAction(
 	userID, workflowID, gigID, quoteID uuid.UUID,
 	actionType gigv1.GigWorkflowActionType,
 	expectedVersion int64,
-	happyCode string,
 	reason string,
 	reopenGig bool,
 ) (*gigv1.WorkflowSnapshot, *models.Gig, *models.Quote, *models.GigOrder, bool, error) {
@@ -333,7 +313,7 @@ func (s *GigService) ExecuteWorkflowAction(
 		if err != nil {
 			return nil, gig, quote, nil, false, err
 		}
-		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, ""), gig, quote, order, false, nil
+		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote), gig, quote, order, false, nil
 	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REJECT:
 		if _, _, _, _, err := s.requireLatestAcceptedWorkflowAction(ctx, workflowID, gigID, quoteID, expectedVersion); err != nil {
 			return nil, nil, nil, nil, false, err
@@ -345,8 +325,9 @@ func (s *GigService) ExecuteWorkflowAction(
 		if err != nil {
 			return nil, nil, nil, nil, false, err
 		}
-		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, ""), gig, quote, order, false, nil
-	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_START_GIG:
+		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote), gig, quote, order, false, nil
+	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_START,
+		gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_APPROVE_START:
 		snapshot, gig, order, err := s.StartGig(ctx, userID, workflowID, gigID, expectedVersion)
 		if err != nil {
 			return nil, nil, nil, nil, false, err
@@ -360,50 +341,23 @@ func (s *GigService) ExecuteWorkflowAction(
 		}
 		quote, _ := s.quoteRepo.GetByID(ctx, quoteID)
 		return snapshot, gig, quote, order, false, nil
-	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_VIEW_HAPPY_CODE:
-		code, gig, order, err := s.getHappyCodeForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion)
+	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ACCEPT_COMPLETION:
+		workflow, gig, quote, _, err := s.requireActiveHiredWorkflowAction(ctx, workflowID, gigID, quoteID, expectedVersion)
 		if err != nil {
 			return nil, nil, nil, nil, false, err
 		}
-		workflow, _, quote, _, err := s.loadWorkflowContext(ctx, workflowID)
-		if err != nil {
-			return nil, gig, nil, order, false, err
+		if workflow.PosterID != userID || workflow.State != models.WorkflowStateCompletionRequested {
+			return nil, nil, nil, nil, false, errutil.ErrInvalidWorkflowTransition
 		}
-		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, code), gig, quote, order, false, nil
-	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REGENERATE_HAPPY_CODE:
-		code, gig, order, err := s.regenerateHappyCodeForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion)
+		gig, err = s.completeGigAndEmitForWorkflowAction(ctx, userID, workflow, gig, quote)
 		if err != nil {
 			return nil, nil, nil, nil, false, err
 		}
-		workflow, _, quote, _, err := s.loadWorkflowContext(ctx, workflowID)
-		if err != nil {
-			return nil, gig, nil, order, false, err
-		}
-		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, code), gig, quote, order, false, nil
-	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RESEND_HAPPY_CODE:
-		gig, order, err := s.resendHappyCodeForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion)
-		if err != nil {
-			return nil, nil, nil, nil, false, err
-		}
-		workflow, _, quote, _, err := s.loadWorkflowContext(ctx, workflowID)
-		if err != nil {
-			return nil, gig, nil, order, false, err
-		}
-		code, _, _, codeErr := s.getHappyCodeForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion)
-		if codeErr != nil {
-			code = ""
-		}
-		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, code), gig, quote, order, false, nil
-	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ENTER_HAPPY_CODE:
-		gig, err := s.completeGigWithHappyCodeForWorkflowAction(ctx, userID, workflowID, gigID, expectedVersion, happyCode)
-		if err != nil {
-			return nil, nil, nil, nil, false, err
-		}
-		workflow, _, quote, order, err := s.loadWorkflowContext(ctx, workflowID)
+		workflow, gig, quote, order, err := s.loadWorkflowContext(ctx, workflowID)
 		if err != nil {
 			return nil, gig, nil, nil, false, err
 		}
-		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote, ""), gig, quote, order, false, nil
+		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote), gig, quote, order, false, nil
 	default:
 		return nil, nil, nil, nil, false, errutil.ErrInvalidWorkflowTransition
 	}
