@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
@@ -159,5 +161,117 @@ func TestWorkflowActionsForViewer_CompletedShowsRateNow(t *testing.T) {
 	}
 	if !requiresAttention {
 		t.Fatalf("expected completed unrated workflow to require attention")
+	}
+}
+
+func TestBuildConversationWorkflowViews_ForActiveStates_IncludePosterAndWorker(t *testing.T) {
+	svc := &GigService{}
+	posterID := uuid.New()
+	workerID := uuid.New()
+	conversationID := uuid.New()
+	now := time.Unix(1_700_000_000, 0).UTC()
+	gig := &models.Gig{
+		ID:        uuid.New(),
+		PosterID:  posterID,
+		Title:     "MacBook repair",
+		ContentID: uuid.New(),
+	}
+	quote := &models.Quote{
+		ID:       uuid.New(),
+		Amount:   100,
+		Currency: "INR",
+	}
+
+	states := []string{
+		models.WorkflowStateAwaitingHire,
+		models.WorkflowStateAwaitingWorkerStart,
+		models.WorkflowStateAwaitingStartApproval,
+		models.WorkflowStateInProgress,
+		models.WorkflowStateCompletionRequested,
+		models.WorkflowStateHappyCodeIssued,
+	}
+
+	for _, state := range states {
+		t.Run(state, func(t *testing.T) {
+			workflow := &models.GigWorkflowInstance{
+				ID:             uuid.New(),
+				ConversationID: conversationID,
+				PosterID:       posterID,
+				WorkerID:       workerID,
+				State:          state,
+				Version:        7,
+				UpdatedAt:      now,
+			}
+
+			posterCard := svc.buildWorkflowCardForViewerWithThumbnail(
+				context.Background(),
+				workflow,
+				gig,
+				quote,
+				posterID,
+				"",
+			)
+			workerCard := svc.buildWorkflowCardForViewerWithThumbnail(
+				context.Background(),
+				workflow,
+				gig,
+				quote,
+				workerID,
+				"",
+			)
+			if posterCard == nil {
+				t.Fatalf("expected poster detail card for state %s", state)
+			}
+			if workerCard == nil {
+				t.Fatalf("expected worker detail card for state %s", state)
+			}
+
+			posterView := svc.buildConversationWorkflowViewForViewerWithCard(
+				workflow,
+				gig,
+				quote,
+				posterID,
+				"event-1",
+				posterCard,
+			)
+			workerView := svc.buildConversationWorkflowViewForViewerWithCard(
+				workflow,
+				gig,
+				quote,
+				workerID,
+				"event-1",
+				workerCard,
+			)
+			if posterView == nil {
+				t.Fatalf("expected poster workflow view for state %s", state)
+			}
+			if workerView == nil {
+				t.Fatalf("expected worker workflow view for state %s", state)
+			}
+			if posterView.ViewerId != posterID.String() {
+				t.Fatalf("unexpected poster viewer id: %s", posterView.ViewerId)
+			}
+			if workerView.ViewerId != workerID.String() {
+				t.Fatalf("unexpected worker viewer id: %s", workerView.ViewerId)
+			}
+			if posterView.WorkflowInstanceId != workflow.ID.String() {
+				t.Fatalf("unexpected poster workflow id: %s", posterView.WorkflowInstanceId)
+			}
+			if workerView.WorkflowInstanceId != workflow.ID.String() {
+				t.Fatalf("unexpected worker workflow id: %s", workerView.WorkflowInstanceId)
+			}
+			if posterView.DetailCard == nil || posterView.DetailCard.IsTerminal {
+				t.Fatalf("expected active poster detail card for state %s", state)
+			}
+			if workerView.DetailCard == nil || workerView.DetailCard.IsTerminal {
+				t.Fatalf("expected active worker detail card for state %s", state)
+			}
+			if posterView.RibbonItem == nil || posterView.RibbonItem.IsTerminal {
+				t.Fatalf("expected active poster ribbon item for state %s", state)
+			}
+			if workerView.RibbonItem == nil || workerView.RibbonItem.IsTerminal {
+				t.Fatalf("expected active worker ribbon item for state %s", state)
+			}
+		})
 	}
 }

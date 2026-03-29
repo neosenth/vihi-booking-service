@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 
 	chatv1 "git.xsenth.com/neosenth/vihi-gen-go/chat/v1"
@@ -16,25 +17,25 @@ import (
 )
 
 type workflowEventSnapshot struct {
-	WorkflowInstanceID   string                   `json:"workflow_instance_id"`
-	GigID                string                   `json:"gig_id"`
-	QuoteID              string                   `json:"quote_id"`
-	ConversationID       string                   `json:"conversation_id"`
-	EventType            string                   `json:"event_type"`
-	WorkflowVersion      int64                    `json:"workflow_version"`
-	WorkflowState        string                   `json:"workflow_state"`
-	ActorID              string                   `json:"actor_id"`
-	PosterID             string                   `json:"poster_id"`
-	WorkerID             string                   `json:"worker_id"`
-	GigTitle             string                   `json:"gig_title"`
-	Price                int64                    `json:"price"`
-	Currency             string                   `json:"currency"`
-	ContentID            string                   `json:"content_id"`
-	PosterViewJSON       json.RawMessage          `json:"poster_view_json,omitempty"`
-	WorkerViewJSON       json.RawMessage          `json:"worker_view_json,omitempty"`
-	MilestoneCardJSON    json.RawMessage          `json:"milestone_card_json,omitempty"`
-	MilestoneEventType   string                   `json:"milestone_event_type,omitempty"`
-	GigEvent             *natspkg.GigEventPayload `json:"gig_event,omitempty"`
+	WorkflowInstanceID string                   `json:"workflow_instance_id"`
+	GigID              string                   `json:"gig_id"`
+	QuoteID            string                   `json:"quote_id"`
+	ConversationID     string                   `json:"conversation_id"`
+	EventType          string                   `json:"event_type"`
+	WorkflowVersion    int64                    `json:"workflow_version"`
+	WorkflowState      string                   `json:"workflow_state"`
+	ActorID            string                   `json:"actor_id"`
+	PosterID           string                   `json:"poster_id"`
+	WorkerID           string                   `json:"worker_id"`
+	GigTitle           string                   `json:"gig_title"`
+	Price              int64                    `json:"price"`
+	Currency           string                   `json:"currency"`
+	ContentID          string                   `json:"content_id"`
+	PosterViewJSON     json.RawMessage          `json:"poster_view_json,omitempty"`
+	WorkerViewJSON     json.RawMessage          `json:"worker_view_json,omitempty"`
+	MilestoneCardJSON  json.RawMessage          `json:"milestone_card_json,omitempty"`
+	MilestoneEventType string                   `json:"milestone_event_type,omitempty"`
+	GigEvent           *natspkg.GigEventPayload `json:"gig_event,omitempty"`
 }
 
 const (
@@ -211,6 +212,16 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 	workerCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.WorkerID, "")
 	posterView := s.buildConversationWorkflowViewForViewerWithCard(workflow, gig, quote, workflow.PosterID, "", posterCard)
 	workerView := s.buildConversationWorkflowViewForViewerWithCard(workflow, gig, quote, workflow.WorkerID, "", workerCard)
+	if posterView == nil || workerView == nil {
+		log.Printf(
+			"[workflow-outbox] missing viewer-scoped workflow view workflow=%s event_type=%s version=%d has_poster=%t has_worker=%t",
+			workflow.ID,
+			strings.TrimSpace(intent.EventType),
+			workflow.Version,
+			posterView != nil,
+			workerView != nil,
+		)
+	}
 	posterViewJSON, err := marshalWorkflowViewJSON(posterView)
 	if err != nil {
 		return fmt.Errorf("marshal poster workflow view: %w", err)
@@ -224,25 +235,25 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 		return fmt.Errorf("marshal milestone workflow card: %w", err)
 	}
 	eventPayload, err := json.Marshal(workflowEventSnapshot{
-		WorkflowInstanceID:   workflow.ID.String(),
-		GigID:                gig.ID.String(),
-		QuoteID:              quote.ID.String(),
-		ConversationID:       workflow.ConversationID.String(),
-		EventType:            strings.TrimSpace(intent.EventType),
-		WorkflowVersion:      workflow.Version,
-		WorkflowState:        workflow.State,
-		ActorID:              intent.ActorID.String(),
-		PosterID:             workflow.PosterID.String(),
-		WorkerID:             workflow.WorkerID.String(),
-		GigTitle:             gig.Title,
-		Price:                quote.Amount,
-		Currency:             quote.Currency,
-		ContentID:            gig.ContentID.String(),
-		PosterViewJSON:       posterViewJSON,
-		WorkerViewJSON:       workerViewJSON,
-		MilestoneCardJSON:    milestoneCardJSON,
-		MilestoneEventType:   strings.TrimSpace(intent.EventType),
-		GigEvent:             intent.GigEvent,
+		WorkflowInstanceID: workflow.ID.String(),
+		GigID:              gig.ID.String(),
+		QuoteID:            quote.ID.String(),
+		ConversationID:     workflow.ConversationID.String(),
+		EventType:          strings.TrimSpace(intent.EventType),
+		WorkflowVersion:    workflow.Version,
+		WorkflowState:      workflow.State,
+		ActorID:            intent.ActorID.String(),
+		PosterID:           workflow.PosterID.String(),
+		WorkerID:           workflow.WorkerID.String(),
+		GigTitle:           gig.Title,
+		Price:              quote.Amount,
+		Currency:           quote.Currency,
+		ContentID:          gig.ContentID.String(),
+		PosterViewJSON:     posterViewJSON,
+		WorkerViewJSON:     workerViewJSON,
+		MilestoneCardJSON:  milestoneCardJSON,
+		MilestoneEventType: strings.TrimSpace(intent.EventType),
+		GigEvent:           intent.GigEvent,
 	})
 	if err != nil {
 		return fmt.Errorf("marshal workflow event payload: %w", err)
@@ -383,6 +394,43 @@ func (s *GigService) rebuildWorkflowOutboxFromEventTx(ctx context.Context, tx *s
 	if !event.WorkflowInstanceID.Valid {
 		return s.rebuildGigLifecycleOutboxFromEventTx(ctx, tx, event)
 	}
+	if err := s.rebuildWorkflowChatOutboxFromEventTx(ctx, tx, event); err != nil {
+		return err
+	}
+	snapshot, err := decodeWorkflowEventSnapshot(event)
+	if err != nil {
+		return err
+	}
+	if snapshot.GigEvent != nil {
+		gigEvent := *snapshot.GigEvent
+		gigEvent.EventID = event.ID.String()
+		gigEvent.WorkflowInstanceID = nullUUIDString(event.WorkflowInstanceID)
+		encoded, err := json.Marshal(natsGigEventOutboxPayload{Event: gigEvent})
+		if err != nil {
+			return fmt.Errorf("marshal rebuilt nats outbox payload: %w", err)
+		}
+		_, err = s.outboxRepo.EnqueueTx(ctx, tx, &models.GigOutboxEvent{
+			WorkflowEventID: event.ID,
+			Destination:     models.WorkflowOutboxDestinationNATS,
+			Operation:       models.WorkflowOutboxOperationGigEventPublish,
+			IdempotencyKey:  fmt.Sprintf("workflow:%s:event:%s:nats", nullUUIDString(event.WorkflowInstanceID), event.ID),
+			Payload:         models.JSONB(encoded),
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *GigService) rebuildWorkflowChatOutboxFromEventTx(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	event *models.GigWorkflowEvent,
+) error {
+	if tx == nil || event == nil || s.outboxRepo == nil || !event.WorkflowInstanceID.Valid {
+		return nil
+	}
 	snapshot, err := decodeWorkflowEventSnapshot(event)
 	if err != nil {
 		return err
@@ -410,6 +458,16 @@ func (s *GigService) rebuildWorkflowOutboxFromEventTx(ctx context.Context, tx *s
 		}
 		workerView.SourceEventId = event.ID.String()
 	}
+	if posterView == nil || workerView == nil {
+		log.Printf(
+			"[workflow-outbox] rebuilt workflow chat event missing viewer-scoped view workflow=%s event=%s version=%d has_poster=%t has_worker=%t",
+			nullUUIDString(event.WorkflowInstanceID),
+			event.ID,
+			event.WorkflowVersion,
+			posterView != nil,
+			workerView != nil,
+		)
+	}
 	var milestoneCard *gigv1.WorkflowCard
 	if len(snapshot.MilestoneCardJSON) > 0 {
 		milestoneCard = &gigv1.WorkflowCard{}
@@ -419,25 +477,6 @@ func (s *GigService) rebuildWorkflowOutboxFromEventTx(ctx context.Context, tx *s
 	}
 	if err := s.enqueueWorkflowChatEventTx(ctx, tx, event, actorID, posterView, workerView, snapshot.MilestoneEventType, milestoneCard); err != nil {
 		return err
-	}
-	if snapshot.GigEvent != nil {
-		gigEvent := *snapshot.GigEvent
-		gigEvent.EventID = event.ID.String()
-		gigEvent.WorkflowInstanceID = nullUUIDString(event.WorkflowInstanceID)
-		encoded, err := json.Marshal(natsGigEventOutboxPayload{Event: gigEvent})
-		if err != nil {
-			return fmt.Errorf("marshal rebuilt nats outbox payload: %w", err)
-		}
-		_, err = s.outboxRepo.EnqueueTx(ctx, tx, &models.GigOutboxEvent{
-			WorkflowEventID: event.ID,
-			Destination:     models.WorkflowOutboxDestinationNATS,
-			Operation:       models.WorkflowOutboxOperationGigEventPublish,
-			IdempotencyKey:  fmt.Sprintf("workflow:%s:event:%s:nats", nullUUIDString(event.WorkflowInstanceID), event.ID),
-			Payload:         models.JSONB(encoded),
-		})
-		if err != nil {
-			return err
-		}
 	}
 	return nil
 }

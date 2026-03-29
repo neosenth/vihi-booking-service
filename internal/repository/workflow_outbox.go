@@ -9,6 +9,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 type WorkflowEventRepository struct {
@@ -358,6 +359,47 @@ func (r *WorkflowOutboxRepository) ReplayByFilter(
 	result, err := r.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("replay outbox events by filter: %w", err)
+	}
+	return rowsAffected(result), nil
+}
+
+func (r *WorkflowOutboxRepository) ReplayChatApplyEventsByWorkflowEventIDs(
+	ctx context.Context,
+	workflowEventIDs []uuid.UUID,
+) (int64, error) {
+	if len(workflowEventIDs) == 0 {
+		return 0, nil
+	}
+	eventIDs := make([]string, 0, len(workflowEventIDs))
+	for _, eventID := range workflowEventIDs {
+		if eventID == uuid.Nil {
+			continue
+		}
+		eventIDs = append(eventIDs, eventID.String())
+	}
+	if len(eventIDs) == 0 {
+		return 0, nil
+	}
+	result, err := r.db.ExecContext(ctx, `
+		UPDATE gig_outbox_events
+		SET status = 'pending',
+			attempt_count = 0,
+			available_at = NOW(),
+			lease_owner = NULL,
+			lease_expires_at = NULL,
+			last_error = NULL,
+			dispatched_at = NULL,
+			updated_at = NOW()
+		WHERE destination = $1
+		  AND operation = $2
+		  AND workflow_event_id = ANY($3::uuid[])
+	`,
+		models.WorkflowOutboxDestinationChat,
+		models.WorkflowOutboxOperationApplyWorkflowEvent,
+		pq.Array(eventIDs),
+	)
+	if err != nil {
+		return 0, fmt.Errorf("replay workflow chat apply outbox events: %w", err)
 	}
 	return rowsAffected(result), nil
 }

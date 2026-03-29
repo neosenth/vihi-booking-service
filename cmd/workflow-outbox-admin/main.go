@@ -19,7 +19,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		log.Fatalf("usage: workflow-outbox-admin <stats|replay|requeue-dead|rebuild> [flags]")
+		log.Fatalf("usage: workflow-outbox-admin <stats|replay|requeue-dead|rebuild|repair-chat> [flags]")
 	}
 
 	cfg, err := config.Load()
@@ -61,6 +61,8 @@ func main() {
 		runRequeueDead(svc, os.Args[2:])
 	case "rebuild":
 		runRebuild(svc, os.Args[2:])
+	case "repair-chat":
+		runRepairChat(svc, os.Args[2:])
 	default:
 		log.Fatalf("unknown command %q", command)
 	}
@@ -111,6 +113,21 @@ func runRebuild(svc *service.GigService, args []string) {
 		log.Fatalf("rebuild: %v", err)
 	}
 	log.Printf("rebuilt_events=%d", count)
+}
+
+func runRepairChat(svc *service.GigService, args []string) {
+	filter := mustParseFilter(args)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	result, err := svc.RepairWorkflowChatViews(ctx, filter)
+	if err != nil {
+		log.Fatalf("repair chat: %v", err)
+	}
+	log.Printf(
+		"repaired_workflows=%d replayed_chat_outbox_rows=%d",
+		result.WorkflowCount,
+		result.OutboxCount,
+	)
 }
 
 func mustParseFilter(args []string) service.WorkflowRepairFilter {
