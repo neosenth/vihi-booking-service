@@ -213,8 +213,8 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 	posterView := s.buildConversationWorkflowViewForViewerWithCard(workflow, gig, quote, workflow.PosterID, "", posterCard)
 	workerView := s.buildConversationWorkflowViewForViewerWithCard(workflow, gig, quote, workflow.WorkerID, "", workerCard)
 	if posterView == nil || workerView == nil {
-		log.Printf(
-			"[workflow-outbox] missing viewer-scoped workflow view workflow=%s event_type=%s version=%d has_poster=%t has_worker=%t",
+		return fmt.Errorf(
+			"workflow %s event_type=%s version=%d missing viewer-scoped workflow view has_poster=%t has_worker=%t",
 			workflow.ID,
 			strings.TrimSpace(intent.EventType),
 			workflow.Version,
@@ -459,8 +459,8 @@ func (s *GigService) rebuildWorkflowChatOutboxFromEventTx(
 		workerView.SourceEventId = event.ID.String()
 	}
 	if posterView == nil || workerView == nil {
-		log.Printf(
-			"[workflow-outbox] rebuilt workflow chat event missing viewer-scoped view workflow=%s event=%s version=%d has_poster=%t has_worker=%t",
+		return fmt.Errorf(
+			"workflow event snapshot missing viewer-scoped workflow view workflow=%s event=%s version=%d has_poster=%t has_worker=%t",
 			nullUUIDString(event.WorkflowInstanceID),
 			event.ID,
 			event.WorkflowVersion,
@@ -479,6 +479,160 @@ func (s *GigService) rebuildWorkflowChatOutboxFromEventTx(
 		return err
 	}
 	return nil
+}
+
+func (s *GigService) rebuildWorkflowChatOutboxForRepairTx(
+	ctx context.Context,
+	tx *sqlx.Tx,
+	event *models.GigWorkflowEvent,
+) error {
+	if tx == nil || event == nil || s.outboxRepo == nil || !event.WorkflowInstanceID.Valid {
+		return nil
+	}
+	snapshot, err := decodeWorkflowEventSnapshot(event)
+	if err != nil {
+		return err
+	}
+	actorID := event.ActorID
+	if actorID == uuid.Nil && strings.TrimSpace(snapshot.ActorID) != "" {
+		actorID, err = uuid.Parse(strings.TrimSpace(snapshot.ActorID))
+		if err != nil {
+			return fmt.Errorf("parse workflow actor_id: %w", err)
+		}
+	}
+
+	posterView, workerView, err := s.repairWorkflowViewsFromEvent(ctx, event, snapshot)
+	if err != nil {
+		return err
+	}
+
+	var milestoneCard *gigv1.WorkflowCard
+	if len(snapshot.MilestoneCardJSON) > 0 {
+		milestoneCard = &gigv1.WorkflowCard{}
+		if err := protojson.Unmarshal(snapshot.MilestoneCardJSON, milestoneCard); err != nil {
+			return fmt.Errorf("decode milestone card: %w", err)
+		}
+	}
+	if err := s.enqueueWorkflowChatEventTx(
+		ctx,
+		tx,
+		event,
+		actorID,
+		posterView,
+		workerView,
+		snapshot.MilestoneEventType,
+		milestoneCard,
+	); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *GigService) repairWorkflowViewsFromEvent(
+	ctx context.Context,
+	event *models.GigWorkflowEvent,
+	snapshot *workflowEventSnapshot,
+) (*chatv1.ConversationWorkflowView, *chatv1.ConversationWorkflowView, error) {
+	if event == nil || !event.WorkflowInstanceID.Valid {
+		return nil, nil, fmt.Errorf("workflow event is required")
+	}
+	if snapshot == nil {
+		return nil, nil, fmt.Errorf("workflow event snapshot is required")
+	}
+
+	var posterView *chatv1.ConversationWorkflowView
+	if len(snapshot.PosterViewJSON) > 0 {
+		posterView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(snapshot.PosterViewJSON, posterView); err != nil {
+			return nil, nil, fmt.Errorf("decode poster workflow view: %w", err)
+		}
+		posterView.SourceEventId = event.ID.String()
+	}
+	var workerView *chatv1.ConversationWorkflowView
+	if len(snapshot.WorkerViewJSON) > 0 {
+		workerView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(snapshot.WorkerViewJSON, workerView); err != nil {
+			return nil, nil, fmt.Errorf("decode worker workflow view: %w", err)
+		}
+		workerView.SourceEventId = event.ID.String()
+	}
+	if posterView != nil && workerView != nil {
+		return posterView, workerView, nil
+	}
+
+	workflow, gig, quote, _, err := s.loadWorkflowContext(ctx, event.WorkflowInstanceID.UUID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load canonical workflow context for repair: %w", err)
+	}
+	return s.repairWorkflowViewsFromSnapshotOrCurrent(
+		ctx,
+		event,
+		snapshot,
+		workflow,
+		gig,
+		quote,
+		posterView,
+		workerView,
+	)
+}
+
+func (s *GigService) repairWorkflowViewsFromSnapshotOrCurrent(
+	ctx context.Context,
+	event *models.GigWorkflowEvent,
+	snapshot *workflowEventSnapshot,
+	workflow *models.GigWorkflowInstance,
+	gig *models.Gig,
+	quote *models.Quote,
+	posterView *chatv1.ConversationWorkflowView,
+	workerView *chatv1.ConversationWorkflowView,
+) (*chatv1.ConversationWorkflowView, *chatv1.ConversationWorkflowView, error) {
+	if event == nil || !event.WorkflowInstanceID.Valid {
+		return nil, nil, fmt.Errorf("workflow event is required")
+	}
+	if snapshot == nil {
+		return nil, nil, fmt.Errorf("workflow event snapshot is required")
+	}
+	if posterView != nil && workerView != nil {
+		return posterView, workerView, nil
+	}
+	if workflow == nil || gig == nil || quote == nil {
+		return nil, nil, fmt.Errorf("canonical workflow context is required when a viewer-scoped view is missing")
+	}
+	posterCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.PosterID, "")
+	workerCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.WorkerID, "")
+	posterView = s.buildConversationWorkflowViewForViewerWithCard(
+		workflow,
+		gig,
+		quote,
+		workflow.PosterID,
+		event.ID.String(),
+		posterCard,
+	)
+	workerView = s.buildConversationWorkflowViewForViewerWithCard(
+		workflow,
+		gig,
+		quote,
+		workflow.WorkerID,
+		event.ID.String(),
+		workerCard,
+	)
+	if posterView == nil || workerView == nil {
+		return nil, nil, fmt.Errorf(
+			"canonical workflow repair missing viewer-scoped workflow view workflow=%s event=%s version=%d has_poster=%t has_worker=%t",
+			nullUUIDString(event.WorkflowInstanceID),
+			event.ID,
+			event.WorkflowVersion,
+			posterView != nil,
+			workerView != nil,
+		)
+	}
+	log.Printf(
+		"[workflow-outbox] rebuilt canonical workflow chat views for repair workflow=%s event=%s version=%d",
+		nullUUIDString(event.WorkflowInstanceID),
+		event.ID,
+		event.WorkflowVersion,
+	)
+	return posterView, workerView, nil
 }
 
 func (s *GigService) rebuildGigLifecycleOutboxFromEventTx(ctx context.Context, tx *sqlx.Tx, event *models.GigWorkflowEvent) error {

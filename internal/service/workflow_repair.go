@@ -141,7 +141,7 @@ func (s *GigService) RepairWorkflowChatViews(
 				txErr,
 			)
 		}
-		if rebuildErr := s.rebuildWorkflowChatOutboxFromEventTx(ctx, tx, event); rebuildErr != nil {
+		if rebuildErr := s.rebuildWorkflowChatOutboxForRepairTx(ctx, tx, event); rebuildErr != nil {
 			_ = tx.Rollback()
 			return nil, fmt.Errorf(
 				"rebuild chat outbox for workflow %s event %s: %w",
