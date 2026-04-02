@@ -84,14 +84,14 @@ func (s *GigService) buildQuoteNotificationView(
 	}
 
 	view := &gigv1.QuoteNotificationView{
-		QuoteId:    quote.ID.String(),
-		GigId:      gig.ID.String(),
-		ViewerId:   viewerID.String(),
-		GigTitle:   gig.Title,
-		Price:      quote.Amount,
-		Currency:   firstNonEmpty(quote.Currency, gig.Currency),
-		MediaUrl:   s.gigContentThumbnailURL(ctx, gig.ContentID),
-		ContentId:  gig.ContentID.String(),
+		QuoteId:        quote.ID.String(),
+		GigId:          gig.ID.String(),
+		ViewerId:       viewerID.String(),
+		GigTitle:       gig.Title,
+		Price:          quote.Amount,
+		Currency:       firstNonEmpty(quote.Currency, gig.Currency),
+		MediaUrl:       s.gigContentThumbnailURL(ctx, gig.ContentID),
+		ContentId:      gig.ContentID.String(),
 		ConversationId: "",
 	}
 	if quote.ConversationID.Valid {
@@ -108,17 +108,10 @@ func (s *GigService) buildQuoteNotificationView(
 		view.Body = "A quote was placed on your gig"
 		view.Actions = []*gigv1.QuoteNotificationAction{
 			quoteNotificationAction(
-				gigv1.QuoteNotificationActionType_QUOTE_NOTIFICATION_ACTION_TYPE_ACCEPT_QUOTE,
-				"Accept",
+				gigv1.QuoteNotificationActionType_QUOTE_NOTIFICATION_ACTION_TYPE_VIEW_GIG,
+				"View Quote",
 				gigv1.QuoteNotificationActionStyle_QUOTE_NOTIFICATION_ACTION_STYLE_PRIMARY,
-				"",
-				true,
-			),
-			quoteNotificationAction(
-				gigv1.QuoteNotificationActionType_QUOTE_NOTIFICATION_ACTION_TYPE_REJECT_QUOTE,
-				"Reject",
-				gigv1.QuoteNotificationActionStyle_QUOTE_NOTIFICATION_ACTION_STYLE_DESTRUCTIVE,
-				"",
+				"vihi://gig/"+gig.ID.String(),
 				true,
 			),
 		}
@@ -130,27 +123,7 @@ func (s *GigService) buildQuoteNotificationView(
 		} else {
 			view.Body = "Your quote was accepted"
 		}
-		if strings.TrimSpace(view.GetConversationId()) != "" {
-			view.Actions = []*gigv1.QuoteNotificationAction{
-				quoteNotificationAction(
-					gigv1.QuoteNotificationActionType_QUOTE_NOTIFICATION_ACTION_TYPE_OPEN_CHAT,
-					"Open Chat",
-					gigv1.QuoteNotificationActionStyle_QUOTE_NOTIFICATION_ACTION_STYLE_PRIMARY,
-					"vihi://chat/"+view.GetConversationId(),
-					true,
-				),
-			}
-		} else {
-			view.Actions = []*gigv1.QuoteNotificationAction{
-				quoteNotificationAction(
-					gigv1.QuoteNotificationActionType_QUOTE_NOTIFICATION_ACTION_TYPE_VIEW_GIG,
-					"View Gig",
-					gigv1.QuoteNotificationActionStyle_QUOTE_NOTIFICATION_ACTION_STYLE_SECONDARY,
-					"vihi://gig/"+gig.ID.String(),
-					true,
-				),
-			}
-		}
+		view.Actions = nil
 	case models.QuoteStatusRejected:
 		view.State = gigv1.QuoteNotificationViewState_QUOTE_NOTIFICATION_VIEW_STATE_REJECTED
 		view.Title = "Quote alert"
@@ -159,6 +132,7 @@ func (s *GigService) buildQuoteNotificationView(
 		} else {
 			view.Body = "Your quote was rejected"
 		}
+		view.Actions = nil
 	case models.QuoteStatusWithdrawn:
 		view.State = gigv1.QuoteNotificationViewState_QUOTE_NOTIFICATION_VIEW_STATE_WITHDRAWN
 		view.Title = "Quote alert"
@@ -167,6 +141,7 @@ func (s *GigService) buildQuoteNotificationView(
 		} else {
 			view.Body = "You withdrew this quote"
 		}
+		view.Actions = nil
 	default:
 		return nil, nil
 	}
