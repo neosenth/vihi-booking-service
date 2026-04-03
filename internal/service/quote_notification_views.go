@@ -25,6 +25,7 @@ const (
 type quoteViewContext struct {
 	quote             *models.Quote
 	gig               *models.Gig
+	gigMediaURL       string
 	quoter            *client.UserSummary
 	quoterRating      *models.UserRatingSummary
 	bestMatchQuoteID  uuid.UUID
@@ -87,6 +88,7 @@ func (s *GigService) BatchGetQuoteNotificationViews(
 	userCache := map[uuid.UUID]*client.UserSummary{}
 	ratingCache := map[uuid.UUID]*models.UserRatingSummary{}
 	badgeCache := map[uuid.UUID]quoteBadgeContext{}
+	mediaCache := map[uuid.UUID]string{}
 	views := make([]*gigv1.QuoteNotificationView, 0, len(normalizedIDs))
 
 	for _, quoteID := range normalizedIDs {
@@ -103,6 +105,7 @@ func (s *GigService) BatchGetQuoteNotificationViews(
 			ctx,
 			quote,
 			gig,
+			mediaCache,
 			userCache,
 			ratingCache,
 			badgeCache,
@@ -154,6 +157,7 @@ func (s *GigService) GetQuoteDetailView(
 		ctx,
 		quote,
 		gig,
+		map[uuid.UUID]string{},
 		map[uuid.UUID]*client.UserSummary{},
 		map[uuid.UUID]*models.UserRatingSummary{},
 		map[uuid.UUID]quoteBadgeContext{},
@@ -169,7 +173,7 @@ func (s *GigService) GetQuoteDetailView(
 		GigTitle:       gig.Title,
 		Urgency:        gigUrgencyToProtoView(gig.Urgency),
 		GigDescription: strings.TrimSpace(gig.Description.String),
-		GigMediaUrl:    s.gigContentThumbnailURL(ctx, gig.ContentID),
+		GigMediaUrl:    strings.TrimSpace(contextView.gigMediaURL),
 		LocationLabel:  strings.TrimSpace(gig.LocationName.String),
 		CreatedAt:      gig.CreatedAt.Unix(),
 		QuoteStatus:    quoteStatusToProtoView(quote.Status),
@@ -190,6 +194,7 @@ func (s *GigService) loadQuoteViewContext(
 	ctx context.Context,
 	quote *models.Quote,
 	gig *models.Gig,
+	mediaCache map[uuid.UUID]string,
 	userCache map[uuid.UUID]*client.UserSummary,
 	ratingCache map[uuid.UUID]*models.UserRatingSummary,
 	badgeCache map[uuid.UUID]quoteBadgeContext,
@@ -198,6 +203,7 @@ func (s *GigService) loadQuoteViewContext(
 		return nil, errutil.ErrNotFound
 	}
 
+	gigMediaURL := s.loadQuoteMediaURL(ctx, gig.ContentID, mediaCache)
 	quoterSummary, err := s.loadQuoteUserSummary(ctx, quote.QuoterID, userCache)
 	if err != nil {
 		return nil, err
@@ -214,11 +220,32 @@ func (s *GigService) loadQuoteViewContext(
 	return &quoteViewContext{
 		quote:             quote,
 		gig:               gig,
+		gigMediaURL:       gigMediaURL,
 		quoter:            quoterSummary,
 		quoterRating:      quoterRating,
 		bestMatchQuoteID:  badges.bestMatchQuoteID,
 		pendingQuoteCount: badges.pendingQuoteCount,
 	}, nil
+}
+
+func (s *GigService) loadQuoteMediaURL(
+	ctx context.Context,
+	contentID uuid.UUID,
+	cache map[uuid.UUID]string,
+) string {
+	if contentID == uuid.Nil {
+		return ""
+	}
+	if cache != nil {
+		if cached, ok := cache[contentID]; ok {
+			return cached
+		}
+	}
+	thumbnailURL := strings.TrimSpace(s.gigContentThumbnailURL(ctx, contentID))
+	if cache != nil {
+		cache[contentID] = thumbnailURL
+	}
+	return thumbnailURL
 }
 
 func (s *GigService) loadQuoteUserSummary(
@@ -351,7 +378,7 @@ func buildQuoteNotificationView(
 		GigTitle:       gig.Title,
 		Price:          quote.Amount,
 		Currency:       firstNonEmpty(strings.TrimSpace(quote.Currency), strings.TrimSpace(gig.Currency)),
-		MediaUrl:       "",
+		MediaUrl:       strings.TrimSpace(contextView.gigMediaURL),
 		ContentId:      gig.ContentID.String(),
 		Quoter:         userSummaryToProto(contextView.quoter),
 		QuoterRatingSummary: ratingSummaryToProto(
