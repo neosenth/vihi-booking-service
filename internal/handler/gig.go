@@ -365,6 +365,30 @@ func (h *GigHandler) BatchGetQuoteNotificationViews(
 	}), nil
 }
 
+func (h *GigHandler) GetQuoteDetailView(
+	ctx context.Context,
+	req *connect.Request[gigv1.GetQuoteDetailViewRequest],
+) (*connect.Response[gigv1.GetQuoteDetailViewResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+
+	quoteID, err := uuid.Parse(req.Msg.GetQuoteId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+
+	view, err := h.gigService.GetQuoteDetailView(ctx, userID, quoteID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	return connect.NewResponse(&gigv1.GetQuoteDetailViewResponse{
+		View: view,
+	}), nil
+}
+
 // ================== QUOTE QUOTA ==================
 
 func (h *GigHandler) GetMyQuoteQuota(
