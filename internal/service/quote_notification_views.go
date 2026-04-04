@@ -149,7 +149,7 @@ func (s *GigService) GetQuoteDetailView(
 		return nil, errutil.ErrNotFound
 	}
 
-	if viewerID != gig.PosterID && viewerID != quote.QuoterID {
+	if viewerID != gig.ClientID && viewerID != quote.QuoterID {
 		return nil, errutil.ErrNotParticipant
 	}
 
@@ -364,7 +364,7 @@ func buildQuoteNotificationView(
 
 	quote := contextView.quote
 	gig := contextView.gig
-	isPoster := viewerID == gig.PosterID
+	isPoster := viewerID == gig.ClientID
 	isQuoter := viewerID == quote.QuoterID
 	if !isPoster && !isQuoter {
 		return nil
@@ -478,10 +478,10 @@ func ratingScore(summary *models.UserRatingSummary) float64 {
 }
 
 func experienceScore(summary *models.UserRatingSummary) float64 {
-	if summary == nil || summary.CompletedGigsAsWorker <= 0 {
+	if summary == nil || summary.CompletedGigsAsPro <= 0 {
 		return 0
 	}
-	return clamp(float64(summary.CompletedGigsAsWorker)/20.0, 0, 1)
+	return clamp(float64(summary.CompletedGigsAsPro)/20.0, 0, 1)
 }
 
 func priceCompetitivenessScore(amount int64, medianAmount float64) float64 {
@@ -596,7 +596,7 @@ func quoteDetailActionState(
 
 	switch quote.Status {
 	case models.QuoteStatusPending:
-		if viewerID == contextView.gig.PosterID {
+		if viewerID == contextView.gig.ClientID {
 			return gigv1.QuoteDetailActionState_QUOTE_DETAIL_ACTION_STATE_PENDING
 		}
 		return gigv1.QuoteDetailActionState_QUOTE_DETAIL_ACTION_STATE_UNSPECIFIED
@@ -664,8 +664,8 @@ func ratingSummaryToProto(summary *models.UserRatingSummary) *gigv1.UserRatingSu
 		UserId:                summary.UserID.String(),
 		AvgRating:             float32(summary.AvgRating),
 		TotalRatings:          int32(summary.TotalRatings),
-		CompletedGigsAsWorker: int32(summary.CompletedGigsAsWorker),
-		CompletedGigsAsPoster: int32(summary.CompletedGigsAsPoster),
+		CompletedGigsAsPro: int32(summary.CompletedGigsAsPro),
+		CompletedGigsAsClient: int32(summary.CompletedGigsAsClient),
 		CancellationCount:     int32(summary.CancellationCount),
 	}
 }

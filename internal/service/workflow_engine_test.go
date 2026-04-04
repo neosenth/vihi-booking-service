@@ -20,8 +20,8 @@ func TestWorkflowStateToProto_AwaitingStartApproval(t *testing.T) {
 
 func TestWorkflowActionsForViewer_MatchesWorkflowV3(t *testing.T) {
 	svc := &GigService{}
-	posterID := uuid.New()
-	workerID := uuid.New()
+	clientID := uuid.New()
+	proID := uuid.New()
 
 	cases := []struct {
 		name              string
@@ -32,69 +32,69 @@ func TestWorkflowActionsForViewer_MatchesWorkflowV3(t *testing.T) {
 		wantAttention     bool
 		wantSecondary     int
 		wantNoPrimary     bool
-		posterReviewAt    bool
-		workerReviewAt    bool
+		clientReviewAt    bool
+		proReviewAt    bool
 	}{
 		{
-			name:          "poster hires from quote accepted",
+			name:          "client hires from quote accepted",
 			state:         models.WorkflowStateAwaitingHire,
-			viewerID:      posterID,
+			viewerID:      clientID,
 			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_HIRE,
 			wantLabel:     "Hire",
 			wantAttention: true,
 			wantSecondary: 1,
 		},
 		{
-			name:          "worker requests start after hire",
-			state:         models.WorkflowStateAwaitingWorkerStart,
-			viewerID:      workerID,
+			name:          "pro requests start after hire",
+			state:         models.WorkflowStateAwaitingProStart,
+			viewerID:      proID,
 			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_START,
 			wantLabel:     "Request Start",
 			wantAttention: true,
 		},
 		{
-			name:          "poster approves start",
+			name:          "client approves start",
 			state:         models.WorkflowStateAwaitingStartApproval,
-			viewerID:      posterID,
+			viewerID:      clientID,
 			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_APPROVE_START,
 			wantLabel:     "Approve Start",
 			wantAttention: true,
 		},
 		{
-			name:          "worker requests completion",
+			name:          "pro requests completion",
 			state:         models.WorkflowStateInProgress,
-			viewerID:      workerID,
+			viewerID:      proID,
 			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION,
 			wantLabel:     "Request Completion",
 			wantAttention: true,
 		},
 		{
-			name:          "poster accepts completion",
+			name:          "client accepts completion",
 			state:         models.WorkflowStateCompletionRequested,
-			viewerID:      posterID,
+			viewerID:      clientID,
 			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ACCEPT_COMPLETION,
 			wantLabel:     "Accept Completion",
 			wantAttention: true,
 		},
 		{
-			name:          "completed pending poster review",
+			name:          "completed pending client review",
 			state:         models.WorkflowStateCompleted,
-			viewerID:      posterID,
+			viewerID:      clientID,
 			wantPrimary:   gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_AND_REVIEW,
 			wantLabel:     "Rate and Review",
 			wantAttention: true,
 		},
 		{
-			name:           "completed after poster review is informational",
+			name:           "completed after client review is informational",
 			state:          models.WorkflowStateCompleted,
-			viewerID:       posterID,
+			viewerID:       clientID,
 			wantNoPrimary:  true,
-			posterReviewAt: true,
+			clientReviewAt: true,
 		},
 		{
-			name:          "worker awaiting hire is informational",
+			name:          "pro awaiting hire is informational",
 			state:         models.WorkflowStateAwaitingHire,
-			viewerID:      workerID,
+			viewerID:      proID,
 			wantNoPrimary: true,
 		},
 	}
@@ -102,15 +102,15 @@ func TestWorkflowActionsForViewer_MatchesWorkflowV3(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			workflow := &models.GigWorkflowInstance{
-				PosterID: posterID,
-				WorkerID: workerID,
+				ClientID: clientID,
+				ProID: proID,
 				State:    tc.state,
 			}
-			if tc.posterReviewAt {
-				workflow.PosterReviewSubmittedAt = sqlNullTimeNow()
+			if tc.clientReviewAt {
+				workflow.ClientReviewSubmittedAt = sqlNullTimeNow()
 			}
-			if tc.workerReviewAt {
-				workflow.WorkerReviewSubmittedAt = sqlNullTimeNow()
+			if tc.proReviewAt {
+				workflow.ProReviewSubmittedAt = sqlNullTimeNow()
 			}
 
 			primary, secondary, requiresAttention := svc.workflowActionsForViewer(workflow, tc.viewerID)
@@ -144,13 +144,13 @@ func TestWorkflowActionsForViewer_MatchesWorkflowV3(t *testing.T) {
 
 func TestBuildConversationWorkflowViews_ForV3States_IncludePosterAndWorker(t *testing.T) {
 	svc := &GigService{}
-	posterID := uuid.New()
-	workerID := uuid.New()
+	clientID := uuid.New()
+	proID := uuid.New()
 	conversationID := uuid.New()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	gig := &models.Gig{
 		ID:        uuid.New(),
-		PosterID:  posterID,
+		ClientID:  clientID,
 		Title:     "MacBook repair",
 		ContentID: uuid.New(),
 	}
@@ -162,7 +162,7 @@ func TestBuildConversationWorkflowViews_ForV3States_IncludePosterAndWorker(t *te
 
 	states := []string{
 		models.WorkflowStateAwaitingHire,
-		models.WorkflowStateAwaitingWorkerStart,
+		models.WorkflowStateAwaitingProStart,
 		models.WorkflowStateAwaitingStartApproval,
 		models.WorkflowStateInProgress,
 		models.WorkflowStateCompletionRequested,
@@ -173,28 +173,28 @@ func TestBuildConversationWorkflowViews_ForV3States_IncludePosterAndWorker(t *te
 			workflow := &models.GigWorkflowInstance{
 				ID:             uuid.New(),
 				ConversationID: conversationID,
-				PosterID:       posterID,
-				WorkerID:       workerID,
+				ClientID:       clientID,
+				ProID:       proID,
 				State:          state,
 				Version:        7,
 				UpdatedAt:      now,
 			}
 
-			assertConversationWorkflowView(t, svc, workflow, gig, quote, posterID, "event-1", false)
-			assertConversationWorkflowView(t, svc, workflow, gig, quote, workerID, "event-1", false)
+			assertConversationWorkflowView(t, svc, workflow, gig, quote, clientID, "event-1", false)
+			assertConversationWorkflowView(t, svc, workflow, gig, quote, proID, "event-1", false)
 		})
 	}
 }
 
 func TestBuildConversationWorkflowViews_CompletedPendingReviewRemainsActionable(t *testing.T) {
 	svc := &GigService{}
-	posterID := uuid.New()
-	workerID := uuid.New()
+	clientID := uuid.New()
+	proID := uuid.New()
 	conversationID := uuid.New()
 	now := time.Unix(1_700_000_000, 0).UTC()
 	gig := &models.Gig{
 		ID:        uuid.New(),
-		PosterID:  posterID,
+		ClientID:  clientID,
 		Title:     "Balcony cleanup",
 		ContentID: uuid.New(),
 	}
@@ -206,25 +206,25 @@ func TestBuildConversationWorkflowViews_CompletedPendingReviewRemainsActionable(
 	workflow := &models.GigWorkflowInstance{
 		ID:             uuid.New(),
 		ConversationID: conversationID,
-		PosterID:       posterID,
-		WorkerID:       workerID,
+		ClientID:       clientID,
+		ProID:       proID,
 		State:          models.WorkflowStateCompleted,
 		Version:        8,
 		UpdatedAt:      now,
-		PosterReviewSubmittedAt: sqlNullTimeNow(),
+		ClientReviewSubmittedAt: sqlNullTimeNow(),
 	}
 
-	posterView := assertConversationWorkflowView(t, svc, workflow, gig, quote, posterID, "event-2", true)
-	if len(posterView.DetailCard.Actions) != 0 {
-		t.Fatalf("expected completed poster card to be informational after poster review")
+	clientView := assertConversationWorkflowView(t, svc, workflow, gig, quote, clientID, "event-2", true)
+	if len(clientView.DetailCard.Actions) != 0 {
+		t.Fatalf("expected completed client card to be informational after client review")
 	}
 
-	workerView := assertConversationWorkflowView(t, svc, workflow, gig, quote, workerID, "event-2", true)
-	if workerView.DetailCard == nil || len(workerView.DetailCard.Actions) != 1 {
-		t.Fatalf("expected worker completed card to keep one review action, got %#v", workerView.DetailCard)
+	proView := assertConversationWorkflowView(t, svc, workflow, gig, quote, proID, "event-2", true)
+	if proView.DetailCard == nil || len(proView.DetailCard.Actions) != 1 {
+		t.Fatalf("expected pro completed card to keep one review action, got %#v", proView.DetailCard)
 	}
-	if workerView.DetailCard.Actions[0].ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_AND_REVIEW {
-		t.Fatalf("expected worker review action, got %#v", workerView.DetailCard.Actions[0])
+	if proView.DetailCard.Actions[0].ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_AND_REVIEW {
+		t.Fatalf("expected pro review action, got %#v", proView.DetailCard.Actions[0])
 	}
 }
 

@@ -22,7 +22,7 @@ END $$;
 CREATE TABLE IF NOT EXISTS gigs (
     id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     content_id        UUID NOT NULL,
-    poster_id         UUID NOT NULL,
+    client_id         UUID NOT NULL,
 
     title             VARCHAR(255) NOT NULL,
     description       TEXT,
@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS gigs (
 );
 
 -- Indexes for gigs
-CREATE INDEX idx_gigs_poster_id ON gigs (poster_id);
+CREATE INDEX idx_gigs_client_id ON gigs (client_id);
 CREATE INDEX idx_gigs_content_id ON gigs (content_id);
 CREATE INDEX idx_gigs_status ON gigs (status);
 CREATE INDEX idx_gigs_status_created ON gigs (status, created_at DESC);
@@ -156,8 +156,8 @@ CREATE INDEX idx_cancellation_records_gig_id ON cancellation_records (gig_id);
 CREATE TABLE IF NOT EXISTS gig_orders (
     id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     gig_id                UUID NOT NULL REFERENCES gigs(id) ON DELETE CASCADE,
-    poster_id             UUID NOT NULL,
-    worker_id             UUID NOT NULL,
+    client_id             UUID NOT NULL,
+    pro_id             UUID NOT NULL,
     hired_quote_id          UUID NOT NULL REFERENCES quotes(id) ON DELETE RESTRICT,
     estimated_price       BIGINT NOT NULL,
     accepted_price        BIGINT NOT NULL,
@@ -169,8 +169,8 @@ CREATE TABLE IF NOT EXISTS gig_orders (
 );
 
 CREATE UNIQUE INDEX uq_gig_orders_gig_id ON gig_orders (gig_id);
-CREATE INDEX idx_gig_orders_poster_id ON gig_orders (poster_id);
-CREATE INDEX idx_gig_orders_worker_id ON gig_orders (worker_id);
+CREATE INDEX idx_gig_orders_client_id ON gig_orders (client_id);
+CREATE INDEX idx_gig_orders_pro_id ON gig_orders (pro_id);
 CREATE INDEX idx_gig_orders_status ON gig_orders (status);
 
 -- ============================================
@@ -181,16 +181,16 @@ CREATE TABLE IF NOT EXISTS gig_workflow_instances (
     gig_id UUID NOT NULL REFERENCES gigs(id) ON DELETE CASCADE,
     quote_id UUID NOT NULL REFERENCES quotes(id) ON DELETE CASCADE,
     conversation_id UUID NOT NULL,
-    poster_id UUID NOT NULL,
-    worker_id UUID NOT NULL,
+    client_id UUID NOT NULL,
+    pro_id UUID NOT NULL,
     state VARCHAR(64) NOT NULL,
     version BIGINT NOT NULL DEFAULT 1,
     completion_summary TEXT,
     started_at TIMESTAMPTZ,
     completion_requested_at TIMESTAMPTZ,
     completed_at TIMESTAMPTZ,
-    poster_review_submitted_at TIMESTAMPTZ,
-    worker_review_submitted_at TIMESTAMPTZ,
+    client_review_submitted_at TIMESTAMPTZ,
+    pro_review_submitted_at TIMESTAMPTZ,
     cancelled_at TIMESTAMPTZ,
     cancellation_requested_at TIMESTAMPTZ,
     cancellation_requested_by UUID,
@@ -205,10 +205,10 @@ CREATE INDEX idx_gig_workflow_instances_quote_id
     ON gig_workflow_instances(quote_id);
 CREATE INDEX idx_gig_workflow_instances_conversation_id
     ON gig_workflow_instances(conversation_id, updated_at DESC);
-CREATE INDEX idx_gig_workflow_instances_worker_id
-    ON gig_workflow_instances(worker_id);
-CREATE INDEX idx_gig_workflow_instances_poster_id
-    ON gig_workflow_instances(poster_id);
+CREATE INDEX idx_gig_workflow_instances_pro_id
+    ON gig_workflow_instances(pro_id);
+CREATE INDEX idx_gig_workflow_instances_client_id
+    ON gig_workflow_instances(client_id);
 CREATE INDEX idx_gig_workflow_instances_state
     ON gig_workflow_instances(state);
 

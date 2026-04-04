@@ -29,7 +29,7 @@ func TestBuildQuoteNotificationViewUsesResolvedGigMedia(t *testing.T) {
 		},
 		gig: &models.Gig{
 			ID:       gigID,
-			PosterID: viewerID,
+			ClientID: viewerID,
 			Title:    "Sink Repair Job",
 			Currency: "INR",
 		},

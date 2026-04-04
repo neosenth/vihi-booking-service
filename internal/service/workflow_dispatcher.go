@@ -143,16 +143,16 @@ func (s *GigService) dispatchChatOutboxEvent(ctx context.Context, event *models.
 	req := &chatv1.ApplyWorkflowEventRequest{
 		EventId: strings.TrimSpace(payload.EventID),
 	}
-	if len(payload.PosterViewJSON) > 0 {
-		req.PosterView = &chatv1.ConversationWorkflowView{}
-		if err := protojson.Unmarshal(payload.PosterViewJSON, req.PosterView); err != nil {
-			return fmt.Errorf("decode poster workflow view: %w", err)
+	if len(payload.ClientViewJSON) > 0 {
+		req.ClientView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(payload.ClientViewJSON, req.ClientView); err != nil {
+			return fmt.Errorf("decode client workflow view: %w", err)
 		}
 	}
-	if len(payload.WorkerViewJSON) > 0 {
-		req.WorkerView = &chatv1.ConversationWorkflowView{}
-		if err := protojson.Unmarshal(payload.WorkerViewJSON, req.WorkerView); err != nil {
-			return fmt.Errorf("decode worker workflow view: %w", err)
+	if len(payload.ProViewJSON) > 0 {
+		req.ProView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(payload.ProViewJSON, req.ProView); err != nil {
+			return fmt.Errorf("decode pro workflow view: %w", err)
 		}
 	}
 	if len(payload.MilestoneJSON) > 0 {

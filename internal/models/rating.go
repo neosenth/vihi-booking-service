@@ -7,13 +7,13 @@ import (
 	"github.com/google/uuid"
 )
 
-// Rating represents a post-gig rating (poster ↔ worker)
+// Rating represents a post-gig rating (client ↔ pro)
 type Rating struct {
 	ID          uuid.UUID `db:"id"`
 	GigID       uuid.UUID `db:"gig_id"`
 	RaterID     uuid.UUID `db:"rater_id"`
 	RatedUserID uuid.UUID `db:"rated_user_id"`
-	RaterRole   string    `db:"rater_role"` // "poster" or "worker"
+	RaterRole   string    `db:"rater_role"` // "client" or "pro"
 
 	Score      int            `db:"score"` // 1-5
 	ReviewText sql.NullString `db:"review_text"`
@@ -25,8 +25,8 @@ type Rating struct {
 
 // Rater role constants
 const (
-	RaterRolePoster = "poster"
-	RaterRoleWorker = "worker"
+	RaterRoleClient = "client"
+	RaterRolePro    = "pro"
 )
 
 // UserRatingSummary holds aggregated rating data for a user
@@ -34,7 +34,7 @@ type UserRatingSummary struct {
 	UserID                uuid.UUID `db:"user_id"`
 	AvgRating             float64   `db:"avg_rating"`
 	TotalRatings          int       `db:"total_ratings"`
-	CompletedGigsAsWorker int       `db:"completed_gigs_as_worker"`
-	CompletedGigsAsPoster int       `db:"completed_gigs_as_poster"`
+	CompletedGigsAsPro    int       `db:"completed_gigs_as_pro"`
+	CompletedGigsAsClient int       `db:"completed_gigs_as_client"`
 	CancellationCount     int       `db:"cancellation_count"`
 }

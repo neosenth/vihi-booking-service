@@ -52,17 +52,17 @@ func NewChatClient(baseURL string, timeout time.Duration) *ChatClient {
 }
 
 // GetOrCreateConversation creates (or retrieves) a direct conversation between two users.
-// posterID is the acting user (set via X-User-Id header); quoterID is the other party.
+// clientID is the acting user (set via X-User-Id header); quoterID is the other party.
 // gigID is optional; when creating a new conversation for a gig, pass it so the conversation is tagged.
 // Returns the conversation ID.
-func (c *ChatClient) GetOrCreateConversation(ctx context.Context, posterID, quoterID string, gigID string) (string, error) {
+func (c *ChatClient) GetOrCreateConversation(ctx context.Context, clientID, quoterID string, gigID string) (string, error) {
 	reqMsg := &chatv1.GetOrCreateConversationRequest{OtherUserId: quoterID}
 	if gigID != "" {
 		reqMsg.GigId = &gigID
 	}
 	req := connect.NewRequest(reqMsg)
 	req.Header().Set(headerServiceName, serviceName)
-	req.Header().Set(headerActingUser, posterID)
+	req.Header().Set(headerActingUser, clientID)
 
 	resp, err := c.client.GetOrCreateConversationInternal(ctx, req)
 	if err != nil {

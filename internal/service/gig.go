@@ -116,7 +116,7 @@ func (s *GigService) gigContentThumbnailURL(ctx context.Context, contentID uuid.
 
 // CreateGig creates a new gig posting.
 func (s *GigService) CreateGig(ctx context.Context, userID uuid.UUID, gig *models.Gig, reservationID string) (*models.Gig, error) {
-	gig.PosterID = userID
+	gig.ClientID = userID
 	gig.Status = models.GigStatusOpen
 
 	if gig.Currency == "" {
@@ -182,7 +182,7 @@ func (s *GigService) CreateGig(ctx context.Context, userID uuid.UUID, gig *model
 	}
 	if err := s.enqueueGigLifecycleOutboxTx(ctx, tx, created, nil, userID, natspkg.GigEventPayload{
 		Event:    natspkg.EventCreated,
-		PosterID: created.PosterID.String(),
+		ClientID: created.ClientID.String(),
 		GigTitle: created.Title,
 	}); err != nil {
 		if reservationID != "" {
@@ -213,7 +213,7 @@ func (s *GigService) GetGig(ctx context.Context, gigID uuid.UUID) (*models.Gig, 
 	return gig, nil
 }
 
-// UpdateGig updates a gig (only the poster can, only while OPEN)
+// UpdateGig updates a gig (only the client can, only while OPEN)
 func (s *GigService) UpdateGig(ctx context.Context, userID uuid.UUID, gig *models.Gig) (*models.Gig, error) {
 	existing, err := s.gigRepo.GetByID(ctx, gig.ID)
 	if err != nil {
@@ -222,7 +222,7 @@ func (s *GigService) UpdateGig(ctx context.Context, userID uuid.UUID, gig *model
 	if existing == nil {
 		return nil, errutil.ErrNotFound
 	}
-	if existing.PosterID != userID {
+	if existing.ClientID != userID {
 		return nil, errutil.ErrNotGigPoster
 	}
 	if existing.Status != models.GigStatusOpen {
@@ -247,7 +247,7 @@ func (s *GigService) UpdateGig(ctx context.Context, userID uuid.UUID, gig *model
 	}
 	if err := s.enqueueGigLifecycleOutboxTx(ctx, tx, updated, nil, userID, natspkg.GigEventPayload{
 		Event:    natspkg.EventUpdated,
-		PosterID: updated.PosterID.String(),
+		ClientID: updated.ClientID.String(),
 		GigTitle: updated.Title,
 	}); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue update gig outbox")
@@ -258,7 +258,7 @@ func (s *GigService) UpdateGig(ctx context.Context, userID uuid.UUID, gig *model
 	return updated, nil
 }
 
-// CancelGig cancels a gig (only the poster can)
+// CancelGig cancels a gig (only the client can)
 func (s *GigService) CancelGig(ctx context.Context, userID uuid.UUID, gigID uuid.UUID) error {
 	gig, err := s.gigRepo.GetByID(ctx, gigID)
 	if err != nil {
@@ -267,7 +267,7 @@ func (s *GigService) CancelGig(ctx context.Context, userID uuid.UUID, gigID uuid
 	if gig == nil {
 		return errutil.ErrNotFound
 	}
-	if gig.PosterID != userID {
+	if gig.ClientID != userID {
 		return errutil.ErrNotGigPoster
 	}
 	if gig.Status != models.GigStatusOpen {
@@ -284,16 +284,16 @@ func (s *GigService) CancelGig(ctx context.Context, userID uuid.UUID, gigID uuid
 	}
 	// Safety net: if an order exists in an inconsistent state, close it.
 	if s.orderRepo != nil {
-		if err := s.orderRepo.CloseByGigIDTx(ctx, tx, gigID, models.OrderStatusCancelledByPoster); err != nil {
+		if err := s.orderRepo.CloseByGigIDTx(ctx, tx, gigID, models.OrderStatusCancelledByClient); err != nil {
 			return errutil.WrapError(errutil.ErrInternal, "close order on cancel gig")
 		}
 	}
 	gig.Status = models.GigStatusCancelled
 	if err := s.enqueueGigLifecycleOutboxTx(ctx, tx, gig, nil, userID, natspkg.GigEventPayload{
 		Event:       natspkg.EventCancelled,
-		PosterID:    gig.PosterID.String(),
+		ClientID:    gig.ClientID.String(),
 		GigTitle:    gig.Title,
-		CancelledBy: "poster",
+		CancelledBy: "client",
 	}); err != nil {
 		return errutil.WrapError(errutil.ErrInternal, "enqueue cancel gig outbox")
 	}
@@ -306,7 +306,7 @@ func (s *GigService) CancelGig(ctx context.Context, userID uuid.UUID, gigID uuid
 
 // ListMyPostedGigs lists gigs posted by the user
 func (s *GigService) ListMyPostedGigs(ctx context.Context, userID uuid.UUID, status string, page, pageSize int) ([]*models.Gig, int64, error) {
-	gigs, total, err := s.gigRepo.ListByPosterID(ctx, userID, status, page, pageSize)
+	gigs, total, err := s.gigRepo.ListByClientID(ctx, userID, status, page, pageSize)
 	if err != nil {
 		return nil, 0, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("list posted gigs: %v", err))
 	}
@@ -350,7 +350,7 @@ func (s *GigService) PlaceQuote(ctx context.Context, userID uuid.UUID, quote *mo
 	}
 
 	// 2. Can't quote on own gig
-	if gig.PosterID == userID {
+	if gig.ClientID == userID {
 		return nil, nil, errutil.ErrSelfQuote
 	}
 
@@ -423,7 +423,7 @@ func (s *GigService) PlaceQuote(ctx context.Context, userID uuid.UUID, quote *mo
 	if err := s.enqueueGigLifecycleOutboxTx(ctx, tx, gig, created, userID, natspkg.GigEventPayload{
 		Event:    natspkg.EventQuotePlaced,
 		ActorID:  userID.String(),
-		PosterID: gig.PosterID.String(),
+		ClientID: gig.ClientID.String(),
 		QuoterID: userID.String(),
 		GigTitle: gig.Title,
 		Amount:   created.Amount,
@@ -488,7 +488,7 @@ func (s *GigService) WithdrawQuote(ctx context.Context, userID uuid.UUID, quoteI
 	}
 	if workflow != nil && !models.IsWorkflowTerminal(workflow.State) {
 		next := *workflow
-		next.State = models.WorkflowStateCancelledByWorker
+		next.State = models.WorkflowStateCancelledByPro
 		next.CancellationReason = makeNullString("Quote withdrawn")
 		updated, updateErr := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, workflow.Version, &next)
 		if updateErr != nil {
@@ -510,7 +510,7 @@ func (s *GigService) WithdrawQuote(ctx context.Context, userID uuid.UUID, quoteI
 				QuoteID:  quote.ID.String(),
 				ActorID:  userID.String(),
 				QuoterID: userID.String(),
-				PosterID: gig.PosterID.String(),
+				ClientID: gig.ClientID.String(),
 			},
 		}); err != nil {
 			return nil, errutil.WrapError(errutil.ErrInternal, "enqueue withdrawn workflow projection")
@@ -521,7 +521,7 @@ func (s *GigService) WithdrawQuote(ctx context.Context, userID uuid.UUID, quoteI
 			Event:    natspkg.EventQuoteWithdrawn,
 			ActorID:  userID.String(),
 			QuoterID: userID.String(),
-			PosterID: gig.PosterID.String(),
+			ClientID: gig.ClientID.String(),
 		}); err != nil {
 			return nil, errutil.WrapError(errutil.ErrInternal, "enqueue withdrawn quote outbox")
 		}
@@ -554,7 +554,7 @@ func (s *GigService) WithdrawQuote(ctx context.Context, userID uuid.UUID, quoteI
 	return quota, nil
 }
 
-// GetGigQuotes lists quotes for a gig (poster can see all; open quoting)
+// GetGigQuotes lists quotes for a gig (client can see all; open quoting)
 func (s *GigService) GetGigQuotes(ctx context.Context, gigID uuid.UUID, status string, page, pageSize int) ([]*models.Quote, int64, error) {
 	quotes, total, err := s.quoteRepo.ListByGigID(ctx, gigID, status, page, pageSize)
 	if err != nil {
@@ -574,7 +574,7 @@ func (s *GigService) GetMyQuotes(ctx context.Context, userID uuid.UUID, status s
 
 // ==================== ACCEPT / REJECT ====================
 
-// AcceptQuote accepts a quote (poster only, gig must be OPEN).
+// AcceptQuote accepts a quote (client only, gig must be OPEN).
 // Creates or reuses the direct conversation, stores conversation_id on the quote,
 // and seeds the workflow instance that drives cards, milestones, ribbon items, and notifications.
 func (s *GigService) AcceptQuote(ctx context.Context, userID uuid.UUID, quoteID uuid.UUID) (*models.Quote, error) {
@@ -592,7 +592,7 @@ func (s *GigService) AcceptQuote(ctx context.Context, userID uuid.UUID, quoteID 
 	if gig == nil {
 		return nil, errutil.ErrNotFound
 	}
-	if gig.PosterID != userID {
+	if gig.ClientID != userID {
 		return nil, errutil.ErrNotGigPoster
 	}
 	if gig.Status != models.GigStatusOpen {
@@ -609,7 +609,7 @@ func (s *GigService) AcceptQuote(ctx context.Context, userID uuid.UUID, quoteID 
 		return nil, errutil.ErrQuoteNotPending
 	}
 
-	// 1. Create (or get) chat conversation between poster and quoter.
+	// 1. Create (or get) chat conversation between client and quoter.
 	conversationID, err := s.chatClient.GetOrCreateConversation(ctx, userID.String(), quote.QuoterID.String(), gig.ID.String())
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrUnavailable, fmt.Sprintf("create conversation for accepted quote: %v", err))
@@ -655,7 +655,7 @@ func (s *GigService) AcceptQuote(ctx context.Context, userID uuid.UUID, quoteID 
 			QuoteID:        quote.ID.String(),
 			ConversationID: convUUID.String(),
 			ActorID:        userID.String(),
-			PosterID:       gig.PosterID.String(),
+			ClientID:       gig.ClientID.String(),
 			QuoterID:       quote.QuoterID.String(),
 			GigTitle:       gig.Title,
 		},
@@ -667,11 +667,11 @@ func (s *GigService) AcceptQuote(ctx context.Context, userID uuid.UUID, quoteID 
 	}
 
 	quote.Status = models.QuoteStatusAccepted
-	log.Printf("[Quote] Poster %s accepted quote %s on gig %s (conversation=%s)", userID, quoteID, gig.ID, conversationID)
+	log.Printf("[Quote] Client %s accepted quote %s on gig %s (conversation=%s)", userID, quoteID, gig.ID, conversationID)
 	return quote, nil
 }
 
-// RejectQuote rejects a quote (poster only, refunds quota to quoter)
+// RejectQuote rejects a quote (client only, refunds quota to quoter)
 func (s *GigService) RejectQuote(ctx context.Context, userID uuid.UUID, quoteID uuid.UUID) error {
 	quote, err := s.quoteRepo.GetByID(ctx, quoteID)
 	if err != nil {
@@ -688,7 +688,7 @@ func (s *GigService) RejectQuote(ctx context.Context, userID uuid.UUID, quoteID 
 	if gig == nil {
 		return errutil.ErrNotFound
 	}
-	if gig.PosterID != userID {
+	if gig.ClientID != userID {
 		return errutil.ErrNotGigPoster
 	}
 	if quote.Status != models.QuoteStatusPending && quote.Status != models.QuoteStatusAccepted {
@@ -717,7 +717,7 @@ func (s *GigService) RejectQuote(ctx context.Context, userID uuid.UUID, quoteID 
 	}
 	if workflow != nil && !models.IsWorkflowTerminal(workflow.State) {
 		next := *workflow
-		next.State = models.WorkflowStateCancelledByPoster
+		next.State = models.WorkflowStateCancelledByClient
 		next.CancellationReason = makeNullString("Quote rejected")
 		updated, updateErr := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, workflow.Version, &next)
 		if updateErr != nil {
@@ -732,13 +732,13 @@ func (s *GigService) RejectQuote(ctx context.Context, userID uuid.UUID, quoteID 
 			Workflow:  updated,
 			Gig:       gig,
 			Quote:     quote,
-			Milestone: workflowMilestoneCard(updated, gig, quote, "Quote rejected", "The poster rejected this accepted quote path."),
+			Milestone: workflowMilestoneCard(updated, gig, quote, "Quote rejected", "The client rejected this accepted quote path."),
 			GigEvent: &natspkg.GigEventPayload{
 				Event:         natspkg.EventQuoteRejected,
 				GigID:         gig.ID.String(),
 				QuoteID:       quote.ID.String(),
 				ActorID:       userID.String(),
-				PosterID:      gig.PosterID.String(),
+				ClientID:      gig.ClientID.String(),
 				QuoterID:      quote.QuoterID.String(),
 				GigTitle:      gig.Title,
 				QuotaRefunded: true,
@@ -751,7 +751,7 @@ func (s *GigService) RejectQuote(ctx context.Context, userID uuid.UUID, quoteID 
 		if err := s.enqueueGigLifecycleOutboxTx(ctx, tx, gig, quote, userID, natspkg.GigEventPayload{
 			Event:         natspkg.EventQuoteRejected,
 			ActorID:       userID.String(),
-			PosterID:      gig.PosterID.String(),
+			ClientID:      gig.ClientID.String(),
 			QuoterID:      quote.QuoterID.String(),
 			GigTitle:      gig.Title,
 			QuotaRefunded: true,
@@ -777,13 +777,13 @@ func (s *GigService) RejectQuote(ctx context.Context, userID uuid.UUID, quoteID 
 		s.invalidateQuotaCache(ctx, identityKey)
 	}
 
-	log.Printf("[Quote] Poster %s rejected quote %s", userID, quoteID)
+	log.Printf("[Quote] Client %s rejected quote %s", userID, quoteID)
 	return nil
 }
 
 // ==================== HIRING ====================
 
-// HireQuoter hires a specific quoter (poster only, auto-rejects all other quotes)
+// HireQuoter hires a specific quoter (client only, auto-rejects all other quotes)
 func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID uuid.UUID) (*models.Gig, *models.Quote, error) {
 	quote, err := s.quoteRepo.GetByID(ctx, quoteID)
 	if err != nil {
@@ -799,7 +799,7 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 	if gig == nil {
 		return nil, nil, errutil.ErrNotFound
 	}
-	if gig.PosterID != userID {
+	if gig.ClientID != userID {
 		return nil, nil, errutil.ErrNotGigPoster
 	}
 	// Idempotent: if this exact quote is already hired for this gig, return current state.
@@ -875,8 +875,8 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 	}
 	order, err := s.orderRepo.UpsertActiveByGigTx(ctx, tx, &models.GigOrder{
 		GigID:          gig.ID,
-		PosterID:       gig.PosterID,
-		WorkerID:       quote.QuoterID,
+		ClientID:       gig.ClientID,
+		ProID:          quote.QuoterID,
 		HiredQuoteID:   quote.ID,
 		EstimatedPrice: estimated,
 		AcceptedPrice:  quote.Amount,
@@ -892,7 +892,7 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "load accepted workflow before hire")
 	}
 	next := *workflow
-	next.State = models.WorkflowStateAwaitingWorkerStart
+	next.State = models.WorkflowStateAwaitingProStart
 	updatedWorkflow, updateErr := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, workflow.Version, &next)
 	if updateErr != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "transition hired workflow")
@@ -909,18 +909,18 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 		rejectedIDs = append(rejectedIDs, r.QuoterID.String())
 	}
 	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
-		EventType: workflowEventTypeWorkerHired,
+		EventType: workflowEventTypeProHired,
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
 		Quote:     quote,
-		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Worker hired", "The poster hired this quoter for the gig."),
+		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Pro hired", "The client hired this quoter for the gig."),
 		GigEvent: &natspkg.GigEventPayload{
 			Event:             natspkg.EventHired,
 			GigID:             gig.ID.String(),
 			QuoteID:           quote.ID.String(),
 			ConversationID:    quote.ConversationID.UUID.String(),
-			PosterID:          gig.PosterID.String(),
+			ClientID:          gig.ClientID.String(),
 			HiredUserID:       quote.QuoterID.String(),
 			GigTitle:          gig.Title,
 			RejectedQuoterIDs: rejectedIDs,
@@ -962,7 +962,7 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 	gig.AcceptedPrice = sql.NullInt64{Int64: quote.Amount, Valid: true}
 	_ = order
 
-	log.Printf("[Gig] Poster %s hired quoter %s (quote %s) for gig %s", userID, quote.QuoterID, quoteID, gig.ID)
+	log.Printf("[Gig] Client %s hired quoter %s (quote %s) for gig %s", userID, quote.QuoterID, quoteID, gig.ID)
 	return gig, quote, nil
 }
 
@@ -1017,7 +1017,7 @@ func (s *GigService) refundQuoterQuota(ctx context.Context, info models.Rejected
 	log.Printf("[Quota] Refunded quota for quote %s (quoter %s, identity %s)", info.ID, info.QuoterID, identityKey)
 }
 
-// CompleteGig marks a gig as completed (poster or hired worker)
+// CompleteGig marks a gig as completed (client or hired pro)
 func (s *GigService) CompleteGig(ctx context.Context, userID uuid.UUID, gigID uuid.UUID) (*models.Gig, error) {
 	gig, err := s.gigRepo.GetByID(ctx, gigID)
 	if err != nil {
@@ -1032,8 +1032,8 @@ func (s *GigService) CompleteGig(ctx context.Context, userID uuid.UUID, gigID uu
 	if err := s.ensureLinkedContentAvailable(ctx, gig); err != nil {
 		return nil, err
 	}
-	// Only poster or hired worker can complete
-	if gig.PosterID != userID && (!gig.HiredUserID.Valid || gig.HiredUserID.UUID != userID) {
+	// Only client or hired pro can complete
+	if gig.ClientID != userID && (!gig.HiredUserID.Valid || gig.HiredUserID.UUID != userID) {
 		return nil, errutil.ErrNotParticipant
 	}
 	order, conversationID, _, err := s.loadOrderAndConversation(ctx, gig)
@@ -1043,7 +1043,7 @@ func (s *GigService) CompleteGig(ctx context.Context, userID uuid.UUID, gigID uu
 	return s.completeGigAndEmit(ctx, userID, gig, order, conversationID)
 }
 
-// CancelHiring cancels a hire (poster only, with optional reopen)
+// CancelHiring cancels a hire (client only, with optional reopen)
 func (s *GigService) CancelHiring(ctx context.Context, userID uuid.UUID, gigID uuid.UUID, reason string, reopenGig bool) (*models.Gig, bool, error) {
 	workflow, err := s.workflowRepo.GetActiveHiredByGigID(ctx, gigID)
 	if err != nil {
@@ -1055,9 +1055,9 @@ func (s *GigService) CancelHiring(ctx context.Context, userID uuid.UUID, gigID u
 	return s.cancelHiringForWorkflowAction(ctx, userID, workflow.ID, gigID, workflow.Version, reason, reopenGig)
 }
 
-// WorkerCancelAfterHire lets the hired worker back out after being hired. Gig reopens (OPEN), worker gets +1
+// ProCancelAfterHire lets the hired pro back out after being hired. Gig reopens (OPEN), pro gets +1
 // cancellation record, and their quote quota is refunded (quote set to WITHDRAWN).
-func (s *GigService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID, gigID uuid.UUID, reason string) (*models.Gig, error) {
+func (s *GigService) ProCancelAfterHire(ctx context.Context, userID uuid.UUID, gigID uuid.UUID, reason string) (*models.Gig, error) {
 	workflow, err := s.workflowRepo.GetActiveHiredByGigID(ctx, gigID)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "load active workflow")
@@ -1065,7 +1065,7 @@ func (s *GigService) WorkerCancelAfterHire(ctx context.Context, userID uuid.UUID
 	if workflow == nil {
 		return nil, errutil.ErrNotFound
 	}
-	return s.workerCancelAfterHireForWorkflowAction(ctx, userID, workflow.ID, gigID, workflow.Version, reason)
+	return s.proCancelAfterHireForWorkflowAction(ctx, userID, workflow.ID, gigID, workflow.Version, reason)
 }
 
 func (s *GigService) cancelHiringForWorkflowAction(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64, reason string, reopenGig bool) (*models.Gig, bool, error) {
@@ -1076,10 +1076,10 @@ func (s *GigService) cancelHiringForWorkflowAction(ctx context.Context, userID, 
 	if gig.Status != models.GigStatusHired {
 		return nil, false, errutil.ErrGigNotHired
 	}
-	if workflow.PosterID != userID || gig.PosterID != userID {
+	if workflow.ClientID != userID || gig.ClientID != userID {
 		return nil, false, errutil.ErrNotGigPoster
 	}
-	if workflow.State != models.WorkflowStateAwaitingWorkerStart &&
+	if workflow.State != models.WorkflowStateAwaitingProStart &&
 		workflow.State != models.WorkflowStateAwaitingStartApproval {
 		return nil, false, errutil.ErrInvalidWorkflowTransition
 	}
@@ -1103,25 +1103,25 @@ func (s *GigService) cancelHiringForWorkflowAction(ctx context.Context, userID, 
 		return nil, false, errutil.WrapError(errutil.ErrInternal, "clear gig hired")
 	}
 	if s.orderRepo != nil {
-		if err := s.orderRepo.CloseByGigIDTx(ctx, tx, gigID, models.OrderStatusCancelledByPoster); err != nil {
-			return nil, false, errutil.WrapError(errutil.ErrInternal, "close order for poster cancel")
+		if err := s.orderRepo.CloseByGigIDTx(ctx, tx, gigID, models.OrderStatusCancelledByClient); err != nil {
+			return nil, false, errutil.WrapError(errutil.ErrInternal, "close order for client cancel")
 		}
 	}
 	record := &models.CancellationRecord{
 		GigID:  gigID,
 		UserID: userID,
-		Role:   models.RaterRolePoster,
+		Role:   models.RaterRoleClient,
 	}
 	if reason != "" {
 		record.Reason = sql.NullString{String: reason, Valid: true}
 	}
 	if _, err := s.cancellationRepo.CreateTx(ctx, tx, record); err != nil {
-		return nil, false, errutil.WrapError(errutil.ErrInternal, "create poster cancellation record")
+		return nil, false, errutil.WrapError(errutil.ErrInternal, "create client cancellation record")
 	}
 
-	workerID := ""
-	if workflow.WorkerID != uuid.Nil {
-		workerID = workflow.WorkerID.String()
+	proID := ""
+	if workflow.ProID != uuid.Nil {
+		proID = workflow.ProID.String()
 	}
 
 	gig.Status = newStatus
@@ -1129,7 +1129,7 @@ func (s *GigService) cancelHiringForWorkflowAction(ctx context.Context, userID, 
 	gig.HiredUserID = uuid.NullUUID{}
 	gig.AcceptedPrice = sql.NullInt64{}
 	nextWorkflow := *workflow
-	nextWorkflow.State = models.WorkflowStateCancelledByPoster
+	nextWorkflow.State = models.WorkflowStateCancelledByClient
 	nextWorkflow.CancelledAt = makeNullTime(time.Now().UTC())
 	nextWorkflow.CancellationReason = makeNullString(reason)
 	updatedWorkflow, updateErr := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, expectedVersion, &nextWorkflow)
@@ -1140,33 +1140,33 @@ func (s *GigService) cancelHiringForWorkflowAction(ctx context.Context, userID, 
 		return nil, false, errutil.ErrWorkflowVersionConflict
 	}
 	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
-		EventType: workflowEventTypeCancelledByPoster,
+		EventType: workflowEventTypeCancelledByClient,
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
 		Quote:     quote,
-		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Workflow cancelled", "The poster cancelled this hire attempt."),
+		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Gig cancelled", "The client cancelled this hire attempt."),
 		GigEvent: &natspkg.GigEventPayload{
 			Event:          natspkg.EventCancelled,
 			GigID:          gig.ID.String(),
 			QuoteID:        workflow.QuoteID.String(),
 			ConversationID: workflow.ConversationID.String(),
-			PosterID:       gig.PosterID.String(),
-			WorkerID:       workerID,
+			ClientID:       gig.ClientID.String(),
+			ProID:          proID,
 			GigTitle:       gig.Title,
-			CancelledBy:    "poster",
+			CancelledBy:    "client",
 		},
 	}); err != nil {
-		return nil, false, errutil.WrapError(errutil.ErrInternal, "enqueue poster cancellation projection")
+		return nil, false, errutil.WrapError(errutil.ErrInternal, "enqueue client cancellation projection")
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, false, errutil.WrapError(errutil.ErrInternal, "commit cancel hiring tx")
 	}
-	log.Printf("[Gig] Poster %s cancelled hiring on gig %s (reopen=%v workflow=%s)", userID, gigID, reopenGig, workflowID)
+	log.Printf("[Gig] Client %s cancelled hiring on gig %s (reopen=%v workflow=%s)", userID, gigID, reopenGig, workflowID)
 	return gig, reopenGig, nil
 }
 
-func (s *GigService) workerCancelAfterHireForWorkflowAction(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64, reason string) (*models.Gig, error) {
+func (s *GigService) proCancelAfterHireForWorkflowAction(ctx context.Context, userID, workflowID, gigID uuid.UUID, expectedVersion int64, reason string) (*models.Gig, error) {
 	workflow, gig, quote, _, err := s.requireActiveHiredWorkflowAction(ctx, workflowID, gigID, uuid.Nil, expectedVersion)
 	if err != nil {
 		return nil, err
@@ -1174,10 +1174,10 @@ func (s *GigService) workerCancelAfterHireForWorkflowAction(ctx context.Context,
 	if gig.Status != models.GigStatusHired {
 		return nil, errutil.ErrGigNotHired
 	}
-	if workflow.WorkerID != userID || !gig.HiredUserID.Valid || gig.HiredUserID.UUID != userID {
+	if workflow.ProID != userID || !gig.HiredUserID.Valid || gig.HiredUserID.UUID != userID {
 		return nil, errutil.ErrNotHiredWorker
 	}
-	if workflow.State != models.WorkflowStateAwaitingWorkerStart &&
+	if workflow.State != models.WorkflowStateAwaitingProStart &&
 		workflow.State != models.WorkflowStateAwaitingStartApproval {
 		return nil, errutil.ErrInvalidWorkflowTransition
 	}
@@ -1185,18 +1185,18 @@ func (s *GigService) workerCancelAfterHireForWorkflowAction(ctx context.Context,
 	record := &models.CancellationRecord{
 		GigID:  gigID,
 		UserID: userID,
-		Role:   models.RaterRoleWorker,
+		Role:   models.RaterRolePro,
 	}
 	if reason != "" {
 		record.Reason = sql.NullString{String: reason, Valid: true}
 	}
 	tx, err := s.quoteRepo.BeginTx(ctx)
 	if err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "begin worker cancel tx")
+		return nil, errutil.WrapError(errutil.ErrInternal, "begin pro cancel tx")
 	}
 	defer tx.Rollback()
 	if _, err := s.cancellationRepo.CreateTx(ctx, tx, record); err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "create worker cancellation record")
+		return nil, errutil.WrapError(errutil.ErrInternal, "create pro cancellation record")
 	}
 	if err := s.quoteRepo.UpdateStatusTx(ctx, tx, quote.ID, models.QuoteStatusWithdrawn); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "update quote status")
@@ -1206,8 +1206,8 @@ func (s *GigService) workerCancelAfterHireForWorkflowAction(ctx context.Context,
 		return nil, errutil.WrapError(errutil.ErrInternal, "clear gig hired")
 	}
 	if s.orderRepo != nil {
-		if err := s.orderRepo.CloseByGigIDTx(ctx, tx, gigID, models.OrderStatusCancelledByWorker); err != nil {
-			return nil, errutil.WrapError(errutil.ErrInternal, "close order for worker cancel")
+		if err := s.orderRepo.CloseByGigIDTx(ctx, tx, gigID, models.OrderStatusCancelledByPro); err != nil {
+			return nil, errutil.WrapError(errutil.ErrInternal, "close order for pro cancel")
 		}
 	}
 
@@ -1216,50 +1216,50 @@ func (s *GigService) workerCancelAfterHireForWorkflowAction(ctx context.Context,
 	gig.HiredUserID = uuid.NullUUID{}
 	gig.AcceptedPrice = sql.NullInt64{}
 	nextWorkflow := *workflow
-	nextWorkflow.State = models.WorkflowStateCancelledByWorker
+	nextWorkflow.State = models.WorkflowStateCancelledByPro
 	nextWorkflow.CancelledAt = makeNullTime(time.Now().UTC())
 	nextWorkflow.CancellationReason = makeNullString(reason)
 	updatedWorkflow, updateErr := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, expectedVersion, &nextWorkflow)
 	if updateErr != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "update workflow worker cancellation state")
+		return nil, errutil.WrapError(errutil.ErrInternal, "update workflow pro cancellation state")
 	}
 	if updatedWorkflow == nil {
 		return nil, errutil.ErrWorkflowVersionConflict
 	}
 	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
-		EventType: workflowEventTypeCancelledByWorker,
+		EventType: workflowEventTypeCancelledByPro,
 		ActorID:   userID,
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
 		Quote:     quote,
-		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Workflow cancelled", "The worker backed out before the gig started."),
+		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Gig cancelled", "The pro backed out before the gig started."),
 		GigEvent: &natspkg.GigEventPayload{
 			Event:          natspkg.EventCancelled,
 			GigID:          gigID.String(),
 			QuoteID:        quote.ID.String(),
 			ConversationID: workflow.ConversationID.String(),
-			PosterID:       gig.PosterID.String(),
-			WorkerID:       userID.String(),
+			ClientID:       gig.ClientID.String(),
+			ProID:          userID.String(),
 			GigTitle:       gig.Title,
-			CancelledBy:    "worker",
+			CancelledBy:    "pro",
 		},
 	}); err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue worker cancellation projection")
+		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue pro cancellation projection")
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, errutil.WrapError(errutil.ErrInternal, "commit worker cancel tx")
+		return nil, errutil.WrapError(errutil.ErrInternal, "commit pro cancel tx")
 	}
 	identityKey, err := s.resolveQuotaIdentity(ctx, userID)
 	if err != nil {
-		log.Printf("[Quota] WARNING: failed to resolve worker identity for quota refund (gig %s): %v", gigID, err)
+		log.Printf("[Quota] WARNING: failed to resolve pro identity for quota refund (gig %s): %v", gigID, err)
 	} else if identityKey != "" {
-		refundKey := fmt.Sprintf("worker_cancel:%s", quote.ID)
+		refundKey := fmt.Sprintf("pro_cancel:%s", quote.ID)
 		if err := s.refundQuotaWithRetry(ctx, refundKey, identityKey, quote.CreatedAt); err != nil {
-			log.Printf("[Quota] WARNING: failed to refund quota for worker cancel (gig %s): %v", gigID, err)
+			log.Printf("[Quota] WARNING: failed to refund quota for pro cancel (gig %s): %v", gigID, err)
 		}
 		s.invalidateQuotaCache(ctx, identityKey)
 	}
-	log.Printf("[Gig] Worker %s cancelled after hire on gig %s; workflow=%s gig reopened", userID, gigID, workflowID)
+	log.Printf("[Gig] Pro %s cancelled after hire on gig %s; workflow=%s gig reopened", userID, gigID, workflowID)
 	return gig, nil
 }
 
@@ -1447,15 +1447,15 @@ func (s *GigService) SubmitRating(
 	// Determine rater role and rated user
 	var raterRole string
 	var ratedUserID uuid.UUID
-	if gig.PosterID == userID {
-		raterRole = models.RaterRolePoster
+	if gig.ClientID == userID {
+		raterRole = models.RaterRoleClient
 		if !gig.HiredUserID.Valid {
 			return nil, errutil.ErrNotParticipant
 		}
 		ratedUserID = gig.HiredUserID.UUID
 	} else if gig.HiredUserID.Valid && gig.HiredUserID.UUID == userID {
-		raterRole = models.RaterRoleWorker
-		ratedUserID = gig.PosterID
+		raterRole = models.RaterRolePro
+		ratedUserID = gig.ClientID
 	} else {
 		return nil, errutil.ErrNotParticipant
 	}
@@ -1511,10 +1511,10 @@ func (s *GigService) SubmitRating(
 	next := *workflow
 	now := time.Now().UTC()
 	switch userID {
-	case workflow.PosterID:
-		next.PosterReviewSubmittedAt = makeNullTime(now)
-	case workflow.WorkerID:
-		next.WorkerReviewSubmittedAt = makeNullTime(now)
+	case workflow.ClientID:
+		next.ClientReviewSubmittedAt = makeNullTime(now)
+	case workflow.ProID:
+		next.ProReviewSubmittedAt = makeNullTime(now)
 	}
 	updatedWorkflow, err := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, workflow.Version, &next)
 	if err != nil {
@@ -1616,8 +1616,8 @@ func (s *GigService) CanArchiveContent(ctx context.Context, contentID, actorID u
 	if gig == nil {
 		return true, "ok", "content can be archived", nil
 	}
-	if gig.PosterID != actorID {
-		return false, "not_owner", "only the poster can archive this gig post", nil
+	if gig.ClientID != actorID {
+		return false, "not_owner", "only the client can archive this gig post", nil
 	}
 	active, err := s.workflowRepo.ListActiveByGigID(ctx, gig.ID)
 	if err != nil {
@@ -1747,13 +1747,13 @@ func (s *GigService) GetGigOrderForUser(ctx context.Context, userID, gigID uuid.
 	if err != nil {
 		return nil, err
 	}
-	if order.PosterID != userID && order.WorkerID != userID {
+	if order.ClientID != userID && order.ProID != userID {
 		return nil, errutil.ErrNotParticipant
 	}
 	return order, nil
 }
 
-// ListMyOrders fetches orders where user is poster or worker.
+// ListMyOrders fetches orders where user is client or pro.
 func (s *GigService) ListMyOrders(ctx context.Context, userID uuid.UUID, status string, page, pageSize int) ([]*models.GigOrder, int64, error) {
 	if s.orderRepo == nil {
 		return nil, 0, errutil.ErrUnavailable

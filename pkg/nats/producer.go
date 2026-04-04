@@ -37,10 +37,10 @@ type GigEventPayload struct {
 	ActorUsername      string   `json:"actor_username,omitempty"`
 	ActorAvatarURL     string   `json:"actor_avatar_url,omitempty"`
 	ThumbnailURL       string   `json:"thumbnail_url,omitempty"`
-	PosterID           string   `json:"poster_id,omitempty"`
+	ClientID           string   `json:"client_id,omitempty"`
 	QuoterID           string   `json:"quoter_id,omitempty"`
 	HiredUserID        string   `json:"hired_user_id,omitempty"`
-	WorkerID           string   `json:"worker_id,omitempty"`
+	ProID              string   `json:"pro_id,omitempty"`
 	GigTitle           string   `json:"gig_title,omitempty"`
 	Amount             int64    `json:"amount,omitempty"`
 	QuotaRefunded      bool     `json:"quota_refunded,omitempty"`

@@ -10,17 +10,17 @@ import (
 const (
 	OrderStatusActive            = "active"
 	OrderStatusCompleted         = "completed"
-	OrderStatusCancelledByPoster = "cancelled_by_poster"
-	OrderStatusCancelledByWorker = "cancelled_by_worker"
+	OrderStatusCancelledByClient = "cancelled_by_client"
+	OrderStatusCancelledByPro    = "cancelled_by_pro"
 )
 
-// GigOrder represents a contract/order created once a worker is hired.
+// GigOrder represents a contract/order created once a pro is hired.
 type GigOrder struct {
 	ID uuid.UUID `db:"id"`
 
-	GigID      uuid.UUID `db:"gig_id"`
-	PosterID   uuid.UUID `db:"poster_id"`
-	WorkerID   uuid.UUID `db:"worker_id"`
+	GigID        uuid.UUID `db:"gig_id"`
+	ClientID     uuid.UUID `db:"client_id"`
+	ProID        uuid.UUID `db:"pro_id"`
 	HiredQuoteID uuid.UUID `db:"hired_quote_id"`
 
 	EstimatedPrice int64  `db:"estimated_price"`

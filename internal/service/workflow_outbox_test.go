@@ -10,12 +10,12 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestRepairWorkflowViewsFromSnapshotOrCurrent_RebuildsMissingWorkerView(t *testing.T) {
+func TestRepairWorkflowViewsFromSnapshotOrCurrent_RebuildsMissingProView(t *testing.T) {
 	t.Parallel()
 
 	svc := &GigService{}
-	posterID := uuid.New()
-	workerID := uuid.New()
+	clientID := uuid.New()
+	proID := uuid.New()
 	workflowID := uuid.New()
 	eventID := uuid.New()
 	conversationID := uuid.New()
@@ -24,15 +24,15 @@ func TestRepairWorkflowViewsFromSnapshotOrCurrent_RebuildsMissingWorkerView(t *t
 	workflow := &models.GigWorkflowInstance{
 		ID:             workflowID,
 		ConversationID: conversationID,
-		PosterID:       posterID,
-		WorkerID:       workerID,
-		State:          models.WorkflowStateAwaitingWorkerStart,
+		ClientID:       clientID,
+		ProID:       proID,
+		State:          models.WorkflowStateAwaitingProStart,
 		Version:        2,
 		UpdatedAt:      now,
 	}
 	gig := &models.Gig{
 		ID:        uuid.New(),
-		PosterID:  posterID,
+		ClientID:  clientID,
 		Title:     "MacBook repair",
 		ContentID: uuid.New(),
 	}
@@ -41,21 +41,21 @@ func TestRepairWorkflowViewsFromSnapshotOrCurrent_RebuildsMissingWorkerView(t *t
 		Amount:   100,
 		Currency: "INR",
 	}
-	posterCard := svc.buildWorkflowCardForViewerWithThumbnail(
+	clientCard := svc.buildWorkflowCardForViewerWithThumbnail(
 		context.Background(),
 		workflow,
 		gig,
 		quote,
-		posterID,
+		clientID,
 		"",
 	)
-	posterView := svc.buildConversationWorkflowViewForViewerWithCard(
+	clientView := svc.buildConversationWorkflowViewForViewerWithCard(
 		workflow,
 		gig,
 		quote,
-		posterID,
+		clientID,
 		eventID.String(),
-		posterCard,
+		clientCard,
 	)
 	event := &models.GigWorkflowEvent{
 		ID:                 eventID,
@@ -70,26 +70,26 @@ func TestRepairWorkflowViewsFromSnapshotOrCurrent_RebuildsMissingWorkerView(t *t
 		workflow,
 		gig,
 		quote,
-		posterView,
+		clientView,
 		nil,
 	)
 	if err != nil {
 		t.Fatalf("repairWorkflowViewsFromSnapshotOrCurrent() error = %v", err)
 	}
 	if rebuiltPoster == nil {
-		t.Fatal("expected poster view to be preserved")
+		t.Fatal("expected client view to be preserved")
 	}
 	if rebuiltWorker == nil {
-		t.Fatal("expected worker view to be rebuilt")
+		t.Fatal("expected pro view to be rebuilt")
 	}
-	if rebuiltWorker.GetViewerId() != workerID.String() {
-		t.Fatalf("unexpected worker viewer id: %s", rebuiltWorker.GetViewerId())
+	if rebuiltWorker.GetViewerId() != proID.String() {
+		t.Fatalf("unexpected pro viewer id: %s", rebuiltWorker.GetViewerId())
 	}
 	if rebuiltWorker.GetSourceEventId() != eventID.String() {
-		t.Fatalf("unexpected worker source event id: %s", rebuiltWorker.GetSourceEventId())
+		t.Fatalf("unexpected pro source event id: %s", rebuiltWorker.GetSourceEventId())
 	}
 	if rebuiltWorker.GetRibbonItem() == nil || rebuiltWorker.GetDetailCard() == nil {
-		t.Fatal("expected rebuilt worker workflow view to include ribbon and detail card")
+		t.Fatal("expected rebuilt pro workflow view to include ribbon and detail card")
 	}
 }
 

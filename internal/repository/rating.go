@@ -157,8 +157,8 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 			$1::uuid AS user_id,
 			COALESCE((SELECT AVG(score) FROM ratings WHERE rated_user_id = $1), 0) AS avg_rating,
 			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1) AS total_ratings,
-			(SELECT COUNT(*) FROM gigs WHERE hired_user_id = $1 AND status = 'completed') AS completed_gigs_as_worker,
-			(SELECT COUNT(*) FROM gigs WHERE poster_id = $1 AND status = 'completed') AS completed_gigs_as_poster,
+			(SELECT COUNT(*) FROM gigs WHERE hired_user_id = $1 AND status = 'completed') AS completed_gigs_as_pro,
+			(SELECT COUNT(*) FROM gigs WHERE client_id = $1 AND status = 'completed') AS completed_gigs_as_client,
 			(SELECT COUNT(*) FROM cancellation_records WHERE user_id = $1) AS cancellation_count`
 
 	summary := &models.UserRatingSummary{}

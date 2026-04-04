@@ -31,18 +31,18 @@ func (r *WorkflowRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, wf *mode
 func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *models.GigWorkflowInstance) (*models.GigWorkflowInstance, error) {
 	const q = `
 		INSERT INTO gig_workflow_instances (
-			gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+			gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
-			poster_review_submitted_at, worker_review_submitted_at,
+			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by, cancellation_reason
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, COALESCE(NULLIF($7, 0), 1),
 			$8, $9, $10, $11,
 			$12, $13, $14, $15, $16, $17
 		)
-		RETURNING id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+		RETURNING id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
-			poster_review_submitted_at, worker_review_submitted_at,
+			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 	`
@@ -53,16 +53,16 @@ func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *mo
 		wf.GigID,
 		wf.QuoteID,
 		wf.ConversationID,
-		wf.PosterID,
-		wf.WorkerID,
+		wf.ClientID,
+		wf.ProID,
 		wf.State,
 		wf.Version,
 		wf.CompletionSummary,
 		wf.StartedAt,
 		wf.CompletionRequestedAt,
 		wf.CompletedAt,
-		wf.PosterReviewSubmittedAt,
-		wf.WorkerReviewSubmittedAt,
+		wf.ClientReviewSubmittedAt,
+		wf.ProReviewSubmittedAt,
 		wf.CancelledAt,
 		wf.CancellationRequestedAt,
 		wf.CancellationRequestedBy,
@@ -75,9 +75,9 @@ func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *mo
 
 func (r *WorkflowRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
-			poster_review_submitted_at, worker_review_submitted_at,
+			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
@@ -95,9 +95,9 @@ func (r *WorkflowRepository) GetByID(ctx context.Context, id uuid.UUID) (*models
 
 func (r *WorkflowRepository) GetLatestByGigID(ctx context.Context, gigID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
-			poster_review_submitted_at, worker_review_submitted_at,
+			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
@@ -117,14 +117,14 @@ func (r *WorkflowRepository) GetLatestByGigID(ctx context.Context, gigID uuid.UU
 
 func (r *WorkflowRepository) GetLatestActiveByQuoteID(ctx context.Context, quoteID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
-			poster_review_submitted_at, worker_review_submitted_at,
+			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE quote_id = $1
-		  AND state NOT IN ('completed', 'cancelled_by_poster', 'cancelled_by_worker', 'superseded')
+		  AND state NOT IN ('completed', 'cancelled_by_client', 'cancelled_by_pro', 'superseded')
 		ORDER BY created_at DESC
 		LIMIT 1
 	`
@@ -140,9 +140,9 @@ func (r *WorkflowRepository) GetLatestActiveByQuoteID(ctx context.Context, quote
 
 func (r *WorkflowRepository) GetLatestByQuoteID(ctx context.Context, quoteID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
-			poster_review_submitted_at, worker_review_submitted_at,
+			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
@@ -162,20 +162,20 @@ func (r *WorkflowRepository) GetLatestByQuoteID(ctx context.Context, quoteID uui
 
 func (r *WorkflowRepository) GetActiveHiredByGigID(ctx context.Context, gigID uuid.UUID) (*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
-			poster_review_submitted_at, worker_review_submitted_at,
+			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE gig_id = $1
 		  AND state IN (
-			'awaiting_worker_start',
+			'awaiting_pro_start',
 			'awaiting_start_approval',
 			'in_progress',
 			'completion_requested',
-			'cancellation_requested_by_poster',
-			'cancellation_requested_by_worker'
+			'cancellation_requested_by_client',
+			'cancellation_requested_by_pro'
 		  )
 		ORDER BY created_at DESC
 		LIMIT 1
@@ -192,14 +192,14 @@ func (r *WorkflowRepository) GetActiveHiredByGigID(ctx context.Context, gigID uu
 
 func (r *WorkflowRepository) ListActiveByConversation(ctx context.Context, conversationID uuid.UUID) ([]*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
-			poster_review_submitted_at, worker_review_submitted_at,
+			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE conversation_id = $1
-		  AND state NOT IN ('completed', 'cancelled_by_poster', 'cancelled_by_worker', 'superseded')
+		  AND state NOT IN ('completed', 'cancelled_by_client', 'cancelled_by_pro', 'superseded')
 		ORDER BY updated_at DESC, created_at DESC
 	`
 	var out []*models.GigWorkflowInstance
@@ -211,14 +211,14 @@ func (r *WorkflowRepository) ListActiveByConversation(ctx context.Context, conve
 
 func (r *WorkflowRepository) ListActiveByGigID(ctx context.Context, gigID uuid.UUID) ([]*models.GigWorkflowInstance, error) {
 	const q = `
-		SELECT id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+		SELECT id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
-			poster_review_submitted_at, worker_review_submitted_at,
+			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE gig_id = $1
-		  AND state NOT IN ('completed', 'cancelled_by_poster', 'cancelled_by_worker', 'superseded')
+		  AND state NOT IN ('completed', 'cancelled_by_client', 'cancelled_by_pro', 'superseded')
 		ORDER BY updated_at DESC, created_at DESC
 	`
 	var out []*models.GigWorkflowInstance
@@ -245,17 +245,17 @@ func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, i
 		    started_at = $4,
 		    completion_requested_at = $5,
 		    completed_at = $6,
-		    poster_review_submitted_at = $7,
-		    worker_review_submitted_at = $8,
+		    client_review_submitted_at = $7,
+		    pro_review_submitted_at = $8,
 		    cancelled_at = $9,
 		    cancellation_requested_at = $10,
 		    cancellation_requested_by = $11,
 		    cancellation_reason = $12,
 		    updated_at = NOW()
 		WHERE id = $1 AND version = $13
-		RETURNING id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+		RETURNING id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
-			poster_review_submitted_at, worker_review_submitted_at,
+			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 	`
@@ -269,8 +269,8 @@ func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, i
 		next.StartedAt,
 		next.CompletionRequestedAt,
 		next.CompletedAt,
-		next.PosterReviewSubmittedAt,
-		next.WorkerReviewSubmittedAt,
+		next.ClientReviewSubmittedAt,
+		next.ProReviewSubmittedAt,
 		next.CancelledAt,
 		next.CancellationRequestedAt,
 		next.CancellationRequestedBy,
@@ -304,9 +304,9 @@ func (r *WorkflowRepository) SupersedeOtherAcceptedByGigTx(ctx context.Context, 
 		WHERE gig_id = $1
 		  AND id <> $2
 		  AND state = 'awaiting_hire'
-		RETURNING id, gig_id, quote_id, conversation_id, poster_id, worker_id, state, version,
+		RETURNING id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
-			poster_review_submitted_at, worker_review_submitted_at,
+			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
 			cancellation_reason, created_at, updated_at
 	`
@@ -324,7 +324,7 @@ func (r *WorkflowRepository) ActiveByConversationAndViewer(conversationID uuid.U
 		if wf == nil || wf.ConversationID != conversationID {
 			continue
 		}
-		if viewer == wf.PosterID.String() || viewer == wf.WorkerID.String() {
+		if viewer == wf.ClientID.String() || viewer == wf.ProID.String() {
 			out = append(out, wf)
 		}
 	}

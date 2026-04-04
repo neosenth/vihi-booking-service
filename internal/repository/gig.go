@@ -34,7 +34,7 @@ func (r *GigRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, gig *models.G
 func (r *GigRepository) create(ctx context.Context, exec dbExecutor, gig *models.Gig) (*models.Gig, error) {
 	query := `
 		INSERT INTO gigs (
-			content_id, poster_id, title, description, tags, gig_type, urgency,
+			content_id, client_id, title, description, tags, gig_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			location,
@@ -51,7 +51,7 @@ func (r *GigRepository) create(ctx context.Context, exec dbExecutor, gig *models
 			$15, $16, $17, $18,
 			$19
 		)
-		RETURNING id, content_id, poster_id, title, description, tags, gig_type, urgency,
+		RETURNING id, content_id, client_id, title, description, tags, gig_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, gig_start_by, gig_end_by, estimated_duration,
@@ -60,7 +60,7 @@ func (r *GigRepository) create(ctx context.Context, exec dbExecutor, gig *models
 
 	created := &models.Gig{}
 	err := exec.QueryRowxContext(ctx, query,
-		gig.ContentID, gig.PosterID, gig.Title, gig.Description, gig.Tags, gig.GigType, gig.Urgency,
+		gig.ContentID, gig.ClientID, gig.Title, gig.Description, gig.Tags, gig.GigType, gig.Urgency,
 		gig.EstimatedPrice, gig.AcceptedPrice, gig.Currency,
 		gig.LocationLat, gig.LocationLng, gig.LocationName, gig.ServiceRadiusKm,
 		gig.Deadline, gig.GigStartBy, gig.GigEndBy, gig.EstimatedDuration,
@@ -75,7 +75,7 @@ func (r *GigRepository) create(ctx context.Context, exec dbExecutor, gig *models
 // GetByID retrieves a gig by ID
 func (r *GigRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Gig, error) {
 	query := `
-		SELECT id, content_id, poster_id, title, description, tags, gig_type, urgency,
+		SELECT id, content_id, client_id, title, description, tags, gig_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, gig_start_by, gig_end_by, estimated_duration,
@@ -96,7 +96,7 @@ func (r *GigRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Gig,
 // GetByContentID retrieves a gig by content ID.
 func (r *GigRepository) GetByContentID(ctx context.Context, contentID uuid.UUID) (*models.Gig, error) {
 	query := `
-		SELECT id, content_id, poster_id, title, description, tags, gig_type, urgency,
+		SELECT id, content_id, client_id, title, description, tags, gig_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, gig_start_by, gig_end_by, estimated_duration,
@@ -147,7 +147,7 @@ func (r *GigRepository) update(ctx context.Context, exec dbExecutor, gig *models
 			gig_end_by = $16,
 			estimated_duration = $17
 		WHERE id = $1 AND status = 'open'
-		RETURNING id, content_id, poster_id, title, description, tags, gig_type, urgency,
+		RETURNING id, content_id, client_id, title, description, tags, gig_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, gig_start_by, gig_end_by, estimated_duration,
@@ -200,9 +200,9 @@ func (r *GigRepository) updateStatus(ctx context.Context, exec dbExecutor, id uu
 }
 
 // SetHired sets hired_quote_id, hired_user_id, and status=hired
-func (r *GigRepository) SetHired(ctx context.Context, gigID, quoteID, workerID uuid.UUID, acceptedPrice int64) error {
+func (r *GigRepository) SetHired(ctx context.Context, gigID, quoteID, proID uuid.UUID, acceptedPrice int64) error {
 	query := `UPDATE gigs SET status = 'hired', hired_quote_id = $2, hired_user_id = $3, accepted_price = $4 WHERE id = $1 AND status = 'open'`
-	result, err := r.db.ExecContext(ctx, query, gigID, quoteID, workerID, acceptedPrice)
+	result, err := r.db.ExecContext(ctx, query, gigID, quoteID, proID, acceptedPrice)
 	if err != nil {
 		return fmt.Errorf("set gig hired: %w", err)
 	}
@@ -213,9 +213,9 @@ func (r *GigRepository) SetHired(ctx context.Context, gigID, quoteID, workerID u
 	return nil
 }
 
-func (r *GigRepository) SetHiredTx(ctx context.Context, tx *sqlx.Tx, gigID, quoteID, workerID uuid.UUID, acceptedPrice int64) error {
+func (r *GigRepository) SetHiredTx(ctx context.Context, tx *sqlx.Tx, gigID, quoteID, proID uuid.UUID, acceptedPrice int64) error {
 	query := `UPDATE gigs SET status = 'hired', hired_quote_id = $2, hired_user_id = $3, accepted_price = $4 WHERE id = $1 AND status = 'open'`
-	result, err := tx.ExecContext(ctx, query, gigID, quoteID, workerID, acceptedPrice)
+	result, err := tx.ExecContext(ctx, query, gigID, quoteID, proID, acceptedPrice)
 	if err != nil {
 		return fmt.Errorf("set gig hired tx: %w", err)
 	}
@@ -225,7 +225,7 @@ func (r *GigRepository) SetHiredTx(ctx context.Context, tx *sqlx.Tx, gigID, quot
 	return nil
 }
 
-// ClearHired clears hired state and sets gig back to OPEN (e.g. when worker cancels after hire)
+// ClearHired clears hired state and sets gig back to OPEN (e.g. when pro cancels after hire)
 func (r *GigRepository) ClearHired(ctx context.Context, gigID uuid.UUID) error {
 	query := `UPDATE gigs SET status = 'open', hired_quote_id = NULL, hired_user_id = NULL, accepted_price = NULL WHERE id = $1 AND status = 'hired'`
 	result, err := r.db.ExecContext(ctx, query, gigID)
@@ -351,19 +351,19 @@ func (r *GigRepository) DeleteByID(ctx context.Context, id uuid.UUID) error {
 	return nil
 }
 
-// ListByPosterID lists gigs for a poster with optional status filter
-func (r *GigRepository) ListByPosterID(ctx context.Context, posterID uuid.UUID, status string, page, pageSize int) ([]*models.Gig, int64, error) {
+// ListByClientID lists gigs for a client with optional status filter
+func (r *GigRepository) ListByClientID(ctx context.Context, clientID uuid.UUID, status string, page, pageSize int) ([]*models.Gig, int64, error) {
 	var countArgs []interface{}
-	countArgs = append(countArgs, posterID)
-	countQuery := `SELECT COUNT(*) FROM gigs WHERE poster_id = $1`
+	countArgs = append(countArgs, clientID)
+	countQuery := `SELECT COUNT(*) FROM gigs WHERE client_id = $1`
 	dataQuery := `
-		SELECT id, content_id, poster_id, title, description, tags, gig_type, urgency,
+		SELECT id, content_id, client_id, title, description, tags, gig_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, gig_start_by, gig_end_by, estimated_duration,
 			status, total_quote_count, accepted_quote_count, hired_quote_id, hired_user_id,
 			created_at, updated_at, completed_at, cancelled_at
-		FROM gigs WHERE poster_id = $1`
+		FROM gigs WHERE client_id = $1`
 
 	if status != "" {
 		countQuery += ` AND status = $2`
@@ -373,7 +373,7 @@ func (r *GigRepository) ListByPosterID(ctx context.Context, posterID uuid.UUID, 
 
 	var total int64
 	if err := r.db.GetContext(ctx, &total, countQuery, countArgs...); err != nil {
-		return nil, 0, fmt.Errorf("count poster gigs: %w", err)
+		return nil, 0, fmt.Errorf("count client gigs: %w", err)
 	}
 
 	dataQuery += ` ORDER BY created_at DESC LIMIT $` + fmt.Sprintf("%d", len(countArgs)+1) + ` OFFSET $` + fmt.Sprintf("%d", len(countArgs)+2)
@@ -381,16 +381,16 @@ func (r *GigRepository) ListByPosterID(ctx context.Context, posterID uuid.UUID, 
 
 	var gigs []*models.Gig
 	if err := r.db.SelectContext(ctx, &gigs, dataQuery, dataArgs...); err != nil {
-		return nil, 0, fmt.Errorf("list poster gigs: %w", err)
+		return nil, 0, fmt.Errorf("list client gigs: %w", err)
 	}
 	return gigs, total, nil
 }
 
 // CountPostedByPosterSince counts gigs posted by a user since a timestamp.
-func (r *GigRepository) CountPostedByPosterSince(ctx context.Context, posterID uuid.UUID, since time.Time) (int64, error) {
+func (r *GigRepository) CountPostedByPosterSince(ctx context.Context, clientID uuid.UUID, since time.Time) (int64, error) {
 	var count int64
-	if err := r.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM gigs WHERE poster_id = $1 AND created_at >= $2`, posterID, since); err != nil {
-		return 0, fmt.Errorf("count poster gigs since: %w", err)
+	if err := r.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM gigs WHERE client_id = $1 AND created_at >= $2`, clientID, since); err != nil {
+		return 0, fmt.Errorf("count client gigs since: %w", err)
 	}
 	return count, nil
 }
@@ -442,7 +442,7 @@ func (r *GigRepository) SearchGigs(ctx context.Context, query string, tags []str
 		return nil, 0, fmt.Errorf("count search gigs: %w", err)
 	}
 
-	selectCols := `id, content_id, poster_id, title, description, tags, gig_type, urgency,
+	selectCols := `id, content_id, client_id, title, description, tags, gig_type, urgency,
 		estimated_price, accepted_price, currency,
 		location_lat, location_lng, location_name, service_radius_km,
 		deadline, gig_start_by, gig_end_by, estimated_duration,
@@ -473,7 +473,7 @@ func (r *GigRepository) GetNearbyGigs(ctx context.Context, lat, lng, radiusKm fl
 	}
 
 	dataQ := `
-		SELECT id, content_id, poster_id, title, description, tags, gig_type, urgency,
+		SELECT id, content_id, client_id, title, description, tags, gig_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, gig_start_by, gig_end_by, estimated_duration,
@@ -499,7 +499,7 @@ func (r *GigRepository) BatchGetByContentIDs(ctx context.Context, contentIDs []u
 	}
 
 	query, args, err := sqlx.In(`
-		SELECT id, content_id, poster_id, title, description, tags, gig_type, urgency,
+		SELECT id, content_id, client_id, title, description, tags, gig_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, gig_start_by, gig_end_by, estimated_duration,
@@ -530,7 +530,7 @@ func (r *GigRepository) BatchGetByGigIDs(ctx context.Context, gigIDs []uuid.UUID
 	}
 
 	query, args, err := sqlx.In(`
-		SELECT id, content_id, poster_id, title, description, tags, gig_type, urgency,
+		SELECT id, content_id, client_id, title, description, tags, gig_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name, service_radius_km,
 			deadline, gig_start_by, gig_end_by, estimated_duration,

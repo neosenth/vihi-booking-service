@@ -9,15 +9,15 @@ import (
 
 const (
 	WorkflowStateAwaitingHire                 = "awaiting_hire"
-	WorkflowStateAwaitingWorkerStart          = "awaiting_worker_start"
+	WorkflowStateAwaitingProStart          = "awaiting_pro_start"
 	WorkflowStateAwaitingStartApproval        = "awaiting_start_approval"
 	WorkflowStateInProgress                   = "in_progress"
 	WorkflowStateCompletionRequested          = "completion_requested"
 	WorkflowStateCompleted                    = "completed"
-	WorkflowStateCancelledByPoster            = "cancelled_by_poster"
-	WorkflowStateCancelledByWorker            = "cancelled_by_worker"
-	WorkflowStateCancellationRequestedPoster  = "cancellation_requested_by_poster"
-	WorkflowStateCancellationRequestedWorker  = "cancellation_requested_by_worker"
+	WorkflowStateCancelledByClient            = "cancelled_by_client"
+	WorkflowStateCancelledByPro            = "cancelled_by_pro"
+	WorkflowStateCancellationRequestedClient  = "cancellation_requested_by_client"
+	WorkflowStateCancellationRequestedPro  = "cancellation_requested_by_pro"
 	WorkflowStateSuperseded                   = "superseded"
 )
 
@@ -32,16 +32,16 @@ type GigWorkflowInstance struct {
 	GigID                   uuid.UUID      `db:"gig_id"`
 	QuoteID                   uuid.UUID      `db:"quote_id"`
 	ConversationID          uuid.UUID      `db:"conversation_id"`
-	PosterID                uuid.UUID      `db:"poster_id"`
-	WorkerID                uuid.UUID      `db:"worker_id"`
+	ClientID                uuid.UUID      `db:"client_id"`
+	ProID                uuid.UUID      `db:"pro_id"`
 	State                   string         `db:"state"`
 	Version                 int64          `db:"version"`
 	CompletionSummary       sql.NullString `db:"completion_summary"`
 	StartedAt               sql.NullTime   `db:"started_at"`
 	CompletionRequestedAt   sql.NullTime   `db:"completion_requested_at"`
 	CompletedAt             sql.NullTime   `db:"completed_at"`
-	PosterReviewSubmittedAt sql.NullTime   `db:"poster_review_submitted_at"`
-	WorkerReviewSubmittedAt sql.NullTime   `db:"worker_review_submitted_at"`
+	ClientReviewSubmittedAt sql.NullTime   `db:"client_review_submitted_at"`
+	ProReviewSubmittedAt sql.NullTime   `db:"pro_review_submitted_at"`
 	CancelledAt             sql.NullTime   `db:"cancelled_at"`
 	CancellationRequestedAt sql.NullTime   `db:"cancellation_requested_at"`
 	CancellationRequestedBy uuid.NullUUID  `db:"cancellation_requested_by"`
@@ -53,8 +53,8 @@ type GigWorkflowInstance struct {
 func IsWorkflowTerminal(state string) bool {
 	switch state {
 	case WorkflowStateCompleted,
-		WorkflowStateCancelledByPoster,
-		WorkflowStateCancelledByWorker,
+		WorkflowStateCancelledByClient,
+		WorkflowStateCancelledByPro,
 		WorkflowStateSuperseded:
 		return true
 	default:

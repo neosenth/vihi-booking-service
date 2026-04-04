@@ -21,16 +21,16 @@ func NewOrderRepository(db *sqlx.DB) *OrderRepository {
 func (r *OrderRepository) Create(ctx context.Context, order *models.GigOrder) (*models.GigOrder, error) {
 	const q = `
 		INSERT INTO gig_orders (
-			gig_id, poster_id, worker_id, hired_quote_id,
+			gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING id, gig_id, poster_id, worker_id, hired_quote_id,
+		RETURNING id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			created_at, updated_at, closed_at`
 	out := &models.GigOrder{}
 	if err := r.db.QueryRowxContext(
 		ctx, q,
-		order.GigID, order.PosterID, order.WorkerID, order.HiredQuoteID,
+		order.GigID, order.ClientID, order.ProID, order.HiredQuoteID,
 		order.EstimatedPrice, order.AcceptedPrice, order.Currency, order.Status,
 	).StructScan(out); err != nil {
 		return nil, fmt.Errorf("create gig order: %w", err)
@@ -40,7 +40,7 @@ func (r *OrderRepository) Create(ctx context.Context, order *models.GigOrder) (*
 
 func (r *OrderRepository) GetByGigID(ctx context.Context, gigID uuid.UUID) (*models.GigOrder, error) {
 	const q = `
-		SELECT id, gig_id, poster_id, worker_id, hired_quote_id,
+		SELECT id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			created_at, updated_at, closed_at
 		FROM gig_orders WHERE gig_id = $1`
@@ -61,9 +61,9 @@ func (r *OrderRepository) HasActiveOrderBetweenUsers(ctx context.Context, userA,
 			FROM gig_orders
 			WHERE status = $3
 			  AND (
-				(poster_id = $1 AND worker_id = $2)
+				(client_id = $1 AND pro_id = $2)
 				OR
-				(poster_id = $2 AND worker_id = $1)
+				(client_id = $2 AND pro_id = $1)
 			  )
 		)
 	`
@@ -80,7 +80,7 @@ func (r *OrderRepository) BatchGetByGigIDs(ctx context.Context, gigIDs []uuid.UU
 		return make(map[uuid.UUID]*models.GigOrder), nil
 	}
 	query, args, err := sqlx.In(`
-		SELECT id, gig_id, poster_id, worker_id, hired_quote_id,
+		SELECT id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			created_at, updated_at, closed_at
 		FROM gig_orders WHERE gig_id IN (?)`, gigIDs)
@@ -101,12 +101,12 @@ func (r *OrderRepository) BatchGetByGigIDs(ctx context.Context, gigIDs []uuid.UU
 
 func (r *OrderRepository) ListByUser(ctx context.Context, userID uuid.UUID, status string, page, pageSize int) ([]*models.GigOrder, int64, error) {
 	countArgs := []interface{}{userID}
-	countQ := `SELECT COUNT(*) FROM gig_orders WHERE (poster_id = $1 OR worker_id = $1)`
+	countQ := `SELECT COUNT(*) FROM gig_orders WHERE (client_id = $1 OR pro_id = $1)`
 	dataQ := `
-		SELECT id, gig_id, poster_id, worker_id, hired_quote_id,
+		SELECT id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			created_at, updated_at, closed_at
-		FROM gig_orders WHERE (poster_id = $1 OR worker_id = $1)`
+		FROM gig_orders WHERE (client_id = $1 OR pro_id = $1)`
 
 	if status != "" {
 		countQ += ` AND status = $2`
@@ -132,25 +132,25 @@ func (r *OrderRepository) ListByUser(ctx context.Context, userID uuid.UUID, stat
 func (r *OrderRepository) UpsertActiveByGig(ctx context.Context, order *models.GigOrder) (*models.GigOrder, error) {
 	const q = `
 		INSERT INTO gig_orders (
-			gig_id, poster_id, worker_id, hired_quote_id,
+			gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (gig_id) DO UPDATE SET
-			poster_id = EXCLUDED.poster_id,
-			worker_id = EXCLUDED.worker_id,
+			client_id = EXCLUDED.client_id,
+			pro_id = EXCLUDED.pro_id,
 			hired_quote_id = EXCLUDED.hired_quote_id,
 			estimated_price = EXCLUDED.estimated_price,
 			accepted_price = EXCLUDED.accepted_price,
 			currency = EXCLUDED.currency,
 			status = EXCLUDED.status,
 			closed_at = NULL
-		RETURNING id, gig_id, poster_id, worker_id, hired_quote_id,
+		RETURNING id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			created_at, updated_at, closed_at`
 	out := &models.GigOrder{}
 	if err := r.db.QueryRowxContext(
 		ctx, q,
-		order.GigID, order.PosterID, order.WorkerID, order.HiredQuoteID,
+		order.GigID, order.ClientID, order.ProID, order.HiredQuoteID,
 		order.EstimatedPrice, order.AcceptedPrice, order.Currency, order.Status,
 	).StructScan(out); err != nil {
 		return nil, fmt.Errorf("upsert active order: %w", err)
@@ -161,25 +161,25 @@ func (r *OrderRepository) UpsertActiveByGig(ctx context.Context, order *models.G
 func (r *OrderRepository) UpsertActiveByGigTx(ctx context.Context, tx *sqlx.Tx, order *models.GigOrder) (*models.GigOrder, error) {
 	const q = `
 		INSERT INTO gig_orders (
-			gig_id, poster_id, worker_id, hired_quote_id,
+			gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		ON CONFLICT (gig_id) DO UPDATE SET
-			poster_id = EXCLUDED.poster_id,
-			worker_id = EXCLUDED.worker_id,
+			client_id = EXCLUDED.client_id,
+			pro_id = EXCLUDED.pro_id,
 			hired_quote_id = EXCLUDED.hired_quote_id,
 			estimated_price = EXCLUDED.estimated_price,
 			accepted_price = EXCLUDED.accepted_price,
 			currency = EXCLUDED.currency,
 			status = EXCLUDED.status,
 			closed_at = NULL
-		RETURNING id, gig_id, poster_id, worker_id, hired_quote_id,
+		RETURNING id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
 			created_at, updated_at, closed_at`
 	out := &models.GigOrder{}
 	if err := tx.QueryRowxContext(
 		ctx, q,
-		order.GigID, order.PosterID, order.WorkerID, order.HiredQuoteID,
+		order.GigID, order.ClientID, order.ProID, order.HiredQuoteID,
 		order.EstimatedPrice, order.AcceptedPrice, order.Currency, order.Status,
 	).StructScan(out); err != nil {
 		return nil, fmt.Errorf("upsert active order tx: %w", err)

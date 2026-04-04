@@ -25,39 +25,39 @@ type workflowEventSnapshot struct {
 	WorkflowVersion    int64                    `json:"workflow_version"`
 	WorkflowState      string                   `json:"workflow_state"`
 	ActorID            string                   `json:"actor_id"`
-	PosterID           string                   `json:"poster_id"`
-	WorkerID           string                   `json:"worker_id"`
+	ClientID           string                   `json:"client_id"`
+	ProID              string                   `json:"pro_id"`
 	GigTitle           string                   `json:"gig_title"`
 	Price              int64                    `json:"price"`
 	Currency           string                   `json:"currency"`
 	ContentID          string                   `json:"content_id"`
-	PosterViewJSON     json.RawMessage          `json:"poster_view_json,omitempty"`
-	WorkerViewJSON     json.RawMessage          `json:"worker_view_json,omitempty"`
+	ClientViewJSON     json.RawMessage          `json:"client_view_json,omitempty"`
+	ProViewJSON        json.RawMessage          `json:"pro_view_json,omitempty"`
 	MilestoneCardJSON  json.RawMessage          `json:"milestone_card_json,omitempty"`
 	MilestoneEventType string                   `json:"milestone_event_type,omitempty"`
 	GigEvent           *natspkg.GigEventPayload `json:"gig_event,omitempty"`
 }
 
 const (
-	workflowEventTypeQuoteAccepted        = "workflow.quote_accepted"
-	workflowEventTypeQuoteRejected        = "workflow.quote_rejected"
-	workflowEventTypeWorkerHired          = "workflow.worker_hired"
-	workflowEventTypeWorkflowSuperseded   = "workflow.superseded"
-	workflowEventTypeStartRequested       = "workflow.start_requested"
-	workflowEventTypeStarted              = "workflow.started"
-	workflowEventTypeCompletionRequested  = "workflow.completion_requested"
-	workflowEventTypeWorkflowCompleted    = "workflow.completed"
-	workflowEventTypeReviewStatusUpdated  = "workflow.review_status_updated"
-	workflowEventTypeCancelledByPoster    = "workflow.cancelled_by_poster"
-	workflowEventTypeCancelledByWorker    = "workflow.cancelled_by_worker"
-	workflowEventTypeQuoteWithdrawn       = "workflow.quote_withdrawn"
+	workflowEventTypeQuoteAccepted       = "workflow.quote_accepted"
+	workflowEventTypeQuoteRejected       = "workflow.quote_rejected"
+	workflowEventTypeProHired            = "workflow.pro_hired"
+	workflowEventTypeWorkflowSuperseded  = "workflow.superseded"
+	workflowEventTypeStartRequested      = "workflow.start_requested"
+	workflowEventTypeStarted             = "workflow.started"
+	workflowEventTypeCompletionRequested = "workflow.completion_requested"
+	workflowEventTypeWorkflowCompleted   = "workflow.completed"
+	workflowEventTypeReviewStatusUpdated = "workflow.review_status_updated"
+	workflowEventTypeCancelledByClient   = "workflow.cancelled_by_client"
+	workflowEventTypeCancelledByPro      = "workflow.cancelled_by_pro"
+	workflowEventTypeQuoteWithdrawn      = "workflow.quote_withdrawn"
 )
 
 type chatWorkflowEventOutboxPayload struct {
 	EventID            string          `json:"event_id"`
 	ActorID            string          `json:"actor_id"`
-	PosterViewJSON     json.RawMessage `json:"poster_view_json,omitempty"`
-	WorkerViewJSON     json.RawMessage `json:"worker_view_json,omitempty"`
+	ClientViewJSON     json.RawMessage `json:"client_view_json,omitempty"`
+	ProViewJSON        json.RawMessage `json:"pro_view_json,omitempty"`
 	MilestoneJSON      json.RawMessage `json:"milestone_json,omitempty"`
 	MilestoneEventType string          `json:"milestone_event_type,omitempty"`
 }
@@ -90,8 +90,8 @@ func (s *GigService) enqueueGigLifecycleOutboxTx(ctx context.Context, tx *sqlx.T
 		return fmt.Errorf("gig lifecycle event type is required")
 	}
 	payload.GigID = gig.ID.String()
-	if strings.TrimSpace(payload.PosterID) == "" {
-		payload.PosterID = gig.PosterID.String()
+	if strings.TrimSpace(payload.ClientID) == "" {
+		payload.ClientID = gig.ClientID.String()
 	}
 	if strings.TrimSpace(payload.GigTitle) == "" {
 		payload.GigTitle = gig.Title
@@ -206,27 +206,27 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 	if workflow.ConversationID == uuid.Nil {
 		return fmt.Errorf("workflow %s is missing conversation_id", workflow.ID)
 	}
-	posterCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.PosterID, "")
-	workerCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.WorkerID, "")
-	posterView := s.buildConversationWorkflowViewForViewerWithCard(workflow, gig, quote, workflow.PosterID, "", posterCard)
-	workerView := s.buildConversationWorkflowViewForViewerWithCard(workflow, gig, quote, workflow.WorkerID, "", workerCard)
-	if posterView == nil || workerView == nil {
+	clientCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.ClientID, "")
+	proCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.ProID, "")
+	clientView := s.buildConversationWorkflowViewForViewerWithCard(workflow, gig, quote, workflow.ClientID, "", clientCard)
+	proView := s.buildConversationWorkflowViewForViewerWithCard(workflow, gig, quote, workflow.ProID, "", proCard)
+	if clientView == nil || proView == nil {
 		return fmt.Errorf(
-			"workflow %s event_type=%s version=%d missing viewer-scoped workflow view has_poster=%t has_worker=%t",
+			"workflow %s event_type=%s version=%d missing viewer-scoped workflow view has_client=%t has_pro=%t",
 			workflow.ID,
 			strings.TrimSpace(intent.EventType),
 			workflow.Version,
-			posterView != nil,
-			workerView != nil,
+			clientView != nil,
+			proView != nil,
 		)
 	}
-	posterViewJSON, err := marshalWorkflowViewJSON(posterView)
+	clientViewJSON, err := marshalWorkflowViewJSON(clientView)
 	if err != nil {
-		return fmt.Errorf("marshal poster workflow view: %w", err)
+		return fmt.Errorf("marshal client workflow view: %w", err)
 	}
-	workerViewJSON, err := marshalWorkflowViewJSON(workerView)
+	proViewJSON, err := marshalWorkflowViewJSON(proView)
 	if err != nil {
-		return fmt.Errorf("marshal worker workflow view: %w", err)
+		return fmt.Errorf("marshal pro workflow view: %w", err)
 	}
 	milestoneCardJSON, err := marshalWorkflowCardJSON(intent.Milestone)
 	if err != nil {
@@ -241,14 +241,14 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 		WorkflowVersion:    workflow.Version,
 		WorkflowState:      workflow.State,
 		ActorID:            intent.ActorID.String(),
-		PosterID:           workflow.PosterID.String(),
-		WorkerID:           workflow.WorkerID.String(),
+		ClientID:           workflow.ClientID.String(),
+		ProID:              workflow.ProID.String(),
 		GigTitle:           gig.Title,
 		Price:              quote.Amount,
 		Currency:           quote.Currency,
 		ContentID:          gig.ContentID.String(),
-		PosterViewJSON:     posterViewJSON,
-		WorkerViewJSON:     workerViewJSON,
+		ClientViewJSON:     clientViewJSON,
+		ProViewJSON:        proViewJSON,
 		MilestoneCardJSON:  milestoneCardJSON,
 		MilestoneEventType: strings.TrimSpace(intent.EventType),
 		GigEvent:           intent.GigEvent,
@@ -272,13 +272,13 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 		return err
 	}
 
-	if posterView != nil {
-		posterView.SourceEventId = event.ID.String()
+	if clientView != nil {
+		clientView.SourceEventId = event.ID.String()
 	}
-	if workerView != nil {
-		workerView.SourceEventId = event.ID.String()
+	if proView != nil {
+		proView.SourceEventId = event.ID.String()
 	}
-	if err := s.enqueueWorkflowChatEventTx(ctx, tx, event, intent.ActorID, posterView, workerView, intent.EventType, intent.Milestone); err != nil {
+	if err := s.enqueueWorkflowChatEventTx(ctx, tx, event, intent.ActorID, clientView, proView, intent.EventType, intent.Milestone); err != nil {
 		return err
 	}
 	if intent.GigEvent != nil {
@@ -344,21 +344,21 @@ func (s *GigService) enqueueWorkflowChatEventTx(
 	tx *sqlx.Tx,
 	event *models.GigWorkflowEvent,
 	actorID uuid.UUID,
-	posterView *chatv1.ConversationWorkflowView,
-	workerView *chatv1.ConversationWorkflowView,
+	clientView *chatv1.ConversationWorkflowView,
+	proView *chatv1.ConversationWorkflowView,
 	milestoneEventType string,
 	milestoneCard *gigv1.WorkflowCard,
 ) error {
 	if event == nil {
 		return nil
 	}
-	posterViewJSON, err := marshalWorkflowViewJSON(posterView)
+	clientViewJSON, err := marshalWorkflowViewJSON(clientView)
 	if err != nil {
-		return fmt.Errorf("marshal poster workflow view: %w", err)
+		return fmt.Errorf("marshal client workflow view: %w", err)
 	}
-	workerViewJSON, err := marshalWorkflowViewJSON(workerView)
+	proViewJSON, err := marshalWorkflowViewJSON(proView)
 	if err != nil {
-		return fmt.Errorf("marshal worker workflow view: %w", err)
+		return fmt.Errorf("marshal pro workflow view: %w", err)
 	}
 	milestoneJSON, err := marshalWorkflowCardJSON(milestoneCard)
 	if err != nil {
@@ -367,8 +367,8 @@ func (s *GigService) enqueueWorkflowChatEventTx(
 	encoded, err := json.Marshal(chatWorkflowEventOutboxPayload{
 		EventID:            event.ID.String(),
 		ActorID:            actorID.String(),
-		PosterViewJSON:     posterViewJSON,
-		WorkerViewJSON:     workerViewJSON,
+		ClientViewJSON:     clientViewJSON,
+		ProViewJSON:        proViewJSON,
 		MilestoneJSON:      milestoneJSON,
 		MilestoneEventType: strings.TrimSpace(milestoneEventType),
 	})
@@ -440,30 +440,30 @@ func (s *GigService) rebuildWorkflowChatOutboxFromEventTx(
 			return fmt.Errorf("parse workflow actor_id: %w", err)
 		}
 	}
-	var posterView *chatv1.ConversationWorkflowView
-	if len(snapshot.PosterViewJSON) > 0 {
-		posterView = &chatv1.ConversationWorkflowView{}
-		if err := protojson.Unmarshal(snapshot.PosterViewJSON, posterView); err != nil {
-			return fmt.Errorf("decode poster workflow view: %w", err)
+	var clientView *chatv1.ConversationWorkflowView
+	if len(snapshot.ClientViewJSON) > 0 {
+		clientView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(snapshot.ClientViewJSON, clientView); err != nil {
+			return fmt.Errorf("decode client workflow view: %w", err)
 		}
-		posterView.SourceEventId = event.ID.String()
+		clientView.SourceEventId = event.ID.String()
 	}
-	var workerView *chatv1.ConversationWorkflowView
-	if len(snapshot.WorkerViewJSON) > 0 {
-		workerView = &chatv1.ConversationWorkflowView{}
-		if err := protojson.Unmarshal(snapshot.WorkerViewJSON, workerView); err != nil {
-			return fmt.Errorf("decode worker workflow view: %w", err)
+	var proView *chatv1.ConversationWorkflowView
+	if len(snapshot.ProViewJSON) > 0 {
+		proView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(snapshot.ProViewJSON, proView); err != nil {
+			return fmt.Errorf("decode pro workflow view: %w", err)
 		}
-		workerView.SourceEventId = event.ID.String()
+		proView.SourceEventId = event.ID.String()
 	}
-	if posterView == nil || workerView == nil {
+	if clientView == nil || proView == nil {
 		return fmt.Errorf(
-			"workflow event snapshot missing viewer-scoped workflow view workflow=%s event=%s version=%d has_poster=%t has_worker=%t",
+			"workflow event snapshot missing viewer-scoped workflow view workflow=%s event=%s version=%d has_client=%t has_pro=%t",
 			nullUUIDString(event.WorkflowInstanceID),
 			event.ID,
 			event.WorkflowVersion,
-			posterView != nil,
-			workerView != nil,
+			clientView != nil,
+			proView != nil,
 		)
 	}
 	var milestoneCard *gigv1.WorkflowCard
@@ -473,7 +473,7 @@ func (s *GigService) rebuildWorkflowChatOutboxFromEventTx(
 			return fmt.Errorf("decode milestone card: %w", err)
 		}
 	}
-	if err := s.enqueueWorkflowChatEventTx(ctx, tx, event, actorID, posterView, workerView, snapshot.MilestoneEventType, milestoneCard); err != nil {
+	if err := s.enqueueWorkflowChatEventTx(ctx, tx, event, actorID, clientView, proView, snapshot.MilestoneEventType, milestoneCard); err != nil {
 		return err
 	}
 	return nil
@@ -499,7 +499,7 @@ func (s *GigService) rebuildWorkflowChatOutboxForRepairTx(
 		}
 	}
 
-	posterView, workerView, err := s.repairWorkflowViewsFromEvent(ctx, event, snapshot)
+	clientView, proView, err := s.repairWorkflowViewsFromEvent(ctx, event, snapshot)
 	if err != nil {
 		return err
 	}
@@ -516,8 +516,8 @@ func (s *GigService) rebuildWorkflowChatOutboxForRepairTx(
 		tx,
 		event,
 		actorID,
-		posterView,
-		workerView,
+		clientView,
+		proView,
 		snapshot.MilestoneEventType,
 		milestoneCard,
 	); err != nil {
@@ -538,24 +538,24 @@ func (s *GigService) repairWorkflowViewsFromEvent(
 		return nil, nil, fmt.Errorf("workflow event snapshot is required")
 	}
 
-	var posterView *chatv1.ConversationWorkflowView
-	if len(snapshot.PosterViewJSON) > 0 {
-		posterView = &chatv1.ConversationWorkflowView{}
-		if err := protojson.Unmarshal(snapshot.PosterViewJSON, posterView); err != nil {
-			return nil, nil, fmt.Errorf("decode poster workflow view: %w", err)
+	var clientView *chatv1.ConversationWorkflowView
+	if len(snapshot.ClientViewJSON) > 0 {
+		clientView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(snapshot.ClientViewJSON, clientView); err != nil {
+			return nil, nil, fmt.Errorf("decode client workflow view: %w", err)
 		}
-		posterView.SourceEventId = event.ID.String()
+		clientView.SourceEventId = event.ID.String()
 	}
-	var workerView *chatv1.ConversationWorkflowView
-	if len(snapshot.WorkerViewJSON) > 0 {
-		workerView = &chatv1.ConversationWorkflowView{}
-		if err := protojson.Unmarshal(snapshot.WorkerViewJSON, workerView); err != nil {
-			return nil, nil, fmt.Errorf("decode worker workflow view: %w", err)
+	var proView *chatv1.ConversationWorkflowView
+	if len(snapshot.ProViewJSON) > 0 {
+		proView = &chatv1.ConversationWorkflowView{}
+		if err := protojson.Unmarshal(snapshot.ProViewJSON, proView); err != nil {
+			return nil, nil, fmt.Errorf("decode pro workflow view: %w", err)
 		}
-		workerView.SourceEventId = event.ID.String()
+		proView.SourceEventId = event.ID.String()
 	}
-	if posterView != nil && workerView != nil {
-		return posterView, workerView, nil
+	if clientView != nil && proView != nil {
+		return clientView, proView, nil
 	}
 
 	workflow, gig, quote, _, err := s.loadWorkflowContext(ctx, event.WorkflowInstanceID.UUID)
@@ -569,8 +569,8 @@ func (s *GigService) repairWorkflowViewsFromEvent(
 		workflow,
 		gig,
 		quote,
-		posterView,
-		workerView,
+		clientView,
+		proView,
 	)
 }
 
@@ -581,8 +581,8 @@ func (s *GigService) repairWorkflowViewsFromSnapshotOrCurrent(
 	workflow *models.GigWorkflowInstance,
 	gig *models.Gig,
 	quote *models.Quote,
-	posterView *chatv1.ConversationWorkflowView,
-	workerView *chatv1.ConversationWorkflowView,
+	clientView *chatv1.ConversationWorkflowView,
+	proView *chatv1.ConversationWorkflowView,
 ) (*chatv1.ConversationWorkflowView, *chatv1.ConversationWorkflowView, error) {
 	if event == nil || !event.WorkflowInstanceID.Valid {
 		return nil, nil, fmt.Errorf("workflow event is required")
@@ -590,38 +590,38 @@ func (s *GigService) repairWorkflowViewsFromSnapshotOrCurrent(
 	if snapshot == nil {
 		return nil, nil, fmt.Errorf("workflow event snapshot is required")
 	}
-	if posterView != nil && workerView != nil {
-		return posterView, workerView, nil
+	if clientView != nil && proView != nil {
+		return clientView, proView, nil
 	}
 	if workflow == nil || gig == nil || quote == nil {
 		return nil, nil, fmt.Errorf("canonical workflow context is required when a viewer-scoped view is missing")
 	}
-	posterCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.PosterID, "")
-	workerCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.WorkerID, "")
-	posterView = s.buildConversationWorkflowViewForViewerWithCard(
+	clientCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.ClientID, "")
+	proCard := s.buildWorkflowCardForViewerWithThumbnail(ctx, workflow, gig, quote, workflow.ProID, "")
+	clientView = s.buildConversationWorkflowViewForViewerWithCard(
 		workflow,
 		gig,
 		quote,
-		workflow.PosterID,
+		workflow.ClientID,
 		event.ID.String(),
-		posterCard,
+		clientCard,
 	)
-	workerView = s.buildConversationWorkflowViewForViewerWithCard(
+	proView = s.buildConversationWorkflowViewForViewerWithCard(
 		workflow,
 		gig,
 		quote,
-		workflow.WorkerID,
+		workflow.ProID,
 		event.ID.String(),
-		workerCard,
+		proCard,
 	)
-	if posterView == nil || workerView == nil {
+	if clientView == nil || proView == nil {
 		return nil, nil, fmt.Errorf(
-			"canonical workflow repair missing viewer-scoped workflow view workflow=%s event=%s version=%d has_poster=%t has_worker=%t",
+			"canonical workflow repair missing viewer-scoped workflow view workflow=%s event=%s version=%d has_client=%t has_pro=%t",
 			nullUUIDString(event.WorkflowInstanceID),
 			event.ID,
 			event.WorkflowVersion,
-			posterView != nil,
-			workerView != nil,
+			clientView != nil,
+			proView != nil,
 		)
 	}
 	log.Printf(
@@ -630,7 +630,7 @@ func (s *GigService) repairWorkflowViewsFromSnapshotOrCurrent(
 		event.ID,
 		event.WorkflowVersion,
 	)
-	return posterView, workerView, nil
+	return clientView, proView, nil
 }
 
 func (s *GigService) rebuildGigLifecycleOutboxFromEventTx(ctx context.Context, tx *sqlx.Tx, event *models.GigWorkflowEvent) error {

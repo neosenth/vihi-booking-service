@@ -19,8 +19,8 @@ func workflowStateToProto(state string) gigv1.GigWorkflowState {
 	switch state {
 	case models.WorkflowStateAwaitingHire:
 		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_AWAITING_HIRE
-	case models.WorkflowStateAwaitingWorkerStart:
-		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_AWAITING_WORKER_START
+	case models.WorkflowStateAwaitingProStart:
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_AWAITING_PRO_START
 	case models.WorkflowStateAwaitingStartApproval:
 		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_AWAITING_START_APPROVAL
 	case models.WorkflowStateInProgress:
@@ -29,14 +29,14 @@ func workflowStateToProto(state string) gigv1.GigWorkflowState {
 		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_COMPLETION_REQUESTED
 	case models.WorkflowStateCompleted:
 		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_COMPLETED
-	case models.WorkflowStateCancelledByPoster:
-		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLED_BY_POSTER
-	case models.WorkflowStateCancelledByWorker:
-		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLED_BY_WORKER
-	case models.WorkflowStateCancellationRequestedPoster:
-		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLATION_REQUESTED_BY_POSTER
-	case models.WorkflowStateCancellationRequestedWorker:
-		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLATION_REQUESTED_BY_WORKER
+	case models.WorkflowStateCancelledByClient:
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLED_BY_CLIENT
+	case models.WorkflowStateCancelledByPro:
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLED_BY_PRO
+	case models.WorkflowStateCancellationRequestedClient:
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLATION_REQUESTED_BY_CLIENT
+	case models.WorkflowStateCancellationRequestedPro:
+		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_CANCELLATION_REQUESTED_BY_PRO
 	case models.WorkflowStateSuperseded:
 		return gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_SUPERSEDED
 	default:
@@ -49,10 +49,10 @@ func workflowViewerRole(workflow *models.GigWorkflowInstance, viewerID uuid.UUID
 		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_UNSPECIFIED
 	}
 	switch viewerID {
-	case workflow.PosterID:
-		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER
-	case workflow.WorkerID:
-		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER
+	case workflow.ClientID:
+		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT
+	case workflow.ProID:
+		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_PRO
 	default:
 		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_UNSPECIFIED
 	}
@@ -76,8 +76,8 @@ func workflowStateLabel(state string) string {
 	switch state {
 	case models.WorkflowStateAwaitingHire:
 		return "Awaiting hire"
-	case models.WorkflowStateAwaitingWorkerStart:
-		return "Awaiting worker start"
+	case models.WorkflowStateAwaitingProStart:
+		return "Awaiting pro start"
 	case models.WorkflowStateAwaitingStartApproval:
 		return "Awaiting start approval"
 	case models.WorkflowStateInProgress:
@@ -86,18 +86,18 @@ func workflowStateLabel(state string) string {
 		return "Completion requested"
 	case models.WorkflowStateCompleted:
 		return "Completed"
-	case models.WorkflowStateCancelledByPoster:
-		return "Cancelled by poster"
-	case models.WorkflowStateCancelledByWorker:
-		return "Cancelled by worker"
-	case models.WorkflowStateCancellationRequestedPoster:
-		return "Poster requested cancellation"
-	case models.WorkflowStateCancellationRequestedWorker:
-		return "Worker requested cancellation"
+	case models.WorkflowStateCancelledByClient:
+		return "Cancelled by client"
+	case models.WorkflowStateCancelledByPro:
+		return "Cancelled by pro"
+	case models.WorkflowStateCancellationRequestedClient:
+		return "Client requested cancellation"
+	case models.WorkflowStateCancellationRequestedPro:
+		return "Pro requested cancellation"
 	case models.WorkflowStateSuperseded:
 		return "Position closed"
 	default:
-		return "Workflow update"
+		return "Gig update"
 	}
 }
 
@@ -110,10 +110,10 @@ func workflowReviewPendingForViewer(workflow *models.GigWorkflowInstance, viewer
 		return false
 	}
 	switch viewerID {
-	case workflow.PosterID:
-		return !workflow.PosterReviewSubmittedAt.Valid
-	case workflow.WorkerID:
-		return !workflow.WorkerReviewSubmittedAt.Valid
+	case workflow.ClientID:
+		return !workflow.ClientReviewSubmittedAt.Valid
+	case workflow.ProID:
+		return !workflow.ProReviewSubmittedAt.Valid
 	default:
 		return false
 	}
@@ -126,37 +126,37 @@ func (s *GigService) workflowActionsForViewer(
 	role := workflowViewerRole(workflow, viewerID)
 	switch workflow.State {
 	case models.WorkflowStateAwaitingHire:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
 			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_HIRE, "Hire", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				[]*gigv1.WorkflowAction{
 					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REJECT, "Reject", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Reject quote?", "This closes this accepted quote path."),
 				},
 				true
 		}
-	case models.WorkflowStateAwaitingWorkerStart:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
+	case models.WorkflowStateAwaitingProStart:
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_PRO {
 			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_START, "Request Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				nil,
 				true
 		}
 	case models.WorkflowStateAwaitingStartApproval:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
 			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_APPROVE_START, "Approve Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				nil,
 				true
 		}
 	case models.WorkflowStateInProgress:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_PRO {
 			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION, "Request Completion", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				nil,
 				true
 		}
-		case models.WorkflowStateCompletionRequested:
-			if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-				return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ACCEPT_COMPLETION, "Accept Completion", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
-					nil,
-					true
-			}
+	case models.WorkflowStateCompletionRequested:
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ACCEPT_COMPLETION, "Accept Completion", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+				nil,
+				true
+		}
 	case models.WorkflowStateCompleted:
 		if workflowReviewPendingForViewer(workflow, viewerID) {
 			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_AND_REVIEW, "Rate and Review", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""), nil, true
@@ -195,34 +195,34 @@ func (s *GigService) buildWorkflowCardForViewerWithThumbnail(
 	body := workflowStateLabel(workflow.State)
 	switch workflow.State {
 	case models.WorkflowStateAwaitingHire:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
 			body = "You accepted this quote. Choose whether to hire or reject this path."
 		} else {
-			body = "Your quote was accepted. The poster still needs to hire you."
+			body = "Your quote was accepted. The client still needs to hire you."
 		}
-	case models.WorkflowStateAwaitingWorkerStart:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
+	case models.WorkflowStateAwaitingProStart:
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_PRO {
 			body = "You were hired. Request start when you are ready to begin."
 		} else {
-			body = "Waiting for the worker to request the gig start."
+			body = "Waiting for the pro to request the gig start."
 		}
 	case models.WorkflowStateAwaitingStartApproval:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-			body = "The worker requested to start. Approve to mark the gig in progress."
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
+			body = "The pro requested to start. Approve to mark the gig in progress."
 		} else {
-			body = "Start requested. Waiting for the poster to approve the gig start."
+			body = "Start requested. Waiting for the client to approve the gig start."
 		}
 	case models.WorkflowStateInProgress:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_WORKER {
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_PRO {
 			body = "Work is in progress. Request completion when you are done."
 		} else {
-			body = "The worker marked this gig as started."
+			body = "The pro marked this gig as started."
 		}
 	case models.WorkflowStateCompletionRequested:
-		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_POSTER {
-			body = "The worker requested completion. Accept it once the work is done to your satisfaction."
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
+			body = "The pro requested completion. Accept it once the work is done to your satisfaction."
 		} else {
-			body = "Completion was requested. Waiting for the poster to accept it."
+			body = "Completion was requested. Waiting for the client to accept it."
 		}
 	case models.WorkflowStateCompleted:
 		if workflowReviewPendingForViewer(workflow, viewerID) {
@@ -232,9 +232,9 @@ func (s *GigService) buildWorkflowCardForViewerWithThumbnail(
 		}
 	case models.WorkflowStateSuperseded:
 		body = "Another accepted quote path was chosen for this gig."
-	case models.WorkflowStateCancelledByPoster, models.WorkflowStateCancelledByWorker:
-		body = "This workflow was cancelled."
-	case models.WorkflowStateCancellationRequestedPoster, models.WorkflowStateCancellationRequestedWorker:
+	case models.WorkflowStateCancelledByClient, models.WorkflowStateCancelledByPro:
+		body = "This gig was cancelled."
+	case models.WorkflowStateCancellationRequestedClient, models.WorkflowStateCancellationRequestedPro:
 		body = "Cancellation was requested. Waiting for support resolution."
 	}
 
@@ -422,8 +422,8 @@ func (s *GigService) ensureAcceptedWorkflow(ctx context.Context, gig *models.Gig
 		GigID:          gig.ID,
 		QuoteID:        quote.ID,
 		ConversationID: quote.ConversationID.UUID,
-		PosterID:       gig.PosterID,
-		WorkerID:       quote.QuoterID,
+		ClientID:       gig.ClientID,
+		ProID:          quote.QuoterID,
 		State:          models.WorkflowStateAwaitingHire,
 		Version:        1,
 	})
@@ -447,8 +447,8 @@ func (s *GigService) ensureAcceptedWorkflowTx(ctx context.Context, tx *sqlx.Tx, 
 		GigID:          gig.ID,
 		QuoteID:        quote.ID,
 		ConversationID: quote.ConversationID.UUID,
-		PosterID:       gig.PosterID,
-		WorkerID:       quote.QuoterID,
+		ClientID:       gig.ClientID,
+		ProID:          quote.QuoterID,
 		State:          models.WorkflowStateAwaitingHire,
 		Version:        1,
 	})

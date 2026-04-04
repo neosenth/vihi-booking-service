@@ -27,7 +27,7 @@ func (s *GigService) ListWorkflowItemsForConversation(ctx context.Context, userI
 		if workflow == nil {
 			continue
 		}
-		if workflow.PosterID != userID && workflow.WorkerID != userID {
+		if workflow.ClientID != userID && workflow.ProID != userID {
 			continue
 		}
 		filtered = append(filtered, workflow)
@@ -155,7 +155,7 @@ func (s *GigService) GetWorkflowSnapshot(
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	if workflow.PosterID != userID && workflow.WorkerID != userID {
+	if workflow.ClientID != userID && workflow.ProID != userID {
 		return nil, nil, nil, nil, errutil.ErrForbidden
 	}
 	return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote), gig, quote, order, nil
@@ -172,8 +172,8 @@ func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uui
 	next := *workflow
 	now := time.Now().UTC()
 	switch workflow.State {
-	case models.WorkflowStateAwaitingWorkerStart:
-		if workflow.WorkerID != userID {
+	case models.WorkflowStateAwaitingProStart:
+		if workflow.ProID != userID {
 			return nil, nil, nil, errutil.ErrNotHiredWorker
 		}
 		tx, err := s.quoteRepo.BeginTx(ctx)
@@ -195,7 +195,7 @@ func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uui
 			Workflow:  updated,
 			Gig:       gig,
 			Quote:     quote,
-			Milestone: workflowMilestoneCard(updated, gig, quote, "Start requested", "The worker asked to start the gig and is waiting for poster approval."),
+			Milestone: workflowMilestoneCard(updated, gig, quote, "Start requested", "The pro asked to start the gig and is waiting for client approval."),
 		}); err != nil {
 			return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue start request workflow projection")
 		}
@@ -205,7 +205,7 @@ func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uui
 		order, _ = s.orderRepo.GetByGigID(ctx, gig.ID)
 		return s.workflowSnapshotForViewer(ctx, userID, updated, gig, quote), gig, order, nil
 	case models.WorkflowStateAwaitingStartApproval:
-		if workflow.PosterID != userID {
+		if workflow.ClientID != userID {
 			return nil, nil, nil, errutil.ErrNotGigPoster
 		}
 		tx, err := s.quoteRepo.BeginTx(ctx)
@@ -228,7 +228,7 @@ func (s *GigService) StartGig(ctx context.Context, userID, workflowID, gigID uui
 			Workflow:  updated,
 			Gig:       gig,
 			Quote:     quote,
-			Milestone: workflowMilestoneCard(updated, gig, quote, "Gig started", "The poster approved the start request and marked this gig in progress."),
+			Milestone: workflowMilestoneCard(updated, gig, quote, "Gig started", "The client approved the start request and marked this gig in progress."),
 		}); err != nil {
 			return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue start approval workflow projection")
 		}
@@ -246,7 +246,7 @@ func (s *GigService) RequestGigCompletion(ctx context.Context, userID, workflowI
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if workflow.WorkerID != userID {
+	if workflow.ProID != userID {
 		return nil, nil, nil, errutil.ErrNotHiredWorker
 	}
 	if workflow.GigID != gigID {
@@ -278,7 +278,7 @@ func (s *GigService) RequestGigCompletion(ctx context.Context, userID, workflowI
 		Workflow:  updated,
 		Gig:       gig,
 		Quote:     quote,
-		Milestone: workflowMilestoneCard(updated, gig, quote, "Completion requested", "The worker requested completion and is waiting for the poster to accept it."),
+		Milestone: workflowMilestoneCard(updated, gig, quote, "Completion requested", "The pro requested completion and is waiting for the client to accept it."),
 	}); err != nil {
 		return nil, nil, nil, errutil.WrapError(errutil.ErrInternal, "enqueue completion request projection")
 	}
@@ -346,7 +346,7 @@ func (s *GigService) ExecuteWorkflowAction(
 		if err != nil {
 			return nil, nil, nil, nil, false, err
 		}
-		if workflow.PosterID != userID || workflow.State != models.WorkflowStateCompletionRequested {
+		if workflow.ClientID != userID || workflow.State != models.WorkflowStateCompletionRequested {
 			return nil, nil, nil, nil, false, errutil.ErrInvalidWorkflowTransition
 		}
 		gig, err = s.completeGigAndEmitForWorkflowAction(ctx, userID, workflow, gig, quote)

@@ -30,11 +30,11 @@ const (
 	GigUrgencyFlexible = "flexible"
 )
 
-// Gig represents a gig gig posting
+// Gig represents a gig posting.
 type Gig struct {
 	ID        uuid.UUID `db:"id"`
 	ContentID uuid.UUID `db:"content_id"`
-	PosterID  uuid.UUID `db:"poster_id"`
+	ClientID  uuid.UUID `db:"client_id"`
 
 	Title       string         `db:"title"`
 	Description sql.NullString `db:"description"`
@@ -56,11 +56,11 @@ type Gig struct {
 	GigEndBy          sql.NullTime   `db:"gig_end_by"`
 	EstimatedDuration sql.NullString `db:"estimated_duration"`
 
-	Status           string        `db:"status"`
+	Status             string        `db:"status"`
 	TotalQuoteCount    int           `db:"total_quote_count"`
 	AcceptedQuoteCount int           `db:"accepted_quote_count"`
 	HiredQuoteID       uuid.NullUUID `db:"hired_quote_id"`
-	HiredUserID      uuid.NullUUID `db:"hired_user_id"`
+	HiredUserID        uuid.NullUUID `db:"hired_user_id"`
 
 	CreatedAt   time.Time    `db:"created_at"`
 	UpdatedAt   time.Time    `db:"updated_at"`

@@ -18,7 +18,7 @@ func gigToProto(j *models.Gig) *gigv1.Gig {
 	pb := &gigv1.Gig{
 		Id:                 j.ID.String(),
 		ContentId:          j.ContentID.String(),
-		PosterId:           j.PosterID.String(),
+		ClientId:           j.ClientID.String(),
 		Title:              j.Title,
 		Tags:               []string(j.Tags),
 		GigType:            gigTypeToProto(j.GigType),
@@ -368,10 +368,10 @@ func orderStatusToProto(s string) gigv1.OrderStatus {
 		return gigv1.OrderStatus_ORDER_STATUS_ACTIVE
 	case models.OrderStatusCompleted:
 		return gigv1.OrderStatus_ORDER_STATUS_COMPLETED
-	case models.OrderStatusCancelledByPoster:
-		return gigv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_POSTER
-	case models.OrderStatusCancelledByWorker:
-		return gigv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_WORKER
+	case models.OrderStatusCancelledByClient:
+		return gigv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_CLIENT
+	case models.OrderStatusCancelledByPro:
+		return gigv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_PRO
 	default:
 		return gigv1.OrderStatus_ORDER_STATUS_UNSPECIFIED
 	}
@@ -383,10 +383,10 @@ func orderStatusFromProto(s gigv1.OrderStatus) string {
 		return models.OrderStatusActive
 	case gigv1.OrderStatus_ORDER_STATUS_COMPLETED:
 		return models.OrderStatusCompleted
-	case gigv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_POSTER:
-		return models.OrderStatusCancelledByPoster
-	case gigv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_WORKER:
-		return models.OrderStatusCancelledByWorker
+	case gigv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_CLIENT:
+		return models.OrderStatusCancelledByClient
+	case gigv1.OrderStatus_ORDER_STATUS_CANCELLED_BY_PRO:
+		return models.OrderStatusCancelledByPro
 	default:
 		return ""
 	}
@@ -399,8 +399,8 @@ func orderToProto(o *models.GigOrder) *gigv1.GigOrder {
 	pb := &gigv1.GigOrder{
 		Id:             o.ID.String(),
 		GigId:          o.GigID.String(),
-		PosterId:       o.PosterID.String(),
-		WorkerId:       o.WorkerID.String(),
+		ClientId:       o.ClientID.String(),
+		ProId:          o.ProID.String(),
 		HiredQuoteId:   o.HiredQuoteID.String(),
 		EstimatedPrice: o.EstimatedPrice,
 		AcceptedPrice:  o.AcceptedPrice,
@@ -462,8 +462,8 @@ func userRatingSummaryToProto(s *models.UserRatingSummary) *gigv1.UserRatingSumm
 		UserId:                s.UserID.String(),
 		AvgRating:             float32(s.AvgRating),
 		TotalRatings:          int32(s.TotalRatings),
-		CompletedGigsAsWorker: int32(s.CompletedGigsAsWorker),
-		CompletedGigsAsPoster: int32(s.CompletedGigsAsPoster),
+		CompletedGigsAsPro:    int32(s.CompletedGigsAsPro),
+		CompletedGigsAsClient: int32(s.CompletedGigsAsClient),
 		CancellationCount:     int32(s.CancellationCount),
 	}
 }

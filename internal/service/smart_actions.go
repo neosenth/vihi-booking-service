@@ -29,9 +29,9 @@ func (s *GigService) completeGigAndEmit(ctx context.Context, userID uuid.UUID, g
 		return nil, errutil.WrapError(errutil.ErrInternal, "complete order")
 	}
 
-	workerID := ""
+	proID := ""
 	if gig.HiredUserID.Valid {
-		workerID = gig.HiredUserID.UUID.String()
+		proID = gig.HiredUserID.UUID.String()
 	}
 	workflow, wfErr := s.workflowRepo.GetActiveHiredByGigID(ctx, gig.ID)
 	if wfErr != nil {
@@ -67,8 +67,8 @@ func (s *GigService) completeGigAndEmit(ctx context.Context, userID uuid.UUID, g
 			GigID:          gig.ID.String(),
 			QuoteID:        workflow.QuoteID.String(),
 			ConversationID: conversationID.String(),
-			PosterID:       gig.PosterID.String(),
-			WorkerID:       workerID,
+			ClientID:       gig.ClientID.String(),
+			ProID:       proID,
 			GigTitle:       gig.Title,
 		},
 	}); err != nil {
@@ -102,9 +102,9 @@ func (s *GigService) completeGigAndEmitForWorkflowAction(ctx context.Context, us
 		return nil, errutil.WrapError(errutil.ErrInternal, "complete order")
 	}
 
-	workerID := ""
+	proID := ""
 	if gig.HiredUserID.Valid {
-		workerID = gig.HiredUserID.UUID.String()
+		proID = gig.HiredUserID.UUID.String()
 	}
 
 	next := *workflow
@@ -130,8 +130,8 @@ func (s *GigService) completeGigAndEmitForWorkflowAction(ctx context.Context, us
 			GigID:          gig.ID.String(),
 			QuoteID:        gig.HiredQuoteID.UUID.String(),
 			ConversationID: workflow.ConversationID.String(),
-			PosterID:       gig.PosterID.String(),
-			WorkerID:       workerID,
+			ClientID:       gig.ClientID.String(),
+			ProID:       proID,
 			GigTitle:       gig.Title,
 		},
 	}); err != nil {
@@ -162,7 +162,7 @@ func (s *GigService) GetRatingByID(ctx context.Context, userID uuid.UUID, rating
 	if gig == nil {
 		return nil, errutil.ErrNotFound
 	}
-	if userID != rating.RaterID && userID != rating.RatedUserID && userID != gig.PosterID && (!gig.HiredUserID.Valid || userID != gig.HiredUserID.UUID) {
+	if userID != rating.RaterID && userID != rating.RatedUserID && userID != gig.ClientID && (!gig.HiredUserID.Valid || userID != gig.HiredUserID.UUID) {
 		return nil, errutil.ErrForbidden
 	}
 	return rating, nil
