@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
-	natspkg "git.xsenth.com/neosenth/vihi-gig-service/pkg/nats"
 	"git.xsenth.com/neosenth/vihi-gig-service/pkg/errutil"
+	natspkg "git.xsenth.com/neosenth/vihi-gig-service/pkg/nats"
 	"github.com/google/uuid"
 )
 
@@ -68,7 +68,7 @@ func (s *GigService) completeGigAndEmit(ctx context.Context, userID uuid.UUID, g
 			QuoteID:        workflow.QuoteID.String(),
 			ConversationID: conversationID.String(),
 			ClientID:       gig.ClientID.String(),
-			ProID:       proID,
+			ProID:          proID,
 			GigTitle:       gig.Title,
 		},
 	}); err != nil {
@@ -131,7 +131,7 @@ func (s *GigService) completeGigAndEmitForWorkflowAction(ctx context.Context, us
 			QuoteID:        gig.HiredQuoteID.UUID.String(),
 			ConversationID: workflow.ConversationID.String(),
 			ClientID:       gig.ClientID.String(),
-			ProID:       proID,
+			ProID:          proID,
 			GigTitle:       gig.Title,
 		},
 	}); err != nil {
@@ -165,5 +165,6 @@ func (s *GigService) GetRatingByID(ctx context.Context, userID uuid.UUID, rating
 	if userID != rating.RaterID && userID != rating.RatedUserID && userID != gig.ClientID && (!gig.HiredUserID.Valid || userID != gig.HiredUserID.UUID) {
 		return nil, errutil.ErrForbidden
 	}
+	s.attachRaterSummaries(ctx, []*models.Rating{rating})
 	return rating, nil
 }

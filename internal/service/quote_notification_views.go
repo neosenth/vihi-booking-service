@@ -664,9 +664,17 @@ func ratingSummaryToProto(summary *models.UserRatingSummary) *gigv1.UserRatingSu
 		UserId:                summary.UserID.String(),
 		AvgRating:             float32(summary.AvgRating),
 		TotalRatings:          int32(summary.TotalRatings),
-		CompletedGigsAsPro: int32(summary.CompletedGigsAsPro),
+		CompletedGigsAsPro:    int32(summary.CompletedGigsAsPro),
 		CompletedGigsAsClient: int32(summary.CompletedGigsAsClient),
 		CancellationCount:     int32(summary.CancellationCount),
+		TotalReviews:          int32(summary.TotalReviews),
+		Distribution: &gigv1.RatingDistribution{
+			FiveStar:  int32(summary.FiveStarCount),
+			FourStar:  int32(summary.FourStarCount),
+			ThreeStar: int32(summary.ThreeStarCount),
+			TwoStar:   int32(summary.TwoStarCount),
+			OneStar:   int32(summary.OneStarCount),
+		},
 	}
 }
 

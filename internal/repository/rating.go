@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
@@ -110,6 +111,8 @@ func (r *RatingRepository) GetByRatedUserIDPaginated(
 	ratedUserID uuid.UUID,
 	page int,
 	pageSize int,
+	reviewsOnly bool,
+	sortOrder string,
 ) ([]*models.Rating, int64, error) {
 	if page < 1 {
 		page = 1
@@ -122,16 +125,34 @@ func (r *RatingRepository) GetByRatedUserIDPaginated(
 	}
 	offset := (page - 1) * pageSize
 
+	reviewFilter := ""
+	if reviewsOnly {
+		reviewFilter = `
+			AND (
+				NULLIF(BTRIM(COALESCE(review_text, '')), '') IS NOT NULL
+				OR COALESCE(array_length(photo_urls, 1), 0) > 0
+				OR COALESCE(array_length(video_urls, 1), 0) > 0
+			)`
+	}
+	orderBy := "DESC"
+	if strings.EqualFold(strings.TrimSpace(sortOrder), models.RatingSortOrderOldest) {
+		orderBy = "ASC"
+	}
+
 	var total int64
-	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1`, ratedUserID); err != nil {
+	countQuery := `
+		SELECT COUNT(*)
+		FROM ratings
+		WHERE rated_user_id = $1` + reviewFilter
+	if err := r.db.GetContext(ctx, &total, countQuery, ratedUserID); err != nil {
 		return nil, 0, fmt.Errorf("count ratings by rated user: %w", err)
 	}
 
 	query := `
 		SELECT id, gig_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
 		FROM ratings
-		WHERE rated_user_id = $1
-		ORDER BY created_at DESC
+		WHERE rated_user_id = $1` + reviewFilter + `
+		ORDER BY created_at ` + orderBy + `
 		LIMIT $2 OFFSET $3`
 
 	var ratings []*models.Rating
@@ -159,7 +180,22 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1) AS total_ratings,
 			(SELECT COUNT(*) FROM gigs WHERE hired_user_id = $1 AND status = 'completed') AS completed_gigs_as_pro,
 			(SELECT COUNT(*) FROM gigs WHERE client_id = $1 AND status = 'completed') AS completed_gigs_as_client,
-			(SELECT COUNT(*) FROM cancellation_records WHERE user_id = $1) AS cancellation_count`
+			(SELECT COUNT(*) FROM cancellation_records WHERE user_id = $1) AS cancellation_count,
+			(
+				SELECT COUNT(*)
+				FROM ratings
+				WHERE rated_user_id = $1
+				  AND (
+					NULLIF(BTRIM(COALESCE(review_text, '')), '') IS NOT NULL
+					OR COALESCE(array_length(photo_urls, 1), 0) > 0
+					OR COALESCE(array_length(video_urls, 1), 0) > 0
+				  )
+			) AS total_reviews,
+			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1 AND score = 5) AS five_star_count,
+			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1 AND score = 4) AS four_star_count,
+			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1 AND score = 3) AS three_star_count,
+			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1 AND score = 2) AS two_star_count,
+			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1 AND score = 1) AS one_star_count`
 
 	summary := &models.UserRatingSummary{}
 	if err := r.db.GetContext(ctx, summary, query, userID); err != nil {

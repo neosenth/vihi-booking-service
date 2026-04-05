@@ -443,6 +443,14 @@ func ratingToProto(r *models.Rating) *gigv1.Rating {
 	if r.ReviewText.Valid {
 		pb.ReviewText = r.ReviewText.String
 	}
+	if r.Rater != nil {
+		pb.Rater = &gigv1.UserSummary{
+			UserId:      r.Rater.UserID.String(),
+			Username:    r.Rater.Username,
+			DisplayName: r.Rater.DisplayName,
+			AvatarUrl:   r.Rater.AvatarURL,
+		}
+	}
 	return pb
 }
 
@@ -465,5 +473,13 @@ func userRatingSummaryToProto(s *models.UserRatingSummary) *gigv1.UserRatingSumm
 		CompletedGigsAsPro:    int32(s.CompletedGigsAsPro),
 		CompletedGigsAsClient: int32(s.CompletedGigsAsClient),
 		CancellationCount:     int32(s.CancellationCount),
+		TotalReviews:          int32(s.TotalReviews),
+		Distribution: &gigv1.RatingDistribution{
+			FiveStar:  int32(s.FiveStarCount),
+			FourStar:  int32(s.FourStarCount),
+			ThreeStar: int32(s.ThreeStarCount),
+			TwoStar:   int32(s.TwoStarCount),
+			OneStar:   int32(s.OneStarCount),
+		},
 	}
 }

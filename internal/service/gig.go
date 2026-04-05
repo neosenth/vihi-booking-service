@@ -1540,6 +1540,7 @@ func (s *GigService) SubmitRating(
 		"[Rating] user=%s role=%s rated_user=%s gig=%s score=%d photos=%d videos=%d elapsed_ms=%d",
 		userID, raterRole, ratedUserID, gigID, score, len(photoURLs), len(videoURLs), time.Since(start).Milliseconds(),
 	)
+	s.attachRaterSummaries(ctx, []*models.Rating{created})
 	return created, nil
 }
 
@@ -1563,6 +1564,7 @@ func (s *GigService) GetGigRatingsPaginated(
 	if err != nil {
 		return nil, 0, errutil.WrapError(errutil.ErrInternal, "get gig ratings")
 	}
+	s.attachRaterSummaries(ctx, ratings)
 	return ratings, total, nil
 }
 
@@ -1572,11 +1574,21 @@ func (s *GigService) GetUserRatings(
 	targetUserID uuid.UUID,
 	page int,
 	pageSize int,
+	reviewsOnly bool,
+	sortOrder string,
 ) ([]*models.Rating, int64, error) {
-	ratings, total, err := s.ratingRepo.GetByRatedUserIDPaginated(ctx, targetUserID, page, pageSize)
+	ratings, total, err := s.ratingRepo.GetByRatedUserIDPaginated(
+		ctx,
+		targetUserID,
+		page,
+		pageSize,
+		reviewsOnly,
+		sortOrder,
+	)
 	if err != nil {
 		return nil, 0, errutil.WrapError(errutil.ErrInternal, "get user ratings")
 	}
+	s.attachRaterSummaries(ctx, ratings)
 	return ratings, total, nil
 }
 
@@ -1587,6 +1599,50 @@ func (s *GigService) GetUserRatingSummary(ctx context.Context, targetUserID uuid
 		return nil, errutil.WrapError(errutil.ErrInternal, "get user rating summary")
 	}
 	return summary, nil
+}
+
+func (s *GigService) attachRaterSummaries(ctx context.Context, ratings []*models.Rating) {
+	if len(ratings) == 0 || s.userClient == nil {
+		return
+	}
+
+	seen := make(map[uuid.UUID]struct{}, len(ratings))
+	userIDs := make([]uuid.UUID, 0, len(ratings))
+	for _, rating := range ratings {
+		if rating == nil || rating.RaterID == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[rating.RaterID]; ok {
+			continue
+		}
+		seen[rating.RaterID] = struct{}{}
+		userIDs = append(userIDs, rating.RaterID)
+	}
+	if len(userIDs) == 0 {
+		return
+	}
+
+	users, err := s.userClient.BatchGetUsers(ctx, userIDs)
+	if err != nil {
+		log.Printf("[Rating] WARNING: batch user lookup for raters failed: %v", err)
+		return
+	}
+
+	for _, rating := range ratings {
+		if rating == nil {
+			continue
+		}
+		summary := users[rating.RaterID]
+		if summary == nil {
+			continue
+		}
+		rating.Rater = &models.RatingUserSummary{
+			UserID:      summary.ID,
+			Username:    strings.TrimSpace(summary.Username),
+			DisplayName: strings.TrimSpace(summary.DisplayName),
+			AvatarURL:   strings.TrimSpace(summary.AvatarURL),
+		}
+	}
 }
 
 // ==================== INTERNAL ====================

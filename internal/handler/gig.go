@@ -11,6 +11,7 @@ import (
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/gig/v1/gigv1connect"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/middleware"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/service"
 	"git.xsenth.com/neosenth/vihi-gig-service/pkg/errutil"
 	"github.com/google/uuid"
@@ -779,7 +780,14 @@ func (h *GigHandler) GetUserRatings(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid user_id"))
 	}
 	page, pageSize := extractPagination(req.Msg.Pagination)
-	ratings, total, err := h.gigService.GetUserRatings(ctx, targetUserID, page, pageSize)
+	ratings, total, err := h.gigService.GetUserRatings(
+		ctx,
+		targetUserID,
+		page,
+		pageSize,
+		req.Msg.ReviewsOnly,
+		ratingSortOrderFromProto(req.Msg.SortOrder),
+	)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
@@ -898,6 +906,15 @@ func createPaginationResponse(page, pageSize int, total int64) *commonv1.Paginat
 		TotalItems:  total,
 		HasNext:     int32(page) < totalPages,
 		HasPrevious: page > 1,
+	}
+}
+
+func ratingSortOrderFromProto(order gigv1.RatingSortOrder) string {
+	switch order {
+	case gigv1.RatingSortOrder_RATING_SORT_ORDER_OLDEST:
+		return models.RatingSortOrderOldest
+	default:
+		return models.RatingSortOrderNewest
 	}
 }
 
