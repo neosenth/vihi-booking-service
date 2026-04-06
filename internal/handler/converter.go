@@ -436,9 +436,10 @@ func ratingToProto(r *models.Rating) *gigv1.Rating {
 		RatedUserId: r.RatedUserID.String(),
 		RaterRole:   r.RaterRole,
 		Score:       int32(r.Score),
-		PhotoUrls:   []string(r.PhotoURLs),
-		VideoUrls:   []string(r.VideoURLs),
+		Media:       reviewMediaToProto(r.Media),
 		CreatedAt:   r.CreatedAt.Unix(),
+		UpdatedAt:   r.UpdatedAt.Unix(),
+		IsEdited:    !r.UpdatedAt.Equal(r.CreatedAt),
 	}
 	if r.ReviewText.Valid {
 		pb.ReviewText = r.ReviewText.String
@@ -449,6 +450,21 @@ func ratingToProto(r *models.Rating) *gigv1.Rating {
 			Username:    r.Rater.Username,
 			DisplayName: r.Rater.DisplayName,
 			AvatarUrl:   r.Rater.AvatarURL,
+		}
+	}
+	if r.Feedback != nil {
+		pb.Feedback = &gigv1.RatingFeedbackSummary{
+			HelpfulCount:    int32(r.Feedback.HelpfulCount),
+			NotHelpfulCount: int32(r.Feedback.NotHelpfulCount),
+			ViewerVote:      ratingFeedbackVoteToProto(r.Feedback.ViewerVote),
+		}
+	}
+	if r.ViewerPermission != nil {
+		pb.ViewerPermissions = &gigv1.RatingViewerPermissions{
+			CanEdit:   r.ViewerPermission.CanEdit,
+			CanDelete: r.ViewerPermission.CanDelete,
+			CanVote:   r.ViewerPermission.CanVote,
+			CanReport: r.ViewerPermission.CanReport,
 		}
 	}
 	return pb
@@ -481,5 +497,51 @@ func userRatingSummaryToProto(s *models.UserRatingSummary) *gigv1.UserRatingSumm
 			TwoStar:   int32(s.TwoStarCount),
 			OneStar:   int32(s.OneStarCount),
 		},
+	}
+}
+
+func reviewMediaToProto(media []*models.ReviewMedia) []*gigv1.ReviewMedia {
+	if len(media) == 0 {
+		return nil
+	}
+	result := make([]*gigv1.ReviewMedia, 0, len(media))
+	for _, item := range media {
+		if item == nil {
+			continue
+		}
+		result = append(result, &gigv1.ReviewMedia{
+			Id:           item.ID.String(),
+			Kind:         reviewMediaKindToProto(item.Kind),
+			SourceUrl:    item.SourceURL,
+			ThumbnailUrl: item.ThumbnailURL,
+			MimeType:     item.MimeType,
+			Width:        int32(item.Width),
+			Height:       int32(item.Height),
+			DurationMs:   item.DurationMs,
+			SortOrder:    int32(item.SortOrder),
+		})
+	}
+	return result
+}
+
+func reviewMediaKindToProto(kind string) gigv1.ReviewMediaKind {
+	switch kind {
+	case models.ReviewMediaKindImage:
+		return gigv1.ReviewMediaKind_REVIEW_MEDIA_KIND_IMAGE
+	case models.ReviewMediaKindVideo:
+		return gigv1.ReviewMediaKind_REVIEW_MEDIA_KIND_VIDEO
+	default:
+		return gigv1.ReviewMediaKind_REVIEW_MEDIA_KIND_UNSPECIFIED
+	}
+}
+
+func ratingFeedbackVoteToProto(vote string) gigv1.RatingFeedbackVote {
+	switch vote {
+	case models.RatingFeedbackVoteHelpful:
+		return gigv1.RatingFeedbackVote_RATING_FEEDBACK_VOTE_HELPFUL
+	case models.RatingFeedbackVoteNotHelpful:
+		return gigv1.RatingFeedbackVote_RATING_FEEDBACK_VOTE_NOT_HELPFUL
+	default:
+		return gigv1.RatingFeedbackVote_RATING_FEEDBACK_VOTE_UNSPECIFIED
 	}
 }

@@ -21,6 +21,10 @@ func (s *GigService) generateMediaToken() (string, error) {
 	return token.SignedString([]byte(secret))
 }
 
+func (s *GigService) GenerateMediaToken() (string, error) {
+	return s.generateMediaToken()
+}
+
 func (s *GigService) getCDNURL(s3Key string, token string) string {
 	domain := strings.TrimSpace(s.cfg.Service.MediaCDNDomain)
 	if domain == "" {

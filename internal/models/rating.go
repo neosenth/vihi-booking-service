@@ -9,19 +9,23 @@ import (
 
 // Rating represents a post-gig rating (client ↔ pro)
 type Rating struct {
-	ID          uuid.UUID `db:"id"`
-	GigID       uuid.UUID `db:"gig_id"`
-	RaterID     uuid.UUID `db:"rater_id"`
-	RatedUserID uuid.UUID `db:"rated_user_id"`
-	RaterRole   string    `db:"rater_role"` // "client" or "pro"
-
-	Score      int            `db:"score"` // 1-5
-	ReviewText sql.NullString `db:"review_text"`
-	PhotoURLs  StringArray    `db:"photo_urls"`
-	VideoURLs  StringArray    `db:"video_urls"`
-
-	CreatedAt time.Time `db:"created_at"`
-	Rater     *RatingUserSummary
+	ID               uuid.UUID      `db:"id"`
+	GigID            uuid.UUID      `db:"gig_id"`
+	RaterID          uuid.UUID      `db:"rater_id"`
+	RatedUserID      uuid.UUID      `db:"rated_user_id"`
+	RaterRole        string         `db:"rater_role"` // "client" or "pro"
+	Score            int            `db:"score"`      // 1-5
+	ReviewText       sql.NullString `db:"review_text"`
+	CreatedAt        time.Time      `db:"created_at"`
+	UpdatedAt        time.Time      `db:"updated_at"`
+	DeletedAt        sql.NullTime   `db:"deleted_at"`
+	DeletedBy        uuid.NullUUID  `db:"deleted_by"`
+	HelpfulCount     int            `db:"helpful_count"`
+	NotHelpfulCount  int            `db:"not_helpful_count"`
+	Media            []*ReviewMedia
+	Rater            *RatingUserSummary
+	Feedback         *RatingFeedbackSummary
+	ViewerPermission *RatingViewerPermissions
 }
 
 // Rater role constants
@@ -34,6 +38,58 @@ const (
 	RatingSortOrderNewest = "newest"
 	RatingSortOrderOldest = "oldest"
 )
+
+const (
+	ReviewMediaKindImage = "image"
+	ReviewMediaKindVideo = "video"
+)
+
+const (
+	RatingFeedbackVoteHelpful    = "helpful"
+	RatingFeedbackVoteNotHelpful = "not_helpful"
+)
+
+type ReviewMedia struct {
+	ID           uuid.UUID `db:"id"`
+	RatingID     uuid.UUID `db:"rating_id"`
+	Kind         string    `db:"kind"`
+	SourceURL    string    `db:"source_url"`
+	ThumbnailURL string    `db:"thumbnail_url"`
+	MimeType     string    `db:"mime_type"`
+	Width        int       `db:"width"`
+	Height       int       `db:"height"`
+	DurationMs   int64     `db:"duration_ms"`
+	SortOrder    int       `db:"sort_order"`
+	CreatedAt    time.Time `db:"created_at"`
+}
+
+type ConfirmedReviewUpload struct {
+	ConfirmedUploadID  uuid.UUID     `db:"confirmed_upload_id"`
+	OwnerUserID        uuid.UUID     `db:"owner_user_id"`
+	MediaKind          string        `db:"media_kind"`
+	SourceURL          string        `db:"source_url"`
+	ThumbnailURL       string        `db:"thumbnail_url"`
+	MimeType           string        `db:"mime_type"`
+	Width              int           `db:"width"`
+	Height             int           `db:"height"`
+	DurationMs         int64         `db:"duration_ms"`
+	CreatedAt          time.Time     `db:"created_at"`
+	ConsumedAt         sql.NullTime  `db:"consumed_at"`
+	ConsumedByRatingID uuid.NullUUID `db:"consumed_by_rating_id"`
+}
+
+type RatingFeedbackSummary struct {
+	HelpfulCount    int
+	NotHelpfulCount int
+	ViewerVote      string
+}
+
+type RatingViewerPermissions struct {
+	CanEdit   bool
+	CanDelete bool
+	CanVote   bool
+	CanReport bool
+}
 
 type RatingUserSummary struct {
 	UserID      uuid.UUID

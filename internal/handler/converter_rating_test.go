@@ -19,9 +19,36 @@ func TestRatingToProtoIncludesRaterSummary(t *testing.T) {
 		RaterRole:   models.RaterRoleClient,
 		Score:       5,
 		ReviewText:  sql.NullString{String: "Excellent work", Valid: true},
-		PhotoURLs:   models.StringArray{"https://cdn.example.com/photo.jpg"},
-		VideoURLs:   models.StringArray{"https://cdn.example.com/video.mp4"},
 		CreatedAt:   time.Unix(1735689600, 0).UTC(),
+		UpdatedAt:   time.Unix(1735776000, 0).UTC(),
+		Media: []*models.ReviewMedia{
+			{
+				ID:           uuid.MustParse("55555555-5555-5555-5555-555555555555"),
+				Kind:         models.ReviewMediaKindImage,
+				SourceURL:    "https://cdn.example.com/photo.jpg",
+				ThumbnailURL: "https://cdn.example.com/photo_thumb.jpg",
+				MimeType:     "image/jpeg",
+				SortOrder:    0,
+			},
+			{
+				ID:           uuid.MustParse("66666666-6666-6666-6666-666666666666"),
+				Kind:         models.ReviewMediaKindVideo,
+				SourceURL:    "https://cdn.example.com/video.mp4",
+				ThumbnailURL: "https://cdn.example.com/video_thumb.jpg",
+				MimeType:     "video/mp4",
+				DurationMs:   1500,
+				SortOrder:    1,
+			},
+		},
+		Feedback: &models.RatingFeedbackSummary{
+			HelpfulCount:    3,
+			NotHelpfulCount: 1,
+			ViewerVote:      models.RatingFeedbackVoteHelpful,
+		},
+		ViewerPermission: &models.RatingViewerPermissions{
+			CanVote:   true,
+			CanReport: true,
+		},
 		Rater: &models.RatingUserSummary{
 			UserID:      uuid.MustParse("33333333-3333-3333-3333-333333333333"),
 			Username:    "saksham",
@@ -42,6 +69,18 @@ func TestRatingToProtoIncludesRaterSummary(t *testing.T) {
 	}
 	if got.GetReviewText() != "Excellent work" {
 		t.Fatalf("expected review text to round-trip, got %q", got.GetReviewText())
+	}
+	if len(got.GetMedia()) != 2 {
+		t.Fatalf("expected 2 media items, got %d", len(got.GetMedia()))
+	}
+	if got.GetFeedback().GetViewerVote() != gigv1.RatingFeedbackVote_RATING_FEEDBACK_VOTE_HELPFUL {
+		t.Fatalf("expected helpful viewer vote, got %v", got.GetFeedback().GetViewerVote())
+	}
+	if !got.GetViewerPermissions().GetCanVote() {
+		t.Fatalf("expected can_vote to be true")
+	}
+	if !got.GetIsEdited() {
+		t.Fatalf("expected rating to be marked edited")
 	}
 }
 

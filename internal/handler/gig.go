@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 
 	"connectrpc.com/connect"
@@ -42,6 +43,15 @@ func NewGigHandler(gigService *service.GigService) *GigHandler {
 }
 
 var _ gigv1connect.GigServiceHandler = (*GigHandler)(nil)
+
+func (h *GigHandler) setMediaTokenCookie(resp interface{ Header() http.Header }) {
+	token, err := h.gigService.GenerateMediaToken()
+	if err != nil || token == "" {
+		return
+	}
+	cookie := fmt.Sprintf("vihi_media_token=%s; Path=/; Max-Age=21600; Secure; HttpOnly; SameSite=None", token)
+	resp.Header().Add("Set-Cookie", cookie)
+}
 
 // ================== GIG CRUD ==================
 
@@ -659,22 +669,29 @@ func (h *GigHandler) InitiateReviewMediaUpload(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid media_kind"))
 	}
 
-	uploadID, uploadURL, headers, expiresAt, err := h.gigService.InitiateReviewMediaUpload(
+	sourceTarget, thumbnailTarget, err := h.gigService.InitiateReviewMediaUpload(
 		ctx,
 		userID,
-		req.Msg.Filename,
-		req.Msg.FileSize,
-		req.Msg.ContentType,
+		serviceReviewUploadSpec(req.Msg.SourceSpec),
+		serviceReviewUploadSpec(req.Msg.ThumbnailSpec),
 		kind,
 	)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 	return connect.NewResponse(&gigv1.InitiateReviewMediaUploadResponse{
-		UploadId:  uploadID,
-		UploadUrl: uploadURL,
-		Headers:   headers,
-		ExpiresAt: expiresAt,
+		SourceUpload: &gigv1.ReviewUploadTarget{
+			UploadId:  sourceTarget.UploadID,
+			UploadUrl: sourceTarget.UploadURL,
+			Headers:   sourceTarget.Headers,
+			ExpiresAt: sourceTarget.ExpiresAt.Unix(),
+		},
+		ThumbnailUpload: &gigv1.ReviewUploadTarget{
+			UploadId:  thumbnailTarget.UploadID,
+			UploadUrl: thumbnailTarget.UploadURL,
+			Headers:   thumbnailTarget.Headers,
+			ExpiresAt: thumbnailTarget.ExpiresAt.Unix(),
+		},
 	}), nil
 }
 
@@ -686,19 +703,38 @@ func (h *GigHandler) ConfirmReviewMediaUpload(
 	if userID == uuid.Nil {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
 	}
-	mediaURL, thumbnailURL, err := h.gigService.ConfirmReviewMediaUpload(
+	kind := reviewMediaKindFromProto(req.Msg.MediaKind)
+	if kind == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid media_kind"))
+	}
+	confirmed, err := h.gigService.ConfirmReviewMediaUpload(
 		ctx,
 		userID,
-		req.Msg.UploadId,
-		req.Msg.Etag,
+		kind,
+		req.Msg.SourceUploadId,
+		req.Msg.SourceEtag,
+		req.Msg.ThumbnailUploadId,
+		req.Msg.ThumbnailEtag,
 	)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&gigv1.ConfirmReviewMediaUploadResponse{
-		MediaUrl:     mediaURL,
-		ThumbnailUrl: thumbnailURL,
-	}), nil
+	resp := connect.NewResponse(&gigv1.ConfirmReviewMediaUploadResponse{
+		ConfirmedUploadId: confirmed.ConfirmedUploadID.String(),
+		Media: &gigv1.ReviewMedia{
+			Id:           confirmed.ConfirmedUploadID.String(),
+			Kind:         req.Msg.MediaKind,
+			SourceUrl:    confirmed.SourceURL,
+			ThumbnailUrl: confirmed.ThumbnailURL,
+			MimeType:     confirmed.MimeType,
+			Width:        int32(confirmed.Width),
+			Height:       int32(confirmed.Height),
+			DurationMs:   confirmed.DurationMs,
+			SortOrder:    0,
+		},
+	})
+	h.setMediaTokenCookie(resp)
+	return resp, nil
 }
 
 func (h *GigHandler) SubmitRating(
@@ -718,14 +754,94 @@ func (h *GigHandler) SubmitRating(
 	rating, err := h.gigService.SubmitRating(
 		ctx, userID, gigID,
 		int(req.Msg.Score), req.Msg.ReviewText,
-		req.Msg.PhotoUrls, req.Msg.VideoUrls,
+		req.Msg.ConfirmedUploadIds,
 	)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&gigv1.SubmitRatingResponse{
+	resp := connect.NewResponse(&gigv1.SubmitRatingResponse{
 		Rating: ratingToProto(rating),
+	})
+	h.setMediaTokenCookie(resp)
+	return resp, nil
+}
+
+func (h *GigHandler) UpdateRating(
+	ctx context.Context,
+	req *connect.Request[gigv1.UpdateRatingRequest],
+) (*connect.Response[gigv1.UpdateRatingResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
+	}
+
+	ratingID, err := uuid.Parse(req.Msg.RatingId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid rating_id"))
+	}
+	rating, err := h.gigService.UpdateRating(
+		ctx,
+		userID,
+		ratingID,
+		int(req.Msg.Score),
+		req.Msg.ReviewText,
+		req.Msg.ConfirmedUploadIds,
+		req.Msg.ConfirmedUploadIds != nil,
+	)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	resp := connect.NewResponse(&gigv1.UpdateRatingResponse{Rating: ratingToProto(rating)})
+	h.setMediaTokenCookie(resp)
+	return resp, nil
+}
+
+func (h *GigHandler) DeleteRating(
+	ctx context.Context,
+	req *connect.Request[gigv1.DeleteRatingRequest],
+) (*connect.Response[gigv1.DeleteRatingResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
+	}
+	ratingID, err := uuid.Parse(req.Msg.RatingId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid rating_id"))
+	}
+	if err := h.gigService.DeleteRating(ctx, userID, ratingID); err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&gigv1.DeleteRatingResponse{Success: true}), nil
+}
+
+func (h *GigHandler) SetRatingFeedback(
+	ctx context.Context,
+	req *connect.Request[gigv1.SetRatingFeedbackRequest],
+) (*connect.Response[gigv1.SetRatingFeedbackResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
+	}
+	ratingID, err := uuid.Parse(req.Msg.RatingId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid rating_id"))
+	}
+	feedback, err := h.gigService.SetRatingFeedback(
+		ctx,
+		userID,
+		ratingID,
+		ratingFeedbackVoteFromProto(req.Msg.Vote),
+	)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&gigv1.SetRatingFeedbackResponse{
+		Feedback: &gigv1.RatingFeedbackSummary{
+			HelpfulCount:    int32(feedback.HelpfulCount),
+			NotHelpfulCount: int32(feedback.NotHelpfulCount),
+			ViewerVote:      ratingFeedbackVoteToProto(feedback.ViewerVote),
+		},
 	}), nil
 }
 
@@ -739,15 +855,18 @@ func (h *GigHandler) GetGigRatings(
 	}
 
 	page, pageSize := extractPagination(req.Msg.Pagination)
-	ratings, total, err := h.gigService.GetGigRatingsPaginated(ctx, gigID, page, pageSize)
+	viewerID, _ := middleware.GetUserID(ctx)
+	ratings, total, err := h.gigService.GetGigRatingsPaginated(ctx, viewerID, gigID, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&gigv1.GetGigRatingsResponse{
+	resp := connect.NewResponse(&gigv1.GetGigRatingsResponse{
 		Ratings:    ratingsToProto(ratings),
 		Pagination: createPaginationResponse(page, pageSize, total),
-	}), nil
+	})
+	h.setMediaTokenCookie(resp)
+	return resp, nil
 }
 
 func (h *GigHandler) GetRatingById(
@@ -766,9 +885,11 @@ func (h *GigHandler) GetRatingById(
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&gigv1.GetRatingByIdResponse{
+	resp := connect.NewResponse(&gigv1.GetRatingByIdResponse{
 		Rating: ratingToProto(rating),
-	}), nil
+	})
+	h.setMediaTokenCookie(resp)
+	return resp, nil
 }
 
 func (h *GigHandler) GetUserRatings(
@@ -780,8 +901,10 @@ func (h *GigHandler) GetUserRatings(
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid user_id"))
 	}
 	page, pageSize := extractPagination(req.Msg.Pagination)
+	viewerID, _ := middleware.GetUserID(ctx)
 	ratings, total, err := h.gigService.GetUserRatings(
 		ctx,
+		viewerID,
 		targetUserID,
 		page,
 		pageSize,
@@ -791,10 +914,12 @@ func (h *GigHandler) GetUserRatings(
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
-	return connect.NewResponse(&gigv1.GetUserRatingsResponse{
+	resp := connect.NewResponse(&gigv1.GetUserRatingsResponse{
 		Ratings:    ratingsToProto(ratings),
 		Pagination: createPaginationResponse(page, pageSize, total),
-	}), nil
+	})
+	h.setMediaTokenCookie(resp)
+	return resp, nil
 }
 
 func (h *GigHandler) GetUserRatingSummary(
@@ -814,6 +939,30 @@ func (h *GigHandler) GetUserRatingSummary(
 	return connect.NewResponse(&gigv1.GetUserRatingSummaryResponse{
 		Summary: userRatingSummaryToProto(summary),
 	}), nil
+}
+
+func (h *GigHandler) GetMyReviewForGig(
+	ctx context.Context,
+	req *connect.Request[gigv1.GetMyReviewForGigRequest],
+) (*connect.Response[gigv1.GetMyReviewForGigResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errutil.ErrUnauthorized)
+	}
+	gigID, err := uuid.Parse(req.Msg.GigId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid gig_id"))
+	}
+	rating, err := h.gigService.GetMyReviewForGig(ctx, userID, gigID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	resp := connect.NewResponse(&gigv1.GetMyReviewForGigResponse{
+		Found:  rating != nil,
+		Rating: ratingToProto(rating),
+	})
+	h.setMediaTokenCookie(resp)
+	return resp, nil
 }
 
 // ================== DISCOVERY ==================
@@ -915,6 +1064,39 @@ func ratingSortOrderFromProto(order gigv1.RatingSortOrder) string {
 		return models.RatingSortOrderOldest
 	default:
 		return models.RatingSortOrderNewest
+	}
+}
+
+func reviewMediaKindFromProto(kind gigv1.ReviewMediaKind) string {
+	switch kind {
+	case gigv1.ReviewMediaKind_REVIEW_MEDIA_KIND_IMAGE:
+		return models.ReviewMediaKindImage
+	case gigv1.ReviewMediaKind_REVIEW_MEDIA_KIND_VIDEO:
+		return models.ReviewMediaKindVideo
+	default:
+		return ""
+	}
+}
+
+func ratingFeedbackVoteFromProto(vote gigv1.RatingFeedbackVote) string {
+	switch vote {
+	case gigv1.RatingFeedbackVote_RATING_FEEDBACK_VOTE_HELPFUL:
+		return models.RatingFeedbackVoteHelpful
+	case gigv1.RatingFeedbackVote_RATING_FEEDBACK_VOTE_NOT_HELPFUL:
+		return models.RatingFeedbackVoteNotHelpful
+	default:
+		return ""
+	}
+}
+
+func serviceReviewUploadSpec(spec *gigv1.ReviewUploadAssetSpec) service.ReviewUploadAssetSpec {
+	if spec == nil {
+		return service.ReviewUploadAssetSpec{}
+	}
+	return service.ReviewUploadAssetSpec{
+		Filename:    spec.Filename,
+		FileSize:    spec.FileSize,
+		ContentType: spec.ContentType,
 	}
 }
 

@@ -88,15 +88,24 @@ func (c *Client) GenerateReviewMediaUploadURL(
 	contentType string,
 	filename string,
 	mediaKind string,
+	assetRole string,
 ) (*PresignedUploadResult, error) {
 	kind := strings.ToLower(strings.TrimSpace(mediaKind))
 	if kind != "image" && kind != "video" {
 		return nil, fmt.Errorf("invalid media kind")
 	}
+	role := strings.ToLower(strings.TrimSpace(assetRole))
+	if role != "source" && role != "thumbnail" {
+		return nil, fmt.Errorf("invalid asset role")
+	}
 	uploadID := uuid.New().String()
 	ext := deriveExtension(filename, contentType)
 	now := time.Now().UTC()
-	s3Key := fmt.Sprintf("review/%ss/%d/%02d/%s%s", kind, now.Year(), now.Month(), uploadID, ext)
+	prefix := fmt.Sprintf("review/%ss", kind)
+	if role == "thumbnail" {
+		prefix = "review/thumbnails"
+	}
+	s3Key := fmt.Sprintf("%s/%d/%02d/%s%s", prefix, now.Year(), now.Month(), uploadID, ext)
 
 	presignReq, err := c.presignClient.PresignPutObject(
 		ctx,

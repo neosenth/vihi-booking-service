@@ -2,57 +2,110 @@ package service
 
 import (
 	"testing"
+	"time"
 
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/config"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 )
 
-func newRatingValidationService() *GigService {
-	return &GigService{
-		cfg: &config.Config{
-			Redis:   config.RedisConfig{KeyPrefix: "gig-service"},
-			Service: config.ServiceConfig{MediaCDNDomain: "media.vihi.neosenth.com"},
-			Gig: config.GigConfig{
-				ReviewMaxPhotos: 3,
-				ReviewMaxVideos: 2,
-			},
+func TestValidateReviewUploadSpec(t *testing.T) {
+	tests := []struct {
+		name        string
+		filename    string
+		fileSize    int64
+		contentType string
+		mediaKind   string
+		assetRole   string
+		wantErr     bool
+	}{
+		{
+			name:        "image source accepted",
+			filename:    "photo.jpg",
+			fileSize:    1024,
+			contentType: "image/jpeg",
+			mediaKind:   models.ReviewMediaKindImage,
+			assetRole:   reviewUploadAssetRoleSource,
+		},
+		{
+			name:        "video source accepted",
+			filename:    "clip.mp4",
+			fileSize:    2048,
+			contentType: "video/mp4",
+			mediaKind:   models.ReviewMediaKindVideo,
+			assetRole:   reviewUploadAssetRoleSource,
+		},
+		{
+			name:        "thumbnail requires image content type",
+			filename:    "thumb.mp4",
+			fileSize:    512,
+			contentType: "video/mp4",
+			mediaKind:   models.ReviewMediaKindVideo,
+			assetRole:   reviewUploadAssetRoleThumbnail,
+			wantErr:     true,
+		},
+		{
+			name:        "video source rejects image content type",
+			filename:    "clip.jpg",
+			fileSize:    1024,
+			contentType: "image/jpeg",
+			mediaKind:   models.ReviewMediaKindVideo,
+			assetRole:   reviewUploadAssetRoleSource,
+			wantErr:     true,
 		},
 	}
-}
 
-func TestNormalizeAndValidateReviewMediaURLs_DeduplicatesAndValidates(t *testing.T) {
-	svc := newRatingValidationService()
-	urls, err := svc.normalizeAndValidateReviewMediaURLs([]string{
-		"https://media.vihi.neosenth.com/review/images/2026/01/a.jpg",
-		"https://media.vihi.neosenth.com/review/images/2026/01/a.jpg",
-		" https://media.vihi.neosenth.com/review/images/2026/01/b.jpg ",
-	}, true)
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
-	if len(urls) != 2 {
-		t.Fatalf("expected 2 unique urls, got %d", len(urls))
-	}
-}
-
-func TestNormalizeAndValidateReviewMediaURLs_RejectsUnknownHost(t *testing.T) {
-	svc := newRatingValidationService()
-	_, err := svc.normalizeAndValidateReviewMediaURLs([]string{
-		"https://evil.example.com/review/images/2026/01/a.jpg",
-	}, true)
-	if err == nil {
-		t.Fatalf("expected error for unknown host")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateReviewUploadSpec(
+				tc.filename,
+				tc.fileSize,
+				tc.contentType,
+				tc.mediaKind,
+				tc.assetRole,
+			)
+			if tc.wantErr && err == nil {
+				t.Fatalf("expected error")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("expected no error, got %v", err)
+			}
+		})
 	}
 }
 
-func TestNormalizeAndValidateReviewMediaURLs_RejectsExcessPhotos(t *testing.T) {
-	svc := newRatingValidationService()
-	_, err := svc.normalizeAndValidateReviewMediaURLs([]string{
-		"https://media.vihi.neosenth.com/review/images/a.jpg",
-		"https://media.vihi.neosenth.com/review/images/b.jpg",
-		"https://media.vihi.neosenth.com/review/images/c.jpg",
-		"https://media.vihi.neosenth.com/review/images/d.jpg",
-	}, true)
-	if err == nil {
-		t.Fatalf("expected error for too many photos")
+func TestNormalizeRatingFeedbackVote(t *testing.T) {
+	tests := []struct {
+		input   string
+		want    string
+		wantErr bool
+	}{
+		{input: "", want: ""},
+		{input: " helpful ", want: models.RatingFeedbackVoteHelpful},
+		{input: "NOT_HELPFUL", want: models.RatingFeedbackVoteNotHelpful},
+		{input: "spam", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		got, err := normalizeRatingFeedbackVote(tc.input)
+		if tc.wantErr {
+			if err == nil {
+				t.Fatalf("expected error for %q", tc.input)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("unexpected error for %q: %v", tc.input, err)
+		}
+		if got != tc.want {
+			t.Fatalf("expected %q, got %q", tc.want, got)
+		}
+	}
+}
+
+func TestCanManageRatingWithinWindow(t *testing.T) {
+	if !canManageRating(time.Now().Add(-6 * 24 * time.Hour)) {
+		t.Fatalf("expected rating inside management window to be editable")
+	}
+	if canManageRating(time.Now().Add(-8 * 24 * time.Hour)) {
+		t.Fatalf("expected rating outside management window to be immutable")
 	}
 }

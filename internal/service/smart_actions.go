@@ -165,6 +165,6 @@ func (s *GigService) GetRatingByID(ctx context.Context, userID uuid.UUID, rating
 	if userID != rating.RaterID && userID != rating.RatedUserID && userID != gig.ClientID && (!gig.HiredUserID.Valid || userID != gig.HiredUserID.UUID) {
 		return nil, errutil.ErrForbidden
 	}
-	s.attachRaterSummaries(ctx, []*models.Rating{rating})
+	s.enrichRatingsForViewer(ctx, userID, []*models.Rating{rating})
 	return rating, nil
 }
