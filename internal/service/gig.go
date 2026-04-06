@@ -1429,9 +1429,6 @@ func (s *GigService) SubmitRating(
 	if err != nil {
 		return nil, err
 	}
-	if err := s.enforceReviewRateLimit(ctx, userID); err != nil {
-		return nil, err
-	}
 
 	gig, err := s.gigRepo.GetByID(ctx, gigID)
 	if err != nil {
@@ -1467,6 +1464,9 @@ func (s *GigService) SubmitRating(
 	}
 	if exists {
 		return nil, errutil.ErrAlreadyRated
+	}
+	if err := s.enforceReviewRateLimit(ctx, userID); err != nil {
+		return nil, err
 	}
 
 	rating := &models.Rating{
@@ -1550,6 +1550,7 @@ func (s *GigService) GetGigRatings(ctx context.Context, gigID uuid.UUID) ([]*mod
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "get gig ratings")
 	}
+	s.attachRaterSummaries(ctx, ratings)
 	return ratings, nil
 }
 
@@ -1898,10 +1899,17 @@ func (s *GigService) normalizeAndValidateReviewMediaURLs(urls []string, isPhoto 
 		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 			return nil, errutil.ErrInvalidInput
 		}
+		if !strings.EqualFold(parsed.Scheme, "https") {
+			return nil, errutil.ErrInvalidInput
+		}
 		host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
-		cfgHost := strings.ToLower(strings.TrimSpace(s.cfg.Service.MediaCDNDomain))
-		cfgHost = strings.TrimPrefix(cfgHost, "https://")
-		cfgHost = strings.TrimPrefix(cfgHost, "http://")
+		cfgHost := strings.TrimSpace(s.cfg.Service.MediaCDNDomain)
+		if cfgParsed, cfgErr := neturl.Parse(cfgHost); cfgErr == nil && cfgParsed.Host != "" {
+			cfgHost = cfgParsed.Hostname()
+		} else if cfgParsed, cfgErr := neturl.Parse("//" + cfgHost); cfgErr == nil && cfgParsed.Host != "" {
+			cfgHost = cfgParsed.Hostname()
+		}
+		cfgHost = strings.ToLower(strings.TrimSpace(cfgHost))
 		if host != cfgHost {
 			return nil, errutil.ErrInvalidInput
 		}

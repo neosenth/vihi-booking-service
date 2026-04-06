@@ -95,7 +95,7 @@ func (r *RatingRepository) GetByGigIDPaginated(
 	query := `
 		SELECT id, gig_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
 		FROM ratings WHERE gig_id = $1
-		ORDER BY created_at DESC
+		ORDER BY created_at DESC, id DESC
 		LIMIT $2 OFFSET $3`
 
 	var ratings []*models.Rating
@@ -135,8 +135,10 @@ func (r *RatingRepository) GetByRatedUserIDPaginated(
 			)`
 	}
 	orderBy := "DESC"
+	secondaryOrderBy := "DESC"
 	if strings.EqualFold(strings.TrimSpace(sortOrder), models.RatingSortOrderOldest) {
 		orderBy = "ASC"
+		secondaryOrderBy = "ASC"
 	}
 
 	var total int64
@@ -152,7 +154,7 @@ func (r *RatingRepository) GetByRatedUserIDPaginated(
 		SELECT id, gig_id, rater_id, rated_user_id, rater_role, score, review_text, photo_urls, video_urls, created_at
 		FROM ratings
 		WHERE rated_user_id = $1` + reviewFilter + `
-		ORDER BY created_at ` + orderBy + `
+		ORDER BY created_at ` + orderBy + `, id ` + secondaryOrderBy + `
 		LIMIT $2 OFFSET $3`
 
 	var ratings []*models.Rating
@@ -174,28 +176,55 @@ func (r *RatingRepository) ExistsByGigAndRater(ctx context.Context, gigID, rater
 // Returns one row even when the user has no ratings (so cancellation_count and completed_gigs counts are correct).
 func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid.UUID) (*models.UserRatingSummary, error) {
 	query := `
+		WITH rating_agg AS (
+			SELECT
+				COALESCE(AVG(score), 0) AS avg_rating,
+				COUNT(*) AS total_ratings,
+				COUNT(*) FILTER (
+					WHERE
+						NULLIF(BTRIM(COALESCE(review_text, '')), '') IS NOT NULL
+						OR COALESCE(array_length(photo_urls, 1), 0) > 0
+						OR COALESCE(array_length(video_urls, 1), 0) > 0
+				) AS total_reviews,
+				COUNT(*) FILTER (WHERE score = 5) AS five_star_count,
+				COUNT(*) FILTER (WHERE score = 4) AS four_star_count,
+				COUNT(*) FILTER (WHERE score = 3) AS three_star_count,
+				COUNT(*) FILTER (WHERE score = 2) AS two_star_count,
+				COUNT(*) FILTER (WHERE score = 1) AS one_star_count
+			FROM ratings
+			WHERE rated_user_id = $1
+		),
+		gig_agg AS (
+			SELECT
+				COUNT(*) FILTER (
+					WHERE hired_user_id = $1 AND status = 'completed'
+				) AS completed_gigs_as_pro,
+				COUNT(*) FILTER (
+					WHERE client_id = $1 AND status = 'completed'
+				) AS completed_gigs_as_client
+			FROM gigs
+		),
+		cancellation_agg AS (
+			SELECT COUNT(*) AS cancellation_count
+			FROM cancellation_records
+			WHERE user_id = $1
+		)
 		SELECT
 			$1::uuid AS user_id,
-			COALESCE((SELECT AVG(score) FROM ratings WHERE rated_user_id = $1), 0) AS avg_rating,
-			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1) AS total_ratings,
-			(SELECT COUNT(*) FROM gigs WHERE hired_user_id = $1 AND status = 'completed') AS completed_gigs_as_pro,
-			(SELECT COUNT(*) FROM gigs WHERE client_id = $1 AND status = 'completed') AS completed_gigs_as_client,
-			(SELECT COUNT(*) FROM cancellation_records WHERE user_id = $1) AS cancellation_count,
-			(
-				SELECT COUNT(*)
-				FROM ratings
-				WHERE rated_user_id = $1
-				  AND (
-					NULLIF(BTRIM(COALESCE(review_text, '')), '') IS NOT NULL
-					OR COALESCE(array_length(photo_urls, 1), 0) > 0
-					OR COALESCE(array_length(video_urls, 1), 0) > 0
-				  )
-			) AS total_reviews,
-			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1 AND score = 5) AS five_star_count,
-			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1 AND score = 4) AS four_star_count,
-			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1 AND score = 3) AS three_star_count,
-			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1 AND score = 2) AS two_star_count,
-			(SELECT COUNT(*) FROM ratings WHERE rated_user_id = $1 AND score = 1) AS one_star_count`
+			COALESCE(r.avg_rating, 0) AS avg_rating,
+			COALESCE(r.total_ratings, 0) AS total_ratings,
+			COALESCE(g.completed_gigs_as_pro, 0) AS completed_gigs_as_pro,
+			COALESCE(g.completed_gigs_as_client, 0) AS completed_gigs_as_client,
+			COALESCE(c.cancellation_count, 0) AS cancellation_count,
+			COALESCE(r.total_reviews, 0) AS total_reviews,
+			COALESCE(r.five_star_count, 0) AS five_star_count,
+			COALESCE(r.four_star_count, 0) AS four_star_count,
+			COALESCE(r.three_star_count, 0) AS three_star_count,
+			COALESCE(r.two_star_count, 0) AS two_star_count,
+			COALESCE(r.one_star_count, 0) AS one_star_count
+		FROM rating_agg r
+		CROSS JOIN gig_agg g
+		CROSS JOIN cancellation_agg c`
 
 	summary := &models.UserRatingSummary{}
 	if err := r.db.GetContext(ctx, summary, query, userID); err != nil {
