@@ -160,6 +160,25 @@ func (h *InternalGigHandler) ListMyPostedGigs(
 	}), nil
 }
 
+func (h *InternalGigHandler) ListCompletedGigsAsPro(
+	ctx context.Context,
+	req *connect.Request[gigv1.ListCompletedGigsAsProRequest],
+) (*connect.Response[gigv1.ListCompletedGigsAsProResponse], error) {
+	userID, err := uuid.Parse(req.Msg.GetUserId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	page, pageSize := extractPagination(req.Msg.GetPagination())
+	gigs, total, err := h.gigService.ListCompletedGigsAsPro(ctx, userID, page, pageSize)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&gigv1.ListCompletedGigsAsProResponse{
+		Gigs:       gigsToProto(gigs),
+		Pagination: createPaginationResponse(page, pageSize, total),
+	}), nil
+}
+
 func (h *InternalGigHandler) ListMyOrders(
 	ctx context.Context,
 	req *connect.Request[gigv1.ListMyOrdersInternalRequest],

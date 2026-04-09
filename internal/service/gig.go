@@ -21,14 +21,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 	"github.com/redis/go-redis/v9"
+	xcurrency "golang.org/x/text/currency"
 )
 
 const (
 	maxGigTitleLength          = 255
 	maxGigDescriptionLength    = 5000
 	maxEstimatedDurationLength = 100
-	maxGigTags                 = 20
-	maxTagLength               = 50
 	maxQuotePitchLength        = 1000
 	maxServiceRadiusKm         = 500.0
 	defaultReviewPageSize      = 20
@@ -119,15 +118,6 @@ func (s *GigService) CreateGig(ctx context.Context, userID uuid.UUID, gig *model
 	gig.ClientID = userID
 	gig.Status = models.GigStatusOpen
 
-	if gig.Currency == "" {
-		gig.Currency = s.cfg.Gig.DefaultCurrency
-	}
-	if gig.GigType == "" {
-		gig.GigType = models.GigTypeOnSite
-	}
-	if gig.Urgency == "" {
-		gig.Urgency = models.GigUrgencyRegular
-	}
 	if !gig.LocationLat.Valid || !gig.LocationLng.Valid {
 		return nil, errutil.ErrInvalidInput
 	}
@@ -313,27 +303,19 @@ func (s *GigService) ListMyPostedGigs(ctx context.Context, userID uuid.UUID, sta
 	return gigs, total, nil
 }
 
-// ExpireDueGigs marks open gigs with deadline < now as expired. Called periodically by the expiry cron.
-// Returns the number of gigs expired. Quote quota is not refunded on expiry.
-func (s *GigService) ExpireDueGigs(ctx context.Context) (int64, error) {
-	n, err := s.gigRepo.ExpireGigsWithDeadlineBefore(ctx, time.Now())
+// ListCompletedGigsAsPro lists gigs completed by the user as the hired pro for another client's gig.
+func (s *GigService) ListCompletedGigsAsPro(ctx context.Context, userID uuid.UUID, page, pageSize int) ([]*models.Gig, int64, error) {
+	gigs, total, err := s.gigRepo.ListCompletedAsPro(ctx, userID, page, pageSize)
 	if err != nil {
-		return 0, err
+		return nil, 0, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("list completed gigs as pro: %v", err))
 	}
-	if n > 0 {
-		log.Printf("[Gig] Expired %d gig(s) (deadline passed)", n)
-	}
-	return n, nil
+	return gigs, total, nil
 }
 
 // ==================== QUOTING ====================
 
 // PlaceQuote places a quote on an open gig (with quota check)
 func (s *GigService) PlaceQuote(ctx context.Context, userID uuid.UUID, quote *models.Quote) (*models.Quote, *models.QuoteQuota, error) {
-	if err := s.validateQuoteForWrite(quote); err != nil {
-		return nil, nil, err
-	}
-
 	// 1. Validate the gig exists and is open
 	gig, err := s.gigRepo.GetByID(ctx, quote.GigID)
 	if err != nil {
@@ -346,6 +328,12 @@ func (s *GigService) PlaceQuote(ctx context.Context, userID uuid.UUID, quote *mo
 		return nil, nil, errutil.ErrGigClosed
 	}
 	if err := s.ensureLinkedContentAvailable(ctx, gig); err != nil {
+		return nil, nil, err
+	}
+	if quote.Currency == "" {
+		quote.Currency = gig.Currency
+	}
+	if err := s.validateQuoteForWrite(quote); err != nil {
 		return nil, nil, err
 	}
 
@@ -406,9 +394,6 @@ func (s *GigService) PlaceQuote(ctx context.Context, userID uuid.UUID, quote *mo
 
 	quote.QuoterID = userID
 	quote.Status = models.QuoteStatusPending
-	if quote.Currency == "" {
-		quote.Currency = s.cfg.Gig.DefaultCurrency
-	}
 
 	created, err := s.quoteRepo.CreateTx(ctx, tx, quote)
 	if err != nil {
@@ -1282,11 +1267,11 @@ func (s *GigService) GetMyQuoteQuota(ctx context.Context, userID uuid.UUID) (*mo
 // ==================== DISCOVERY ====================
 
 // SearchGigs searches for open gigs.
-func (s *GigService) SearchGigs(ctx context.Context, query string, tags []string, gigType, urgency string, estimatedPriceMin, estimatedPriceMax int64, page, pageSize int) ([]*models.Gig, int64, error) {
+func (s *GigService) SearchGigs(ctx context.Context, query, gigType, urgency string, estimatedPriceMin, estimatedPriceMax int64, page, pageSize int) ([]*models.Gig, int64, error) {
 	if estimatedPriceMin > 0 && estimatedPriceMax > 0 && estimatedPriceMin > estimatedPriceMax {
 		return nil, 0, errutil.ErrInvalidInput
 	}
-	return s.gigRepo.SearchGigs(ctx, query, tags, gigType, urgency, estimatedPriceMin, estimatedPriceMax, page, pageSize)
+	return s.gigRepo.SearchGigs(ctx, query, gigType, urgency, estimatedPriceMin, estimatedPriceMax, page, pageSize)
 }
 
 // GetNearbyGigs finds nearby open gigs
@@ -1929,6 +1914,15 @@ func (s *GigService) GetUserRatingSummary(ctx context.Context, targetUserID uuid
 	return summary, nil
 }
 
+// GetUserGigSummary returns aggregated posted/completed gig counts for a user profile.
+func (s *GigService) GetUserGigSummary(ctx context.Context, targetUserID uuid.UUID) (*models.UserGigSummary, error) {
+	summary, err := s.gigRepo.GetUserGigSummary(ctx, targetUserID)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "get user gig summary")
+	}
+	return summary, nil
+}
+
 func (s *GigService) GetMyReviewForGig(ctx context.Context, userID uuid.UUID, gigID uuid.UUID) (*models.Rating, error) {
 	rating, err := s.ratingRepo.GetByGigAndRater(ctx, gigID, userID)
 	if err != nil {
@@ -2486,10 +2480,7 @@ func (s *GigService) validateGigForWrite(gig *models.Gig) error {
 		return errutil.ErrInvalidInput
 	}
 	gig.Currency = strings.ToUpper(strings.TrimSpace(gig.Currency))
-	if gig.Currency == "" {
-		gig.Currency = s.cfg.Gig.DefaultCurrency
-	}
-	if gig.Currency != "INR" {
+	if !isValidISO4217Currency(gig.Currency) {
 		return errutil.ErrInvalidInput
 	}
 	if gig.Description.Valid {
@@ -2504,18 +2495,6 @@ func (s *GigService) validateGigForWrite(gig *models.Gig) error {
 			return errutil.ErrInvalidInput
 		}
 	}
-	if len(gig.Tags) > maxGigTags {
-		return errutil.ErrInvalidInput
-	}
-	normalizedTags := make(models.StringArray, 0, len(gig.Tags))
-	for _, t := range gig.Tags {
-		tag := strings.TrimSpace(t)
-		if tag == "" || len(tag) > maxTagLength {
-			return errutil.ErrInvalidInput
-		}
-		normalizedTags = append(normalizedTags, tag)
-	}
-	gig.Tags = normalizedTags
 	if !gig.EstimatedPrice.Valid || gig.EstimatedPrice.Int64 <= 0 {
 		return errutil.ErrInvalidInput
 	}
@@ -2531,28 +2510,6 @@ func (s *GigService) validateGigForWrite(gig *models.Gig) error {
 	if gig.LocationLng.Valid && !validLongitude(gig.LocationLng.Float64) {
 		return errutil.ErrInvalidInput
 	}
-	if gig.ServiceRadiusKm.Valid && (gig.ServiceRadiusKm.Float64 <= 0 || gig.ServiceRadiusKm.Float64 > maxServiceRadiusKm) {
-		return errutil.ErrInvalidInput
-	}
-	now := time.Now().UTC()
-	if gig.Deadline.Valid {
-		gig.Deadline.Time = gig.Deadline.Time.UTC()
-		if !gig.Deadline.Time.After(now) {
-			return errutil.ErrInvalidInput
-		}
-	}
-	if gig.GigStartBy.Valid {
-		gig.GigStartBy.Time = gig.GigStartBy.Time.UTC()
-	}
-	if gig.GigEndBy.Valid {
-		gig.GigEndBy.Time = gig.GigEndBy.Time.UTC()
-	}
-	if gig.GigStartBy.Valid && gig.GigEndBy.Valid && gig.GigStartBy.Time.After(gig.GigEndBy.Time) {
-		return errutil.ErrInvalidInput
-	}
-	if gig.Deadline.Valid && gig.GigStartBy.Valid && gig.Deadline.Time.After(gig.GigStartBy.Time) {
-		return errutil.ErrInvalidInput
-	}
 	return nil
 }
 
@@ -2561,10 +2518,7 @@ func (s *GigService) validateQuoteForWrite(quote *models.Quote) error {
 		return errutil.ErrInvalidInput
 	}
 	quote.Currency = strings.ToUpper(strings.TrimSpace(quote.Currency))
-	if quote.Currency == "" {
-		quote.Currency = s.cfg.Gig.DefaultCurrency
-	}
-	if quote.Currency != "INR" {
+	if !isValidISO4217Currency(quote.Currency) {
 		return errutil.ErrInvalidInput
 	}
 	if quote.Pitch.Valid {
@@ -2587,7 +2541,7 @@ func (s *GigService) validateQuoteForWrite(quote *models.Quote) error {
 
 func isValidGigType(t string) bool {
 	switch t {
-	case models.GigTypeOnSite, models.GigTypeRemote, models.GigTypeHybrid:
+	case models.GigTypeOnsite, models.GigTypeRemote, models.GigTypeHybrid:
 		return true
 	default:
 		return false
@@ -2609,6 +2563,14 @@ func validLatitude(v float64) bool {
 
 func validLongitude(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= -180 && v <= 180
+}
+
+func isValidISO4217Currency(code string) bool {
+	if len(code) != 3 {
+		return false
+	}
+	_, err := xcurrency.ParseISO(code)
+	return err == nil
 }
 
 func nullableString(value sql.NullString) string {

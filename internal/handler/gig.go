@@ -941,6 +941,25 @@ func (h *GigHandler) GetUserRatingSummary(
 	}), nil
 }
 
+func (h *GigHandler) GetUserGigSummary(
+	ctx context.Context,
+	req *connect.Request[gigv1.GetUserGigSummaryRequest],
+) (*connect.Response[gigv1.GetUserGigSummaryResponse], error) {
+	targetUserID, err := uuid.Parse(req.Msg.UserId)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid user_id"))
+	}
+
+	summary, err := h.gigService.GetUserGigSummary(ctx, targetUserID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	return connect.NewResponse(&gigv1.GetUserGigSummaryResponse{
+		Summary: userGigSummaryToProto(summary),
+	}), nil
+}
+
 func (h *GigHandler) GetMyReviewForGig(
 	ctx context.Context,
 	req *connect.Request[gigv1.GetMyReviewForGigRequest],
@@ -990,7 +1009,7 @@ func (h *GigHandler) SearchGigs(
 		estimatedPriceMax = *req.Msg.EstimatedPriceMax
 	}
 
-	gigs, total, err := h.gigService.SearchGigs(ctx, req.Msg.Query, req.Msg.Tags, gigTypeStr, urgencyStr, estimatedPriceMin, estimatedPriceMax, page, pageSize)
+	gigs, total, err := h.gigService.SearchGigs(ctx, req.Msg.Query, gigTypeStr, urgencyStr, estimatedPriceMin, estimatedPriceMax, page, pageSize)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}

@@ -305,10 +305,6 @@ func (s *GigService) buildWorkflowRibbonItemForViewerWithCard(
 		truncated = truncated[:maxTruncatedDescLen] + "..."
 	}
 	locationName := strings.TrimSpace(gig.LocationName.String)
-	scheduled := int64(0)
-	if gig.GigStartBy.Valid {
-		scheduled = gig.GigStartBy.Time.UnixMilli()
-	}
 	return &gigv1.WorkflowRibbonItem{
 		WorkflowInstanceId:   workflow.ID.String(),
 		GigId:                gig.ID.String(),
@@ -325,7 +321,6 @@ func (s *GigService) buildWorkflowRibbonItemForViewerWithCard(
 		ContentId:            gig.ContentID.String(),
 		Urgency:              protoUrgencyFromStorage(gig.Urgency),
 		LocationName:         locationName,
-		ScheduledTime:        scheduled,
 		Price:                quote.Amount,
 		Currency:             quote.Currency,
 		PrimaryAction:        primary,

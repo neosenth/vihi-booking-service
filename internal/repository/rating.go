@@ -335,7 +335,7 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 		gig_agg AS (
 			SELECT
 				COUNT(*) FILTER (
-					WHERE hired_user_id = $1 AND status = 'completed'
+					WHERE hired_user_id = $1 AND client_id <> $1 AND status = 'completed'
 				) AS completed_gigs_as_pro,
 				COUNT(*) FILTER (
 					WHERE client_id = $1 AND status = 'completed'

@@ -20,7 +20,6 @@ func gigToProto(j *models.Gig) *gigv1.Gig {
 		ContentId:          j.ContentID.String(),
 		ClientId:           j.ClientID.String(),
 		Title:              j.Title,
-		Tags:               []string(j.Tags),
 		GigType:            gigTypeToProto(j.GigType),
 		Urgency:            gigUrgencyToProto(j.Urgency),
 		Currency:           j.Currency,
@@ -47,18 +46,6 @@ func gigToProto(j *models.Gig) *gigv1.Gig {
 	}
 	if j.LocationName.Valid {
 		pb.LocationName = j.LocationName.String
-	}
-	if j.ServiceRadiusKm.Valid {
-		pb.ServiceRadiusKm = j.ServiceRadiusKm.Float64
-	}
-	if j.Deadline.Valid {
-		pb.Deadline = j.Deadline.Time.Unix()
-	}
-	if j.GigStartBy.Valid {
-		pb.GigStartBy = j.GigStartBy.Time.Unix()
-	}
-	if j.GigEndBy.Valid {
-		pb.GigEndBy = j.GigEndBy.Time.Unix()
 	}
 	if j.EstimatedDuration.Valid {
 		pb.EstimatedDuration = j.EstimatedDuration.String
@@ -150,7 +137,6 @@ func createGigRequestToModel(req *gigv1.CreateGigRequest) *models.Gig {
 	j := &models.Gig{
 		ContentID: uuid.MustParse(req.ContentId),
 		Title:     req.Title,
-		Tags:      models.StringArray(req.Tags),
 		GigType:   gigTypeFromProto(req.GigType),
 		Urgency:   gigUrgencyFromProto(req.Urgency),
 	}
@@ -170,18 +156,6 @@ func createGigRequestToModel(req *gigv1.CreateGigRequest) *models.Gig {
 	if req.LocationName != "" {
 		j.LocationName = sql.NullString{String: req.LocationName, Valid: true}
 	}
-	if req.ServiceRadiusKm > 0 {
-		j.ServiceRadiusKm = sql.NullFloat64{Float64: req.ServiceRadiusKm, Valid: true}
-	}
-	if req.Deadline > 0 {
-		j.Deadline = sql.NullTime{Time: time.Unix(req.Deadline, 0), Valid: true}
-	}
-	if req.GigStartBy > 0 {
-		j.GigStartBy = sql.NullTime{Time: time.Unix(req.GigStartBy, 0), Valid: true}
-	}
-	if req.GigEndBy > 0 {
-		j.GigEndBy = sql.NullTime{Time: time.Unix(req.GigEndBy, 0), Valid: true}
-	}
 	if req.EstimatedDuration != "" {
 		j.EstimatedDuration = sql.NullString{String: req.EstimatedDuration, Valid: true}
 	}
@@ -196,9 +170,6 @@ func updateGigRequestToModel(req *gigv1.UpdateGigRequest, existing *models.Gig) 
 	}
 	if req.Description != nil {
 		j.Description = sql.NullString{String: *req.Description, Valid: true}
-	}
-	if len(req.Tags) > 0 {
-		j.Tags = models.StringArray(req.Tags)
 	}
 	if req.GigType != nil {
 		j.GigType = gigTypeFromProto(*req.GigType)
@@ -220,18 +191,6 @@ func updateGigRequestToModel(req *gigv1.UpdateGigRequest, existing *models.Gig) 
 	}
 	if req.LocationName != nil {
 		j.LocationName = sql.NullString{String: *req.LocationName, Valid: true}
-	}
-	if req.ServiceRadiusKm != nil {
-		j.ServiceRadiusKm = sql.NullFloat64{Float64: *req.ServiceRadiusKm, Valid: true}
-	}
-	if req.Deadline != nil {
-		j.Deadline = sql.NullTime{Time: time.Unix(*req.Deadline, 0), Valid: true}
-	}
-	if req.GigStartBy != nil {
-		j.GigStartBy = sql.NullTime{Time: time.Unix(*req.GigStartBy, 0), Valid: true}
-	}
-	if req.GigEndBy != nil {
-		j.GigEndBy = sql.NullTime{Time: time.Unix(*req.GigEndBy, 0), Valid: true}
 	}
 	if req.EstimatedDuration != nil {
 		j.EstimatedDuration = sql.NullString{String: *req.EstimatedDuration, Valid: true}
@@ -295,8 +254,8 @@ func gigStatusFromProto(s gigv1.GigStatus) string {
 
 func gigTypeToProto(s string) gigv1.GigType {
 	switch s {
-	case models.GigTypeOnSite:
-		return gigv1.GigType_GIG_TYPE_ON_SITE
+	case models.GigTypeOnsite:
+		return gigv1.GigType_GIG_TYPE_ONSITE
 	case models.GigTypeRemote:
 		return gigv1.GigType_GIG_TYPE_REMOTE
 	case models.GigTypeHybrid:
@@ -308,14 +267,14 @@ func gigTypeToProto(s string) gigv1.GigType {
 
 func gigTypeFromProto(t gigv1.GigType) string {
 	switch t {
-	case gigv1.GigType_GIG_TYPE_ON_SITE:
-		return models.GigTypeOnSite
+	case gigv1.GigType_GIG_TYPE_ONSITE:
+		return models.GigTypeOnsite
 	case gigv1.GigType_GIG_TYPE_REMOTE:
 		return models.GigTypeRemote
 	case gigv1.GigType_GIG_TYPE_HYBRID:
 		return models.GigTypeHybrid
 	default:
-		return models.GigTypeOnSite
+		return ""
 	}
 }
 
@@ -497,6 +456,18 @@ func userRatingSummaryToProto(s *models.UserRatingSummary) *gigv1.UserRatingSumm
 			TwoStar:   int32(s.TwoStarCount),
 			OneStar:   int32(s.OneStarCount),
 		},
+	}
+}
+
+func userGigSummaryToProto(s *models.UserGigSummary) *gigv1.UserGigSummary {
+	if s == nil {
+		return nil
+	}
+	return &gigv1.UserGigSummary{
+		UserId:                  s.UserID.String(),
+		PostedGigsCount:         int32(s.PostedGigsCount),
+		CompletedGigsAsProCount: int32(s.CompletedGigsAsProCount),
+		GigsCount:               int32(s.GigsCount),
 	}
 }
 

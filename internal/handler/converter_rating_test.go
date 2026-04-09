@@ -122,3 +122,29 @@ func TestUserRatingSummaryToProtoIncludesDistribution(t *testing.T) {
 		t.Fatalf("unexpected distribution: got %+v want %+v", got.GetDistribution(), wantDistribution)
 	}
 }
+
+func TestUserGigSummaryToProtoIncludesCombinedCounts(t *testing.T) {
+	summary := &models.UserGigSummary{
+		UserID:                  uuid.MustParse("99999999-9999-9999-9999-999999999999"),
+		PostedGigsCount:         8,
+		CompletedGigsAsProCount: 5,
+		GigsCount:               13,
+	}
+
+	got := userGigSummaryToProto(summary)
+	if got == nil {
+		t.Fatalf("expected proto summary")
+	}
+	if got.GetUserId() != summary.UserID.String() {
+		t.Fatalf("expected user id %s, got %s", summary.UserID, got.GetUserId())
+	}
+	if got.GetPostedGigsCount() != 8 {
+		t.Fatalf("expected posted gig count 8, got %d", got.GetPostedGigsCount())
+	}
+	if got.GetCompletedGigsAsProCount() != 5 {
+		t.Fatalf("expected completed-as-pro count 5, got %d", got.GetCompletedGigsAsProCount())
+	}
+	if got.GetGigsCount() != 13 {
+		t.Fatalf("expected combined gigs count 13, got %d", got.GetGigsCount())
+	}
+}

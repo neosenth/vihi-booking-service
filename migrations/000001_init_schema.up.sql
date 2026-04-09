@@ -26,23 +26,17 @@ CREATE TABLE IF NOT EXISTS gigs (
 
     title             VARCHAR(255) NOT NULL,
     description       TEXT,
-    tags              TEXT[] DEFAULT '{}',
-    gig_type          VARCHAR(20) NOT NULL DEFAULT 'on_site',
-    urgency           VARCHAR(20) NOT NULL DEFAULT 'normal',
+    gig_type          VARCHAR(20) NOT NULL,
+    urgency           VARCHAR(20) NOT NULL,
 
     estimated_price   BIGINT,
     accepted_price    BIGINT,
-    currency          VARCHAR(10) NOT NULL DEFAULT 'INR',
+    currency          VARCHAR(10) NOT NULL,
 
     location          GEOMETRY(Point, 4326),
     location_lat      DOUBLE PRECISION,
     location_lng      DOUBLE PRECISION,
     location_name     VARCHAR(255),
-    service_radius_km DOUBLE PRECISION DEFAULT 50.0,
-
-    deadline          TIMESTAMPTZ,
-    gig_start_by      TIMESTAMPTZ,
-    gig_end_by        TIMESTAMPTZ,
     estimated_duration VARCHAR(100),
 
     status            VARCHAR(20) NOT NULL DEFAULT 'open',
@@ -63,7 +57,6 @@ CREATE INDEX idx_gigs_content_id ON gigs (content_id);
 CREATE INDEX idx_gigs_status ON gigs (status);
 CREATE INDEX idx_gigs_status_created ON gigs (status, created_at DESC);
 CREATE INDEX idx_gigs_location ON gigs USING GIST (location);
-CREATE INDEX idx_gigs_tags ON gigs USING GIN (tags);
 CREATE INDEX idx_gigs_created_at ON gigs (created_at DESC);
 
 -- ============================================

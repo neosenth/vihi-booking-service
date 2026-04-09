@@ -197,14 +197,6 @@ func main() {
 		}
 	}()
 
-	// Gig expiry cron: mark open gigs with deadline < now as expired
-	cronCtx, cronCancel := context.WithCancel(context.Background())
-	defer cronCancel()
-	if cfg.Gig.ExpiryCheckInterval > 0 {
-		go runExpiryCron(cronCtx, gigService, cfg.Gig.ExpiryCheckInterval)
-		log.Printf("Gig expiry cron started (interval=%s)", cfg.Gig.ExpiryCheckInterval)
-	}
-
 	dispatcherCtx, dispatcherCancel := context.WithCancel(context.Background())
 	defer dispatcherCancel()
 	go gigService.StartWorkflowOutboxDispatcher(dispatcherCtx)
@@ -215,7 +207,6 @@ func main() {
 	<-quit
 
 	log.Println("Shutting down server...")
-	cronCancel() // stop expiry cron
 	dispatcherCancel()
 
 	// Graceful shutdown with timeout
@@ -227,22 +218,6 @@ func main() {
 	}
 
 	log.Println("Server stopped")
-}
-
-// runExpiryCron runs ExpireDueGigs at the given interval until ctx is cancelled.
-func runExpiryCron(ctx context.Context, gigService *service.GigService, interval time.Duration) {
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			if _, err := gigService.ExpireDueGigs(context.Background()); err != nil {
-				log.Printf("[Gig] expiry cron error: %v", err)
-			}
-		}
-	}
 }
 
 func connectDB(cfg config.DatabaseConfig) (*sqlx.DB, error) {

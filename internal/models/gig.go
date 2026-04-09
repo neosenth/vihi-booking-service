@@ -18,7 +18,7 @@ const (
 
 // Gig type constants
 const (
-	GigTypeOnSite = "on_site"
+	GigTypeOnsite = "onsite"
 	GigTypeRemote = "remote"
 	GigTypeHybrid = "hybrid"
 )
@@ -38,7 +38,6 @@ type Gig struct {
 
 	Title       string         `db:"title"`
 	Description sql.NullString `db:"description"`
-	Tags        StringArray    `db:"tags"`
 	GigType     string         `db:"gig_type"`
 	Urgency     string         `db:"urgency"`
 
@@ -49,11 +48,6 @@ type Gig struct {
 	LocationLat     sql.NullFloat64 `db:"location_lat"`
 	LocationLng     sql.NullFloat64 `db:"location_lng"`
 	LocationName    sql.NullString  `db:"location_name"`
-	ServiceRadiusKm sql.NullFloat64 `db:"service_radius_km"`
-
-	Deadline          sql.NullTime   `db:"deadline"`
-	GigStartBy        sql.NullTime   `db:"gig_start_by"`
-	GigEndBy          sql.NullTime   `db:"gig_end_by"`
 	EstimatedDuration sql.NullString `db:"estimated_duration"`
 
 	Status             string        `db:"status"`

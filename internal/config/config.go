@@ -97,9 +97,6 @@ type GigConfig struct {
 	DefaultQuoteQuota      int
 	MaxGigsPerDay          int
 	GigPostReservationTTL  time.Duration
-	DefaultCurrency        string
-	DefaultRadiusKm        float64
-	ExpiryCheckInterval    time.Duration // how often to run gig expiry (open gigs with deadline < now → expired)
 	ReviewMaxTextLength    int
 	ReviewMaxPhotos        int
 	ReviewMaxVideos        int
@@ -138,8 +135,9 @@ func Load() (*Config, error) {
 				"/gig.v1.InternalGigService/BatchGetQuoteStatesByQuoter": true,
 				"/gig.v1.InternalGigService/ValidateGigPostReservation":  true,
 				"/gig.v1.InternalGigService/ListMyPostedGigs":            true, // feed-service GetGigPostedFeed
-				"/gig.v1.InternalGigService/ListMyOrders":                true, // feed-service GetGigDoneFeed
-				"/gig.v1.InternalGigService/BatchGetGigsByGigIds":        true, // feed-service GetGigDoneFeed
+				"/gig.v1.InternalGigService/ListCompletedGigsAsPro":      true, // feed-service GetGigDoneFeed
+				"/gig.v1.InternalGigService/ListMyOrders":                true,
+				"/gig.v1.InternalGigService/BatchGetGigsByGigIds":        true,
 				"/gig.v1.InternalGigService/CanArchiveContent":           true,
 				"/gig.v1.InternalGigService/CanBlockUsers":               true,
 			},
@@ -181,9 +179,6 @@ func Load() (*Config, error) {
 			DefaultQuoteQuota:      getEnvAsIntOrDefault("GIG_DEFAULT_QUOTE_QUOTA", 5),
 			MaxGigsPerDay:          getEnvAsIntOrDefault("GIG_MAX_GIGS_PER_DAY", 3),
 			GigPostReservationTTL:  getEnvAsDurationOrDefault("GIG_POST_RESERVATION_TTL", 15*time.Minute),
-			DefaultCurrency:        getEnvOrDefault("GIG_DEFAULT_CURRENCY", "INR"),
-			ExpiryCheckInterval:    getEnvAsDurationOrDefault("GIG_EXPIRY_CHECK_INTERVAL", 15*time.Minute),
-			DefaultRadiusKm:        getEnvAsFloat64OrDefault("GIG_DEFAULT_RADIUS_KM", 50.0),
 			ReviewMaxTextLength:    getEnvAsIntOrDefault("GIG_REVIEW_MAX_TEXT_LENGTH", 2000),
 			ReviewMaxPhotos:        getEnvAsIntOrDefault("GIG_REVIEW_MAX_PHOTOS", 6),
 			ReviewMaxVideos:        getEnvAsIntOrDefault("GIG_REVIEW_MAX_VIDEOS", 2),
