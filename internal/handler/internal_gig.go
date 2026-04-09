@@ -61,6 +61,25 @@ func (h *InternalGigHandler) BatchGetGigsByContentIds(
 	return connect.NewResponse(&gigv1.BatchGetGigsByContentIdsResponse{Gigs: result}), nil
 }
 
+func (h *InternalGigHandler) ListPriorityGigCandidates(
+	ctx context.Context,
+	req *connect.Request[gigv1.ListPriorityGigCandidatesRequest],
+) (*connect.Response[gigv1.ListPriorityGigCandidatesResponse], error) {
+	gigs, err := h.gigService.ListPriorityGigCandidates(
+		ctx,
+		req.Msg.GetViewerLat(),
+		req.Msg.GetViewerLng(),
+		req.Msg.GetRadiusKm(),
+		int(req.Msg.GetLimit()),
+	)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&gigv1.ListPriorityGigCandidatesResponse{
+		Gigs: gigsToProto(gigs),
+	}), nil
+}
+
 func (h *InternalGigHandler) BatchGetQuoteStatesByQuoter(
 	ctx context.Context,
 	req *connect.Request[gigv1.BatchGetQuoteStatesByQuoterRequest],

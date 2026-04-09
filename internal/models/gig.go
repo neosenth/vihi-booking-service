@@ -25,9 +25,9 @@ const (
 
 // Gig urgency constants
 const (
-	GigUrgencyNormal   = "normal"
-	GigUrgencyUrgent   = "urgent"
-	GigUrgencyFlexible = "flexible"
+	GigUrgencyRegular      = "regular"
+	GigUrgencyHighPriority = "high_priority"
+	GigUrgencyUrgent       = "urgent"
 )
 
 // Gig represents a gig posting.

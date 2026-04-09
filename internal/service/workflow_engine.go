@@ -323,7 +323,7 @@ func (s *GigService) buildWorkflowRibbonItemForViewerWithCard(
 		StateLabel:           workflowStateLabel(workflow.State),
 		MediaUrl:             card.MediaUrl,
 		ContentId:            gig.ContentID.String(),
-		IsUrgent:             gig.Urgency == models.GigUrgencyUrgent,
+		Urgency:              protoUrgencyFromStorage(gig.Urgency),
 		LocationName:         locationName,
 		ScheduledTime:        scheduled,
 		Price:                quote.Amount,

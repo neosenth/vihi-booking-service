@@ -126,7 +126,7 @@ func (s *GigService) CreateGig(ctx context.Context, userID uuid.UUID, gig *model
 		gig.GigType = models.GigTypeOnSite
 	}
 	if gig.Urgency == "" {
-		gig.Urgency = models.GigUrgencyNormal
+		gig.Urgency = models.GigUrgencyRegular
 	}
 	if !gig.LocationLat.Valid || !gig.LocationLng.Valid {
 		return nil, errutil.ErrInvalidInput
@@ -1297,6 +1297,16 @@ func (s *GigService) GetNearbyGigs(ctx context.Context, lat, lng, radiusKm float
 	return s.gigRepo.GetNearbyGigs(ctx, lat, lng, radiusKm, page, pageSize)
 }
 
+func (s *GigService) ListPriorityGigCandidates(ctx context.Context, lat, lng, radiusKm float64, limit int) ([]*models.Gig, error) {
+	if !validLatitude(lat) || !validLongitude(lng) || radiusKm <= 0 || radiusKm > maxServiceRadiusKm {
+		return nil, errutil.ErrInvalidInput
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	return s.gigRepo.ListPriorityGigCandidates(ctx, lat, lng, radiusKm, limit)
+}
+
 // ==================== RATINGS ====================
 
 type reviewUploadSession struct {
@@ -2298,7 +2308,7 @@ func (s *GigService) syncGigContentProjectionByGigID(ctx context.Context, gigID 
 			AcceptedPrice:  nullableInt64(gig.AcceptedPrice),
 			GigStatus:      gig.Status,
 			QuoteCount:     int32(gig.TotalQuoteCount),
-			Urgency:        gig.Urgency,
+			Urgency:        protoUrgencyFromStorage(gig.Urgency),
 			LocationName:   nullableString(gig.LocationName),
 		},
 	}
@@ -2586,7 +2596,7 @@ func isValidGigType(t string) bool {
 
 func isValidGigUrgency(u string) bool {
 	switch u {
-	case models.GigUrgencyNormal, models.GigUrgencyUrgent, models.GigUrgencyFlexible:
+	case models.GigUrgencyRegular, models.GigUrgencyHighPriority, models.GigUrgencyUrgent:
 		return true
 	default:
 		return false

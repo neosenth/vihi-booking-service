@@ -449,8 +449,8 @@ func (r *GigRepository) SearchGigs(ctx context.Context, query string, tags []str
 		status, total_quote_count, accepted_quote_count, hired_quote_id, hired_user_id,
 		created_at, updated_at, completed_at, cancelled_at`
 
-	dataQ := fmt.Sprintf("SELECT %s FROM gigs WHERE %s ORDER BY created_at DESC LIMIT $%d OFFSET $%d",
-		selectCols, where, argIdx, argIdx+1)
+	dataQ := fmt.Sprintf("SELECT %s FROM gigs WHERE %s ORDER BY %s DESC, created_at DESC LIMIT $%d OFFSET $%d",
+		selectCols, where, urgencyPriorityOrderExpr("urgency"), argIdx, argIdx+1)
 	args = append(args, pageSize, (page-1)*pageSize)
 
 	var gigs []*models.Gig
@@ -458,6 +458,15 @@ func (r *GigRepository) SearchGigs(ctx context.Context, query string, tags []str
 		return nil, 0, fmt.Errorf("search gigs: %w", err)
 	}
 	return gigs, total, nil
+}
+
+func urgencyPriorityOrderExpr(column string) string {
+	return fmt.Sprintf(`CASE %s
+		WHEN 'urgent' THEN 3
+		WHEN 'high_priority' THEN 2
+		WHEN 'regular' THEN 1
+		ELSE 0
+	END`, column)
 }
 
 // GetNearbyGigs finds open gigs within a radius from a point
@@ -482,7 +491,9 @@ func (r *GigRepository) GetNearbyGigs(ctx context.Context, lat, lng, radiusKm fl
 		FROM gigs
 		WHERE status = 'open' AND location IS NOT NULL
 			AND ST_DWithin(location::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $3)
-		ORDER BY ST_Distance(location::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography)
+		ORDER BY ` + urgencyPriorityOrderExpr("urgency") + ` DESC,
+		         ST_Distance(location::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography),
+		         created_at DESC
 		LIMIT $4 OFFSET $5`
 
 	var gigs []*models.Gig
@@ -490,6 +501,34 @@ func (r *GigRepository) GetNearbyGigs(ctx context.Context, lat, lng, radiusKm fl
 		return nil, 0, fmt.Errorf("get nearby gigs: %w", err)
 	}
 	return gigs, total, nil
+}
+
+func (r *GigRepository) ListPriorityGigCandidates(ctx context.Context, lat, lng, radiusKm float64, limit int) ([]*models.Gig, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	radiusMeters := radiusKm * 1000
+
+	query := `
+		SELECT id, content_id, client_id, title, description, tags, gig_type, urgency,
+			estimated_price, accepted_price, currency,
+			location_lat, location_lng, location_name, service_radius_km,
+			deadline, gig_start_by, gig_end_by, estimated_duration,
+			status, total_quote_count, accepted_quote_count, hired_quote_id, hired_user_id,
+			created_at, updated_at, completed_at, cancelled_at
+		FROM gigs
+		WHERE status = 'open' AND location IS NOT NULL
+			AND ST_DWithin(location::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography, $3)
+		ORDER BY ` + urgencyPriorityOrderExpr("urgency") + ` DESC,
+		         ST_Distance(location::geography, ST_SetSRID(ST_MakePoint($1, $2), 4326)::geography),
+		         created_at DESC
+		LIMIT $4`
+
+	var gigs []*models.Gig
+	if err := r.db.SelectContext(ctx, &gigs, query, lng, lat, radiusMeters, limit); err != nil {
+		return nil, fmt.Errorf("list priority gig candidates: %w", err)
+	}
+	return gigs, nil
 }
 
 // BatchGetByContentIDs retrieves gigs by multiple content IDs.

@@ -704,11 +704,13 @@ func quoteStatusToProtoView(status string) gigv1.QuoteStatus {
 
 func gigUrgencyToProtoView(urgency string) gigv1.GigUrgency {
 	switch strings.TrimSpace(urgency) {
+	case models.GigUrgencyRegular:
+		return gigv1.GigUrgency_GIG_URGENCY_REGULAR
+	case models.GigUrgencyHighPriority:
+		return gigv1.GigUrgency_GIG_URGENCY_HIGH_PRIORITY
 	case models.GigUrgencyUrgent:
 		return gigv1.GigUrgency_GIG_URGENCY_URGENT
-	case models.GigUrgencyFlexible:
-		return gigv1.GigUrgency_GIG_URGENCY_FLEXIBLE
 	default:
-		return gigv1.GigUrgency_GIG_URGENCY_NORMAL
+		return gigv1.GigUrgency_GIG_URGENCY_UNSPECIFIED
 	}
 }

@@ -321,12 +321,12 @@ func gigTypeFromProto(t gigv1.GigType) string {
 
 func gigUrgencyToProto(s string) gigv1.GigUrgency {
 	switch s {
-	case models.GigUrgencyNormal:
-		return gigv1.GigUrgency_GIG_URGENCY_NORMAL
+	case models.GigUrgencyRegular:
+		return gigv1.GigUrgency_GIG_URGENCY_REGULAR
+	case models.GigUrgencyHighPriority:
+		return gigv1.GigUrgency_GIG_URGENCY_HIGH_PRIORITY
 	case models.GigUrgencyUrgent:
 		return gigv1.GigUrgency_GIG_URGENCY_URGENT
-	case models.GigUrgencyFlexible:
-		return gigv1.GigUrgency_GIG_URGENCY_FLEXIBLE
 	default:
 		return gigv1.GigUrgency_GIG_URGENCY_UNSPECIFIED
 	}
@@ -334,14 +334,14 @@ func gigUrgencyToProto(s string) gigv1.GigUrgency {
 
 func gigUrgencyFromProto(u gigv1.GigUrgency) string {
 	switch u {
-	case gigv1.GigUrgency_GIG_URGENCY_NORMAL:
-		return models.GigUrgencyNormal
+	case gigv1.GigUrgency_GIG_URGENCY_REGULAR:
+		return models.GigUrgencyRegular
+	case gigv1.GigUrgency_GIG_URGENCY_HIGH_PRIORITY:
+		return models.GigUrgencyHighPriority
 	case gigv1.GigUrgency_GIG_URGENCY_URGENT:
 		return models.GigUrgencyUrgent
-	case gigv1.GigUrgency_GIG_URGENCY_FLEXIBLE:
-		return models.GigUrgencyFlexible
 	default:
-		return models.GigUrgencyNormal
+		return ""
 	}
 }
 
