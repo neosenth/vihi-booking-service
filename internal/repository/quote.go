@@ -338,6 +338,108 @@ func (r *QuoteRepository) ListByQuoterID(ctx context.Context, quoterID uuid.UUID
 	return quotes, total, nil
 }
 
+// ListReceivedQuoteGigSummaries lists poster-owned gigs with active received quotes.
+// The returned state is derived at the gig level: accepted wins over pending.
+func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
+	ctx context.Context,
+	clientID uuid.UUID,
+	state string,
+	page,
+	pageSize int,
+) ([]*models.ReceivedQuoteGigSummary, int64, int64, error) {
+	const baseCTE = `
+		WITH active_quote_rollups AS (
+			SELECT
+				g.id AS gig_id,
+				g.content_id AS content_id,
+				g.title AS gig_title,
+				g.currency AS gig_currency,
+				COUNT(*)::int AS active_quote_count,
+				MAX(q.created_at) AS latest_quote_at,
+				BOOL_OR(q.status IN ('accepted', 'hired')) AS has_accepted
+			FROM gigs g
+			JOIN quotes q ON q.gig_id = g.id
+			WHERE g.client_id = $1
+			  AND q.status IN ('pending', 'accepted', 'hired')
+			GROUP BY g.id, g.content_id, g.title, g.currency
+		),
+		best_quotes AS (
+			SELECT DISTINCT ON (q.gig_id)
+				q.gig_id,
+				q.amount AS best_quote_amount,
+				COALESCE(NULLIF(q.currency, ''), a.gig_currency) AS currency
+			FROM quotes q
+			JOIN active_quote_rollups a ON a.gig_id = q.gig_id
+			WHERE q.status IN ('pending', 'accepted', 'hired')
+			ORDER BY q.gig_id, q.amount ASC, q.created_at DESC, q.id DESC
+		),
+		received_quote_gigs AS (
+			SELECT
+				a.gig_id,
+				a.content_id,
+				a.gig_title,
+				CASE
+					WHEN a.has_accepted THEN 'accepted'
+					ELSE 'pending'
+				END AS received_state,
+				a.active_quote_count,
+				b.best_quote_amount,
+				b.currency,
+				a.latest_quote_at
+			FROM active_quote_rollups a
+			JOIN best_quotes b ON b.gig_id = a.gig_id
+		)
+	`
+
+	whereClause := ""
+	countArgs := []interface{}{clientID}
+	if state != "" {
+		whereClause = ` WHERE received_state = $2`
+		countArgs = append(countArgs, state)
+	}
+
+	var total int64
+	countQuery := baseCTE + `SELECT COUNT(*) FROM received_quote_gigs` + whereClause
+	if err := r.db.GetContext(ctx, &total, countQuery, countArgs...); err != nil {
+		return nil, 0, 0, fmt.Errorf("count received quote gig summaries: %w", err)
+	}
+
+	var pendingGigCount int64
+	pendingQuery := baseCTE + `SELECT COUNT(*) FROM received_quote_gigs WHERE received_state = 'pending'`
+	if err := r.db.GetContext(ctx, &pendingGigCount, pendingQuery, clientID); err != nil {
+		return nil, 0, 0, fmt.Errorf("count pending received quote gig summaries: %w", err)
+	}
+
+	dataArgs := append([]interface{}{}, countArgs...)
+	limitPosition := len(dataArgs) + 1
+	offsetPosition := len(dataArgs) + 2
+	dataArgs = append(dataArgs, pageSize, (page-1)*pageSize)
+
+	dataQuery := baseCTE + `
+		SELECT
+			gig_id,
+			content_id,
+			gig_title,
+			received_state,
+			active_quote_count,
+			best_quote_amount,
+			currency,
+			latest_quote_at
+		FROM received_quote_gigs` + whereClause + fmt.Sprintf(`
+		ORDER BY
+			CASE WHEN received_state = 'pending' THEN 0 ELSE 1 END,
+			latest_quote_at DESC,
+			gig_id ASC
+		LIMIT $%d OFFSET $%d`, limitPosition, offsetPosition)
+
+	var summaries []*models.ReceivedQuoteGigSummary
+	if err := r.db.SelectContext(ctx, &summaries, dataQuery, dataArgs...); err != nil {
+		return nil, 0, 0, fmt.Errorf("list received quote gig summaries: %w", err)
+	}
+
+	return summaries, total, pendingGigCount, nil
+}
+
 // BeginTx starts a new database transaction
 func (r *QuoteRepository) BeginTx(ctx context.Context) (*sqlx.Tx, error) {
 	return r.db.BeginTxx(ctx, nil)

@@ -268,13 +268,19 @@ func (h *GigHandler) GetGigQuotes(
 		statusFilter = quoteStatusFromProto(*req.Msg.StatusFilter)
 	}
 
-	quotes, total, err := h.gigService.GetGigQuotes(ctx, gigID, statusFilter, page, pageSize)
+	quotes, total, err := h.gigService.GetGigQuoteViews(
+		ctx,
+		gigID,
+		statusFilter,
+		page,
+		pageSize,
+	)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
 	}
 
 	return connect.NewResponse(&gigv1.GetGigQuotesResponse{
-		Quotes:     quotesToProto(quotes),
+		Quotes:     quotes,
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }
@@ -302,6 +308,39 @@ func (h *GigHandler) GetMyQuotes(
 	return connect.NewResponse(&gigv1.GetMyQuotesResponse{
 		Quotes:     quotesToProto(quotes),
 		Pagination: createPaginationResponse(page, pageSize, total),
+	}), nil
+}
+
+func (h *GigHandler) ListMyReceivedQuoteGigs(
+	ctx context.Context,
+	req *connect.Request[gigv1.ListMyReceivedQuoteGigsRequest],
+) (*connect.Response[gigv1.ListMyReceivedQuoteGigsResponse], error) {
+	userID := middleware.MustGetUserID(ctx)
+	if userID == uuid.Nil {
+		return nil, errutil.ToConnectError(errutil.ErrUnauthorized)
+	}
+
+	page, pageSize := extractPagination(req.Msg.Pagination)
+	stateFilter := ""
+	if req.Msg.StateFilter != nil {
+		stateFilter = service.LoadReceivedQuoteGigStateFilter(*req.Msg.StateFilter)
+	}
+
+	gigs, total, pendingGigCount, err := h.gigService.ListMyReceivedQuoteGigs(
+		ctx,
+		userID,
+		stateFilter,
+		page,
+		pageSize,
+	)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+
+	return connect.NewResponse(&gigv1.ListMyReceivedQuoteGigsResponse{
+		Gigs:            gigs,
+		Pagination:      createPaginationResponse(page, pageSize, total),
+		PendingGigCount: int32(pendingGigCount),
 	}), nil
 }
 
