@@ -147,7 +147,7 @@ func (r *QuoteRepository) BatchGetQuoteIDByGigsAndQuoter(ctx context.Context, gi
 	query = r.db.Rebind(query)
 
 	type row struct {
-		GigID uuid.UUID `db:"gig_id"`
+		GigID   uuid.UUID `db:"gig_id"`
 		QuoteID uuid.UUID `db:"id"`
 	}
 	var rows []row
@@ -346,7 +346,7 @@ func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 	state string,
 	page,
 	pageSize int,
-) ([]*models.ReceivedQuoteGigSummary, int64, int64, error) {
+) ([]*models.ReceivedQuoteGigSummary, int64, int64, int64, error) {
 	const baseCTE = `
 		WITH active_quote_rollups AS (
 			SELECT
@@ -401,13 +401,19 @@ func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 	var total int64
 	countQuery := baseCTE + `SELECT COUNT(*) FROM received_quote_gigs` + whereClause
 	if err := r.db.GetContext(ctx, &total, countQuery, countArgs...); err != nil {
-		return nil, 0, 0, fmt.Errorf("count received quote gig summaries: %w", err)
+		return nil, 0, 0, 0, fmt.Errorf("count received quote gig summaries: %w", err)
+	}
+
+	var totalGigCount int64
+	totalGigQuery := baseCTE + `SELECT COUNT(*) FROM received_quote_gigs`
+	if err := r.db.GetContext(ctx, &totalGigCount, totalGigQuery, clientID); err != nil {
+		return nil, 0, 0, 0, fmt.Errorf("count total received quote gig summaries: %w", err)
 	}
 
 	var pendingGigCount int64
 	pendingQuery := baseCTE + `SELECT COUNT(*) FROM received_quote_gigs WHERE received_state = 'pending'`
 	if err := r.db.GetContext(ctx, &pendingGigCount, pendingQuery, clientID); err != nil {
-		return nil, 0, 0, fmt.Errorf("count pending received quote gig summaries: %w", err)
+		return nil, 0, 0, 0, fmt.Errorf("count pending received quote gig summaries: %w", err)
 	}
 
 	dataArgs := append([]interface{}{}, countArgs...)
@@ -434,10 +440,10 @@ func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 
 	var summaries []*models.ReceivedQuoteGigSummary
 	if err := r.db.SelectContext(ctx, &summaries, dataQuery, dataArgs...); err != nil {
-		return nil, 0, 0, fmt.Errorf("list received quote gig summaries: %w", err)
+		return nil, 0, 0, 0, fmt.Errorf("list received quote gig summaries: %w", err)
 	}
 
-	return summaries, total, pendingGigCount, nil
+	return summaries, total, totalGigCount, pendingGigCount, nil
 }
 
 // BeginTx starts a new database transaction

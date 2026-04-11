@@ -18,8 +18,8 @@ func (s *GigService) ListMyReceivedQuoteGigs(
 	state string,
 	page,
 	pageSize int,
-) ([]*gigv1.ReceivedQuoteGigSummary, int64, int64, error) {
-	summaries, total, pendingGigCount, err := s.quoteRepo.ListReceivedQuoteGigSummaries(
+) ([]*gigv1.ReceivedQuoteGigSummary, int64, int64, int64, error) {
+	summaries, total, totalGigCount, pendingGigCount, err := s.quoteRepo.ListReceivedQuoteGigSummaries(
 		ctx,
 		userID,
 		state,
@@ -27,7 +27,7 @@ func (s *GigService) ListMyReceivedQuoteGigs(
 		pageSize,
 	)
 	if err != nil {
-		return nil, 0, 0, errutil.WrapError(
+		return nil, 0, 0, 0, errutil.WrapError(
 			errutil.ErrInternal,
 			"list received quote gigs",
 		)
@@ -52,7 +52,7 @@ func (s *GigService) ListMyReceivedQuoteGigs(
 		})
 	}
 
-	return views, total, pendingGigCount, nil
+	return views, total, totalGigCount, pendingGigCount, nil
 }
 
 // GetGigQuoteViews returns the standard gig quotes response enriched with quoter profile metadata.

@@ -326,7 +326,7 @@ func (h *GigHandler) ListMyReceivedQuoteGigs(
 		stateFilter = service.LoadReceivedQuoteGigStateFilter(*req.Msg.StateFilter)
 	}
 
-	gigs, total, pendingGigCount, err := h.gigService.ListMyReceivedQuoteGigs(
+	gigs, total, totalGigCount, pendingGigCount, err := h.gigService.ListMyReceivedQuoteGigs(
 		ctx,
 		userID,
 		stateFilter,
@@ -341,6 +341,7 @@ func (h *GigHandler) ListMyReceivedQuoteGigs(
 		Gigs:            gigs,
 		Pagination:      createPaginationResponse(page, pageSize, total),
 		PendingGigCount: int32(pendingGigCount),
+		TotalGigCount:   totalGigCount,
 	}), nil
 }
 
