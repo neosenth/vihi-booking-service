@@ -25,7 +25,6 @@ type UserSummary struct {
 	AvatarURL   string
 	Phone       string
 	Email       string
-	IsVerified  bool
 }
 
 // UserClient calls InternalUserService (service-to-service) for user resolution.
@@ -118,7 +117,7 @@ func (c *UserClient) BatchGetUsers(ctx context.Context, userIDs []uuid.UUID) (ma
 	return result, nil
 }
 
-func userToSummary(u *userv1.User) *UserSummary {
+func userToSummary(u *userv1.InternalUser) *UserSummary {
 	displayName := strings.TrimSpace(u.FirstName + " " + u.LastName)
 	if displayName == "" {
 		displayName = u.Username
@@ -131,7 +130,6 @@ func userToSummary(u *userv1.User) *UserSummary {
 		AvatarURL:   u.AvatarUrl,
 		Phone:       u.Phone,
 		Email:       u.Email,
-		IsVerified:  u.Verified,
 	}
 }
 

@@ -10,6 +10,8 @@ git.xsenth.com/neosenth/vihi-gen-go v0.0.146 h1:oj5lIr7o89Zc6GECgK7cZRSNITpJ7QL7
 git.xsenth.com/neosenth/vihi-gen-go v0.0.146/go.mod h1:4pjmOUEkjBepCcMP1VXocq4RENDGK+e8konrxcsS7QE=
 git.xsenth.com/neosenth/vihi-gen-go v0.0.148 h1:vR3CPDAx62dZN8wjkbI0qHs143Q0klM8hJB/U4HhBV4=
 git.xsenth.com/neosenth/vihi-gen-go v0.0.148/go.mod h1:4pjmOUEkjBepCcMP1VXocq4RENDGK+e8konrxcsS7QE=
+git.xsenth.com/neosenth/vihi-gen-go v0.0.150 h1:wXkaQIVDoFLC0YoZOCEL8R+j7bGEcc54ewjvE3FaQcU=
+git.xsenth.com/neosenth/vihi-gen-go v0.0.150/go.mod h1:4pjmOUEkjBepCcMP1VXocq4RENDGK+e8konrxcsS7QE=
 github.com/DATA-DOG/go-sqlmock v1.5.2 h1:OcvFkGmslmlZibjAjaHm3L//6LiuBgolP7OputlJIzU=
 github.com/DATA-DOG/go-sqlmock v1.5.2/go.mod h1:88MAG/4G7SMwSE3CeA0ZKzrT5CiOU3OJ+JlNzwDqpNU=
 github.com/aws/aws-sdk-go-v2 v1.41.1 h1:ABlyEARCDLN034NhxlRUSZr4l71mh+T5KAeGh6cerhU=
