@@ -2,8 +2,10 @@ package handler
 
 import (
 	"database/sql"
+	"strings"
 	"time"
 
+	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
@@ -19,7 +21,7 @@ func gigToProto(j *models.Gig) *gigv1.Gig {
 		Id:                 j.ID.String(),
 		ContentId:          j.ContentID.String(),
 		ClientId:           j.ClientID.String(),
-		Title:              j.Title,
+		Title:              localizedText(j.TitleLocale, j.Title),
 		GigType:            gigTypeToProto(j.GigType),
 		Urgency:            gigUrgencyToProto(j.Urgency),
 		Currency:           j.Currency,
@@ -30,7 +32,7 @@ func gigToProto(j *models.Gig) *gigv1.Gig {
 		UpdatedAt:          j.UpdatedAt.Unix(),
 	}
 	if j.Description.Valid {
-		pb.Description = j.Description.String
+		pb.Description = localizedText(j.DescriptionLocale, j.Description.String)
 	}
 	if j.EstimatedPrice.Valid {
 		pb.EstimatedPrice = j.EstimatedPrice.Int64
@@ -135,10 +137,12 @@ func quotesToProto(quotes []*models.Quote) []*gigv1.Quote {
 
 func createGigRequestToModel(req *gigv1.CreateGigRequest) *models.Gig {
 	j := &models.Gig{
-		ContentID: uuid.MustParse(req.ContentId),
-		Title:     req.Title,
-		GigType:   gigTypeFromProto(req.GigType),
-		Urgency:   gigUrgencyFromProto(req.Urgency),
+		ContentID:         uuid.MustParse(req.ContentId),
+		Title:             req.Title,
+		TitleLocale:       normalizeLocale(req.SourceLocale),
+		DescriptionLocale: normalizeLocale(req.SourceLocale),
+		GigType:           gigTypeFromProto(req.GigType),
+		Urgency:           gigUrgencyFromProto(req.Urgency),
 	}
 	if req.Description != "" {
 		j.Description = sql.NullString{String: req.Description, Valid: true}
@@ -171,6 +175,11 @@ func updateGigRequestToModel(req *gigv1.UpdateGigRequest, existing *models.Gig) 
 	if req.Description != nil {
 		j.Description = sql.NullString{String: *req.Description, Valid: true}
 	}
+	if req.SourceLocale != nil {
+		locale := normalizeLocale(*req.SourceLocale)
+		j.TitleLocale = locale
+		j.DescriptionLocale = locale
+	}
 	if req.GigType != nil {
 		j.GigType = gigTypeFromProto(*req.GigType)
 	}
@@ -196,6 +205,22 @@ func updateGigRequestToModel(req *gigv1.UpdateGigRequest, existing *models.Gig) 
 		j.EstimatedDuration = sql.NullString{String: *req.EstimatedDuration, Valid: true}
 	}
 	return &j
+}
+
+func localizedText(sourceLocale, text string) *commonv1.LocalizedText {
+	return &commonv1.LocalizedText{
+		SourceLocale:  sourceLocale,
+		DisplayLocale: sourceLocale,
+		SourceText:    text,
+		DisplayText:   text,
+		Availability:  commonv1.TranslationAvailability_TRANSLATION_AVAILABILITY_SOURCE,
+	}
+}
+
+func normalizeLocale(value string) string {
+	value = strings.TrimSpace(strings.ToLower(value))
+	value = strings.ReplaceAll(value, "_", "-")
+	return value
 }
 
 func placeQuoteRequestToModel(req *gigv1.PlaceQuoteRequest) *models.Quote {

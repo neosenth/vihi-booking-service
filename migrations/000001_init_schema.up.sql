@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS gigs (
 
     title             VARCHAR(255) NOT NULL,
     description       TEXT,
+    title_locale      TEXT NOT NULL DEFAULT '',
+    description_locale TEXT NOT NULL DEFAULT '',
     gig_type          VARCHAR(20) NOT NULL,
     urgency           VARCHAR(20) NOT NULL,
 

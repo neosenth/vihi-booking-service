@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
 	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/config"
@@ -186,6 +187,7 @@ func (s *GigService) CreateGig(ctx context.Context, userID uuid.UUID, gig *model
 		}
 		return nil, errutil.WrapError(errutil.ErrInternal, "commit create gig tx")
 	}
+	s.publishGigLocalizationUpserts(context.Background(), created)
 
 	log.Printf("[Gig] Created gig %s for content %s by user %s", created.ID, created.ContentID, userID)
 	return created, nil
@@ -245,6 +247,7 @@ func (s *GigService) UpdateGig(ctx context.Context, userID uuid.UUID, gig *model
 	if err := tx.Commit(); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "commit update gig tx")
 	}
+	s.publishGigLocalizationUpserts(context.Background(), updated)
 	return updated, nil
 }
 
@@ -2296,7 +2299,7 @@ func (s *GigService) syncGigContentProjectionByGigID(ctx context.Context, gigID 
 		ContentId: gig.ContentID.String(),
 		Gig: &contentv1.GigExtensionSummary{
 			GigId:          gig.ID.String(),
-			Title:          gig.Title,
+			Title:          localizedText(gig.TitleLocale, gig.Title),
 			Currency:       gig.Currency,
 			EstimatedPrice: nullableInt64(gig.EstimatedPrice),
 			AcceptedPrice:  nullableInt64(gig.AcceptedPrice),
@@ -2310,6 +2313,52 @@ func (s *GigService) syncGigContentProjectionByGigID(ctx context.Context, gigID 
 		return errutil.WrapError(errutil.ErrUnavailable, "attach gig extension")
 	}
 	return nil
+}
+
+func (s *GigService) publishGigLocalizationUpserts(ctx context.Context, gig *models.Gig) {
+	if s == nil || s.gigProducer == nil || gig == nil {
+		return
+	}
+	titleLocale := normalizeLocale(gig.TitleLocale)
+	descriptionLocale := normalizeLocale(gig.DescriptionLocale)
+	if err := s.gigProducer.PublishLocalizationTextUpsert(ctx, natspkg.LocalizationTextUpsertPayload{
+		ResourceType: "gig",
+		ResourceID:   gig.ID.String(),
+		FieldName:    "title",
+		OwnerService: "gig-service",
+		SourceLocale: titleLocale,
+		SourceText:   gig.Title,
+	}); err != nil {
+		log.Printf("[gig-localization] publish title upsert gig=%s: %v", gig.ID, err)
+	}
+	if strings.TrimSpace(gig.Description.String) != "" {
+		if err := s.gigProducer.PublishLocalizationTextUpsert(ctx, natspkg.LocalizationTextUpsertPayload{
+			ResourceType: "gig",
+			ResourceID:   gig.ID.String(),
+			FieldName:    "description",
+			OwnerService: "gig-service",
+			SourceLocale: descriptionLocale,
+			SourceText:   gig.Description.String,
+		}); err != nil {
+			log.Printf("[gig-localization] publish description upsert gig=%s: %v", gig.ID, err)
+		}
+	}
+}
+
+func normalizeLocale(value string) string {
+	value = strings.TrimSpace(strings.ToLower(value))
+	value = strings.ReplaceAll(value, "_", "-")
+	return value
+}
+
+func localizedText(sourceLocale, text string) *commonv1.LocalizedText {
+	return &commonv1.LocalizedText{
+		SourceLocale:  sourceLocale,
+		DisplayLocale: sourceLocale,
+		SourceText:    text,
+		DisplayText:   text,
+		Availability:  commonv1.TranslationAvailability_TRANSLATION_AVAILABILITY_SOURCE,
+	}
 }
 
 // BatchGetGigsByGigIDs retrieves gigs by multiple gig IDs (internal, for GetGigDoneFeed)

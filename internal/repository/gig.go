@@ -12,7 +12,7 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-const gigSelectColumns = `id, content_id, client_id, title, description, gig_type, urgency,
+const gigSelectColumns = `id, content_id, client_id, title, description, title_locale, description_locale, gig_type, urgency,
 	estimated_price, accepted_price, currency,
 	location_lat, location_lng, location_name, estimated_duration,
 	status, total_quote_count, accepted_quote_count, hired_quote_id, hired_user_id,
@@ -40,28 +40,28 @@ func (r *GigRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, gig *models.G
 func (r *GigRepository) create(ctx context.Context, exec dbExecutor, gig *models.Gig) (*models.Gig, error) {
 	query := `
 		INSERT INTO gigs (
-			content_id, client_id, title, description, gig_type, urgency,
+			content_id, client_id, title, description, title_locale, description_locale, gig_type, urgency,
 			estimated_price, accepted_price, currency,
 			location_lat, location_lng, location_name,
 			location,
 			estimated_duration,
 			status
 		) VALUES (
-			$1, $2, $3, $4, $5, $6,
-			$7, $8, $9,
-			$10, $11, $12,
-			CASE WHEN $10::double precision IS NOT NULL AND $11::double precision IS NOT NULL
-				THEN ST_SetSRID(ST_MakePoint($11::double precision, $10::double precision), 4326)::geometry
+			$1, $2, $3, $4, $5, $6, $7, $8,
+			$9, $10, $11,
+			$12, $13, $14,
+			CASE WHEN $12::double precision IS NOT NULL AND $13::double precision IS NOT NULL
+				THEN ST_SetSRID(ST_MakePoint($13::double precision, $12::double precision), 4326)::geometry
 				ELSE NULL
 			END,
-			$13,
-			$14
+			$15,
+			$16
 		)
 		RETURNING ` + gigSelectColumns
 
 	created := &models.Gig{}
 	err := exec.QueryRowxContext(ctx, query,
-		gig.ContentID, gig.ClientID, gig.Title, gig.Description, gig.GigType, gig.Urgency,
+		gig.ContentID, gig.ClientID, gig.Title, gig.Description, gig.TitleLocale, gig.DescriptionLocale, gig.GigType, gig.Urgency,
 		gig.EstimatedPrice, gig.AcceptedPrice, gig.Currency,
 		gig.LocationLat, gig.LocationLng, gig.LocationName,
 		gig.EstimatedDuration,
@@ -115,25 +115,27 @@ func (r *GigRepository) update(ctx context.Context, exec dbExecutor, gig *models
 		UPDATE gigs SET
 			title = $2,
 			description = $3,
-			gig_type = $4,
-			urgency = $5,
-			estimated_price = $6,
-			accepted_price = $7,
-			currency = $8,
-			location_lat = $9,
-			location_lng = $10,
-			location_name = $11,
-			location = CASE WHEN $9::double precision IS NOT NULL AND $10::double precision IS NOT NULL
-				THEN ST_SetSRID(ST_MakePoint($10::double precision, $9::double precision), 4326)::geometry
+			title_locale = COALESCE(NULLIF($4, ''), title_locale),
+			description_locale = COALESCE(NULLIF($5, ''), description_locale),
+			gig_type = $6,
+			urgency = $7,
+			estimated_price = $8,
+			accepted_price = $9,
+			currency = $10,
+			location_lat = $11,
+			location_lng = $12,
+			location_name = $13,
+			location = CASE WHEN $11::double precision IS NOT NULL AND $12::double precision IS NOT NULL
+				THEN ST_SetSRID(ST_MakePoint($12::double precision, $11::double precision), 4326)::geometry
 				ELSE NULL
 			END,
-			estimated_duration = $12
+			estimated_duration = $14
 		WHERE id = $1 AND status = 'open'
 		RETURNING ` + gigSelectColumns
 
 	updated := &models.Gig{}
 	err := exec.QueryRowxContext(ctx, query,
-		gig.ID, gig.Title, gig.Description, gig.GigType, gig.Urgency,
+		gig.ID, gig.Title, gig.Description, gig.TitleLocale, gig.DescriptionLocale, gig.GigType, gig.Urgency,
 		gig.EstimatedPrice, gig.AcceptedPrice, gig.Currency,
 		gig.LocationLat, gig.LocationLng, gig.LocationName,
 		gig.EstimatedDuration,

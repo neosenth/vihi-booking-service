@@ -82,6 +82,9 @@ func main() {
 	contentClient := client.NewContentClient(cfg.ContentService.BaseURL, 5*time.Second)
 	log.Printf("Content service client initialized: %s", cfg.ContentService.BaseURL)
 
+	localizationClient := client.NewLocalizationClient(cfg.LocalizationService.BaseURL, cfg.LocalizationService.Timeout)
+	log.Printf("Localization service client initialized: %s", cfg.LocalizationService.BaseURL)
+
 	// Initialize S3 client (for direct review-media uploads)
 	s3Client, err := s3storage.NewClient(s3storage.ClientConfig{
 		Endpoint:        cfg.S3.Endpoint,
@@ -101,7 +104,7 @@ func main() {
 	var gigProducer *natspkg.Producer
 	if len(cfg.NATS.Servers) > 0 && cfg.NATS.Subjects.GigEvents != "" {
 		var err error
-		gigProducer, err = natspkg.NewProducer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.Subjects.GigEvents)
+		gigProducer, err = natspkg.NewProducer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.Subjects.GigEvents, cfg.NATS.Subjects.LocalizationUpsert)
 		if err != nil {
 			log.Fatalf("Failed to create gig events NATS producer: %v", err)
 		}
@@ -132,7 +135,7 @@ func main() {
 	)
 
 	// Initialize handlers
-	gigHandler := handler.NewGigHandler(gigService)
+	gigHandler := handler.NewGigHandler(gigService, localizationClient)
 	internalHandler := handler.NewInternalGigHandler(gigService)
 
 	// Create interceptors

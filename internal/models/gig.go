@@ -36,19 +36,21 @@ type Gig struct {
 	ContentID uuid.UUID `db:"content_id"`
 	ClientID  uuid.UUID `db:"client_id"`
 
-	Title       string         `db:"title"`
-	Description sql.NullString `db:"description"`
-	GigType     string         `db:"gig_type"`
-	Urgency     string         `db:"urgency"`
+	Title             string         `db:"title"`
+	Description       sql.NullString `db:"description"`
+	TitleLocale       string         `db:"title_locale"`
+	DescriptionLocale string         `db:"description_locale"`
+	GigType           string         `db:"gig_type"`
+	Urgency           string         `db:"urgency"`
 
 	EstimatedPrice sql.NullInt64 `db:"estimated_price"`
 	AcceptedPrice  sql.NullInt64 `db:"accepted_price"`
 	Currency       string        `db:"currency"`
 
-	LocationLat     sql.NullFloat64 `db:"location_lat"`
-	LocationLng     sql.NullFloat64 `db:"location_lng"`
-	LocationName    sql.NullString  `db:"location_name"`
-	EstimatedDuration sql.NullString `db:"estimated_duration"`
+	LocationLat       sql.NullFloat64 `db:"location_lat"`
+	LocationLng       sql.NullFloat64 `db:"location_lng"`
+	LocationName      sql.NullString  `db:"location_name"`
+	EstimatedDuration sql.NullString  `db:"estimated_duration"`
 
 	Status             string        `db:"status"`
 	TotalQuoteCount    int           `db:"total_quote_count"`

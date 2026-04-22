@@ -12,15 +12,16 @@ import (
 
 // Config holds all service configuration
 type Config struct {
-	Service        ServiceConfig
-	Database       DatabaseConfig
-	Redis          RedisConfig
-	S3             S3Config
-	NATS           NATSConfig
-	Gig            GigConfig
-	UserService    UserServiceConfig
-	ChatService    ChatServiceConfig
-	ContentService ContentServiceConfig
+	Service             ServiceConfig
+	Database            DatabaseConfig
+	Redis               RedisConfig
+	S3                  S3Config
+	NATS                NATSConfig
+	Gig                 GigConfig
+	UserService         UserServiceConfig
+	ChatService         ChatServiceConfig
+	ContentService      ContentServiceConfig
+	LocalizationService LocalizationServiceConfig
 }
 
 // ServiceConfig holds server settings
@@ -89,7 +90,8 @@ type NATSConfig struct {
 
 // NATSSubjects defines the NATS subjects to produce to
 type NATSSubjects struct {
-	GigEvents string
+	GigEvents          string
+	LocalizationUpsert string
 }
 
 // GigConfig holds gig-specific settings
@@ -116,6 +118,11 @@ type ChatServiceConfig struct {
 // ContentServiceConfig holds the content service connection settings.
 type ContentServiceConfig struct {
 	BaseURL string
+}
+
+type LocalizationServiceConfig struct {
+	BaseURL string
+	Timeout time.Duration
 }
 
 // Load loads configuration from environment variables
@@ -172,7 +179,8 @@ func Load() (*Config, error) {
 			AuthToken: getEnvOrDefault("NATS_AUTH_TOKEN", ""),
 			Durable:   getEnvOrDefault("NATS_DURABLE", "vihi-gig-service"),
 			Subjects: NATSSubjects{
-				GigEvents: getEnvOrDefault("NATS_SUBJECT_GIG_EVENTS", "vihi.gig.events.v1"),
+				GigEvents:          getEnvOrDefault("NATS_SUBJECT_GIG_EVENTS", "vihi.gig.events.v1"),
+				LocalizationUpsert: getEnvOrDefault("NATS_SUBJECT_LOCALIZATION_TEXT_UPSERT", "vihi.localization.text.upserted.v1"),
 			},
 		},
 		Gig: GigConfig{
@@ -192,6 +200,10 @@ func Load() (*Config, error) {
 		},
 		ContentService: ContentServiceConfig{
 			BaseURL: getEnvOrDefault("CONTENT_SERVICE_BASE_URL", "http://localhost:8016"),
+		},
+		LocalizationService: LocalizationServiceConfig{
+			BaseURL: getEnvOrDefault("LOCALIZATION_SERVICE_URL", "http://localhost:8021"),
+			Timeout: getEnvAsDurationOrDefault("LOCALIZATION_SERVICE_TIMEOUT", 3*time.Second),
 		},
 	}
 

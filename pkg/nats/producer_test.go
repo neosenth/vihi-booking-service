@@ -6,7 +6,7 @@ func TestDecorateGigEventPayloadDerivesStableIdentifiers(t *testing.T) {
 	payload := decorateGigEventPayload(GigEventPayload{
 		Event:          EventQuoteAccepted,
 		GigID:          "gig-123",
-		QuoteID:          "quote-456",
+		QuoteID:        "quote-456",
 		ConversationID: "conv-789",
 	})
 

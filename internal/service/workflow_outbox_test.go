@@ -25,7 +25,7 @@ func TestRepairWorkflowViewsFromSnapshotOrCurrent_RebuildsMissingProView(t *test
 		ID:             workflowID,
 		ConversationID: conversationID,
 		ClientID:       clientID,
-		ProID:       proID,
+		ProID:          proID,
 		State:          models.WorkflowStateAwaitingProStart,
 		Version:        2,
 		UpdatedAt:      now,

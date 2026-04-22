@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go"
@@ -50,13 +51,14 @@ type GigEventPayload struct {
 
 // Producer publishes gig events to NATS for notification (and future feed) consumers
 type Producer struct {
-	nc      *nats.Conn
-	js      nats.JetStreamContext
-	subject string
+	nc                  *nats.Conn
+	js                  nats.JetStreamContext
+	subject             string
+	localizationSubject string
 }
 
 // NewProducer creates a NATS producer for gig events
-func NewProducer(servers []string, authToken, subject string) (*Producer, error) {
+func NewProducer(servers []string, authToken, subject, localizationSubject string) (*Producer, error) {
 	if len(servers) == 0 || subject == "" {
 		return nil, fmt.Errorf("NATS server URL and subject required")
 	}
@@ -77,9 +79,10 @@ func NewProducer(servers []string, authToken, subject string) (*Producer, error)
 		return nil, fmt.Errorf("create JetStream context: %w", err)
 	}
 	return &Producer{
-		nc:      nc,
-		js:      js,
-		subject: subject,
+		nc:                  nc,
+		js:                  js,
+		subject:             subject,
+		localizationSubject: localizationSubject,
 	}, nil
 }
 
@@ -103,6 +106,58 @@ func (p *Producer) Publish(ctx context.Context, payload GigEventPayload) error {
 	}
 	if _, err := p.js.PublishMsg(natsMsg, nats.Context(ctx)); err != nil {
 		return fmt.Errorf("publish %s event_id=%s aggregate_key=%s: %w", payload.Event, payload.EventID, payload.AggregateKey, err)
+	}
+	return nil
+}
+
+type LocalizationTextUpsertPayload struct {
+	ResourceType string `json:"resource_type"`
+	ResourceID   string `json:"resource_id"`
+	FieldName    string `json:"field_name"`
+	OwnerService string `json:"owner_service"`
+	SourceLocale string `json:"source_locale"`
+	SourceText   string `json:"source_text"`
+}
+
+type CloudEventEnvelope struct {
+	SpecVersion string          `json:"specversion"`
+	Type        string          `json:"type"`
+	Source      string          `json:"source"`
+	ID          string          `json:"id"`
+	Time        time.Time       `json:"time"`
+	Data        json.RawMessage `json:"data"`
+}
+
+func (p *Producer) PublishLocalizationTextUpsert(ctx context.Context, payload LocalizationTextUpsertPayload) error {
+	if p == nil || p.js == nil || strings.TrimSpace(p.localizationSubject) == "" || strings.TrimSpace(payload.SourceText) == "" {
+		return nil
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal localization payload: %w", err)
+	}
+	ce := CloudEventEnvelope{
+		SpecVersion: "1.0",
+		Type:        "vihi.localization.text.upserted.v1",
+		Source:      "/services/gig-service",
+		ID:          uuid.NewString(),
+		Time:        time.Now(),
+		Data:        body,
+	}
+	value, err := json.Marshal(ce)
+	if err != nil {
+		return fmt.Errorf("marshal localization cloudevent: %w", err)
+	}
+	msg := &nats.Msg{
+		Subject: p.localizationSubject,
+		Data:    value,
+		Header: nats.Header{
+			"X-Message-Key": []string{payload.ResourceType + ":" + payload.ResourceID + ":" + payload.FieldName},
+			"Nats-Msg-Id":   []string{ce.ID},
+		},
+	}
+	if _, err := p.js.PublishMsg(msg, nats.Context(ctx)); err != nil {
+		return fmt.Errorf("publish localization text upsert: %w", err)
 	}
 	return nil
 }

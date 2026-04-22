@@ -17,4 +17,3 @@ func protoUrgencyFromStorage(value string) gigv1.GigUrgency {
 		return gigv1.GigUrgency_GIG_URGENCY_UNSPECIFIED
 	}
 }
-

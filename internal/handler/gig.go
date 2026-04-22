@@ -11,6 +11,7 @@ import (
 	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/gig/v1/gigv1connect"
+	gigclient "git.xsenth.com/neosenth/vihi-gig-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/service"
@@ -35,11 +36,12 @@ var (
 // ================================================================
 
 type GigHandler struct {
-	gigService *service.GigService
+	gigService         *service.GigService
+	localizationClient *gigclient.LocalizationClient
 }
 
-func NewGigHandler(gigService *service.GigService) *GigHandler {
-	return &GigHandler{gigService: gigService}
+func NewGigHandler(gigService *service.GigService, localizationClient *gigclient.LocalizationClient) *GigHandler {
+	return &GigHandler{gigService: gigService, localizationClient: localizationClient}
 }
 
 var _ gigv1connect.GigServiceHandler = (*GigHandler)(nil)
@@ -51,6 +53,67 @@ func (h *GigHandler) setMediaTokenCookie(resp interface{ Header() http.Header })
 	}
 	cookie := fmt.Sprintf("vihi_media_token=%s; Path=/; Max-Age=21600; Secure; HttpOnly; SameSite=None", token)
 	resp.Header().Add("Set-Cookie", cookie)
+}
+
+func (h *GigHandler) localizeGigProto(ctx context.Context, locale string, gig *gigv1.Gig) *gigv1.Gig {
+	if gig == nil {
+		return nil
+	}
+	localized := h.localizeGigProtos(ctx, locale, []*gigv1.Gig{gig})
+	if len(localized) == 0 {
+		return gig
+	}
+	return localized[0]
+}
+
+func (h *GigHandler) localizeGigProtos(ctx context.Context, locale string, gigs []*gigv1.Gig) []*gigv1.Gig {
+	locale = strings.TrimSpace(locale)
+	if h.localizationClient == nil || locale == "" || len(gigs) == 0 {
+		return gigs
+	}
+	keys := make([]gigclient.LocalizationResourceKey, 0, len(gigs)*2)
+	for _, gig := range gigs {
+		if gig == nil || strings.TrimSpace(gig.GetId()) == "" {
+			continue
+		}
+		keys = append(keys, gigclient.LocalizationResourceKey{
+			ResourceType: "gig",
+			ResourceID:   gig.GetId(),
+			FieldName:    "title",
+		})
+		if gig.GetDescription() != nil && strings.TrimSpace(gig.GetDescription().GetSourceText()) != "" {
+			keys = append(keys, gigclient.LocalizationResourceKey{
+				ResourceType: "gig",
+				ResourceID:   gig.GetId(),
+				FieldName:    "description",
+			})
+		}
+	}
+	resolved, err := h.localizationClient.BatchResolveText(ctx, locale, keys)
+	if err != nil {
+		log.Printf("[gig-localization] resolve locale=%s keys=%d: %v", locale, len(keys), err)
+		return gigs
+	}
+	for _, gig := range gigs {
+		if gig == nil || strings.TrimSpace(gig.GetId()) == "" {
+			continue
+		}
+		if title := resolved[gigclient.LocalizationResourceKey{
+			ResourceType: "gig",
+			ResourceID:   gig.GetId(),
+			FieldName:    "title",
+		}]; title != nil {
+			gig.Title = title
+		}
+		if description := resolved[gigclient.LocalizationResourceKey{
+			ResourceType: "gig",
+			ResourceID:   gig.GetId(),
+			FieldName:    "description",
+		}]; description != nil {
+			gig.Description = description
+		}
+	}
+	return gigs
 }
 
 // ================== GIG CRUD ==================
@@ -107,7 +170,7 @@ func (h *GigHandler) GetGig(
 	}
 
 	return connect.NewResponse(&gigv1.GetGigResponse{
-		Gig: gigToProto(gig),
+		Gig: h.localizeGigProto(ctx, req.Msg.GetLocaleContext().GetLocale(), gigToProto(gig)),
 	}), nil
 }
 
@@ -187,8 +250,9 @@ func (h *GigHandler) ListMyPostedGigs(
 		return nil, errutil.ToConnectError(err)
 	}
 
+	gigProtos := h.localizeGigProtos(ctx, req.Msg.GetLocaleContext().GetLocale(), gigsToProto(gigs))
 	return connect.NewResponse(&gigv1.ListMyPostedGigsResponse{
-		Gigs:       gigsToProto(gigs),
+		Gigs:       gigProtos,
 		Pagination: createPaginationResponse(page, pageSize, total),
 	}), nil
 }

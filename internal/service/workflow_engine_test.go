@@ -24,15 +24,15 @@ func TestWorkflowActionsForViewer_MatchesWorkflowV3(t *testing.T) {
 	proID := uuid.New()
 
 	cases := []struct {
-		name              string
-		state             string
-		viewerID          uuid.UUID
-		wantPrimary       gigv1.GigWorkflowActionType
-		wantLabel         string
-		wantAttention     bool
-		wantSecondary     int
-		wantNoPrimary     bool
-		clientReviewAt    bool
+		name           string
+		state          string
+		viewerID       uuid.UUID
+		wantPrimary    gigv1.GigWorkflowActionType
+		wantLabel      string
+		wantAttention  bool
+		wantSecondary  int
+		wantNoPrimary  bool
+		clientReviewAt bool
 		proReviewAt    bool
 	}{
 		{
@@ -103,7 +103,7 @@ func TestWorkflowActionsForViewer_MatchesWorkflowV3(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			workflow := &models.GigWorkflowInstance{
 				ClientID: clientID,
-				ProID: proID,
+				ProID:    proID,
 				State:    tc.state,
 			}
 			if tc.clientReviewAt {
@@ -174,7 +174,7 @@ func TestBuildConversationWorkflowViews_ForV3States_IncludePosterAndWorker(t *te
 				ID:             uuid.New(),
 				ConversationID: conversationID,
 				ClientID:       clientID,
-				ProID:       proID,
+				ProID:          proID,
 				State:          state,
 				Version:        7,
 				UpdatedAt:      now,
@@ -204,13 +204,13 @@ func TestBuildConversationWorkflowViews_CompletedPendingReviewRemainsActionable(
 		Currency: "INR",
 	}
 	workflow := &models.GigWorkflowInstance{
-		ID:             uuid.New(),
-		ConversationID: conversationID,
-		ClientID:       clientID,
-		ProID:       proID,
-		State:          models.WorkflowStateCompleted,
-		Version:        8,
-		UpdatedAt:      now,
+		ID:                      uuid.New(),
+		ConversationID:          conversationID,
+		ClientID:                clientID,
+		ProID:                   proID,
+		State:                   models.WorkflowStateCompleted,
+		Version:                 8,
+		UpdatedAt:               now,
 		ClientReviewSubmittedAt: sqlNullTimeNow(),
 	}
 
