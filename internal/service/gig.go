@@ -14,6 +14,7 @@ import (
 	contentv1 "git.xsenth.com/neosenth/vihi-gen-go/content/v1"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/config"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/locale"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-gig-service/pkg/errutil"
@@ -2346,9 +2347,7 @@ func (s *GigService) publishGigLocalizationUpserts(ctx context.Context, gig *mod
 }
 
 func normalizeLocale(value string) string {
-	value = strings.TrimSpace(strings.ToLower(value))
-	value = strings.ReplaceAll(value, "_", "-")
-	return value
+	return locale.Normalize(value, "")
 }
 
 func localizedText(sourceLocale, text string) *commonv1.LocalizedText {

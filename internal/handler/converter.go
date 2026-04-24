@@ -2,11 +2,11 @@ package handler
 
 import (
 	"database/sql"
-	"strings"
 	"time"
 
 	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/locale"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
 )
@@ -218,9 +218,7 @@ func localizedText(sourceLocale, text string) *commonv1.LocalizedText {
 }
 
 func normalizeLocale(value string) string {
-	value = strings.TrimSpace(strings.ToLower(value))
-	value = strings.ReplaceAll(value, "_", "-")
-	return value
+	return locale.Normalize(value, "")
 }
 
 func placeQuoteRequestToModel(req *gigv1.PlaceQuoteRequest) *models.Quote {
