@@ -8,10 +8,10 @@ BEGIN
         CREATE EXTENSION IF NOT EXISTS pgcrypto;
     ELSE
         IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'postgis') THEN
-            RAISE NOTICE 'Extension "postgis" not found and user % does not have permissions to create it.', current_user;
+            RAISE EXCEPTION 'Extension "postgis" is required before running gig init schema as user %.', current_user;
         END IF;
         IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgcrypto') THEN
-            RAISE NOTICE 'Extension "pgcrypto" not found and user % does not have permissions to create it.', current_user;
+            RAISE EXCEPTION 'Extension "pgcrypto" is required before running gig init schema as user %.', current_user;
         END IF;
     END IF;
 END $$;
@@ -28,8 +28,8 @@ CREATE TABLE IF NOT EXISTS gigs (
     description       TEXT,
     title_locale      TEXT NOT NULL DEFAULT '',
     description_locale TEXT NOT NULL DEFAULT '',
-    gig_type          VARCHAR(20) NOT NULL,
-    urgency           VARCHAR(20) NOT NULL,
+    gig_type          VARCHAR(20) NOT NULL DEFAULT 'onsite',
+    urgency           VARCHAR(20) NOT NULL DEFAULT 'regular',
 
     estimated_price   BIGINT,
     accepted_price    BIGINT,
@@ -115,18 +115,79 @@ CREATE TABLE IF NOT EXISTS ratings (
 
     score         INT NOT NULL CHECK (score >= 1 AND score <= 5),
     review_text   TEXT,
-    photo_urls    TEXT[] DEFAULT '{}',
-    video_urls    TEXT[] DEFAULT '{}',
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at    TIMESTAMPTZ,
+    deleted_by    UUID,
+    helpful_count INT NOT NULL DEFAULT 0,
+    not_helpful_count INT NOT NULL DEFAULT 0,
 
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-
-    CONSTRAINT uq_gig_rater UNIQUE (gig_id, rater_id)
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Indexes for ratings
 CREATE INDEX idx_ratings_gig_id ON ratings (gig_id);
 CREATE INDEX idx_ratings_rated_user ON ratings (rated_user_id);
-CREATE INDEX idx_ratings_rated_user_created_at ON ratings (rated_user_id, created_at DESC);
+CREATE UNIQUE INDEX uq_ratings_gig_rater_active
+    ON ratings (gig_id, rater_id)
+    WHERE deleted_at IS NULL;
+CREATE INDEX idx_ratings_gig_id_active
+    ON ratings (gig_id, created_at DESC, id DESC)
+    WHERE deleted_at IS NULL;
+CREATE INDEX idx_ratings_rated_user_active
+    ON ratings (rated_user_id, created_at DESC, id DESC)
+    WHERE deleted_at IS NULL;
+
+CREATE TABLE IF NOT EXISTS review_media_uploads (
+    confirmed_upload_id UUID PRIMARY KEY,
+    owner_user_id UUID NOT NULL,
+    media_kind VARCHAR(16) NOT NULL,
+    source_url TEXT NOT NULL,
+    thumbnail_url TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    width INT NOT NULL DEFAULT 0,
+    height INT NOT NULL DEFAULT 0,
+    duration_ms BIGINT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    consumed_at TIMESTAMPTZ,
+    consumed_by_rating_id UUID REFERENCES ratings(id) ON DELETE SET NULL,
+    CONSTRAINT review_media_uploads_media_kind_chk CHECK (media_kind IN ('image', 'video'))
+);
+
+CREATE INDEX idx_review_media_uploads_owner
+    ON review_media_uploads (owner_user_id, created_at DESC);
+CREATE INDEX idx_review_media_uploads_consumed
+    ON review_media_uploads (consumed_by_rating_id);
+
+CREATE TABLE IF NOT EXISTS review_media (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    rating_id UUID NOT NULL REFERENCES ratings(id) ON DELETE CASCADE,
+    kind VARCHAR(16) NOT NULL,
+    source_url TEXT NOT NULL,
+    thumbnail_url TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    width INT NOT NULL DEFAULT 0,
+    height INT NOT NULL DEFAULT 0,
+    duration_ms BIGINT NOT NULL DEFAULT 0,
+    sort_order INT NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT review_media_kind_chk CHECK (kind IN ('image', 'video'))
+);
+
+CREATE INDEX idx_review_media_rating_id
+    ON review_media (rating_id, sort_order ASC, created_at ASC, id ASC);
+
+CREATE TABLE IF NOT EXISTS rating_feedback_votes (
+    rating_id UUID NOT NULL REFERENCES ratings(id) ON DELETE CASCADE,
+    voter_id UUID NOT NULL,
+    vote VARCHAR(16) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (rating_id, voter_id),
+    CONSTRAINT rating_feedback_votes_vote_chk CHECK (vote IN ('helpful', 'not_helpful'))
+);
+
+CREATE INDEX idx_rating_feedback_votes_voter
+    ON rating_feedback_votes (voter_id, updated_at DESC);
 
 -- ============================================
 -- CANCELLATION RECORDS
@@ -164,6 +225,7 @@ CREATE TABLE IF NOT EXISTS gig_orders (
 );
 
 CREATE UNIQUE INDEX uq_gig_orders_gig_id ON gig_orders (gig_id);
+CREATE INDEX idx_gig_orders_hired_quote_id ON gig_orders (hired_quote_id);
 CREATE INDEX idx_gig_orders_client_id ON gig_orders (client_id);
 CREATE INDEX idx_gig_orders_pro_id ON gig_orders (pro_id);
 CREATE INDEX idx_gig_orders_status ON gig_orders (status);
@@ -232,6 +294,9 @@ CREATE INDEX idx_gig_workflow_events_workflow_created
     ON gig_workflow_events(workflow_instance_id, created_at DESC);
 CREATE INDEX idx_gig_workflow_events_gig_created
     ON gig_workflow_events(gig_id, created_at DESC);
+CREATE INDEX idx_gig_workflow_events_quote_created
+    ON gig_workflow_events(quote_id, created_at DESC)
+    WHERE quote_id IS NOT NULL;
 CREATE INDEX idx_gig_workflow_events_conversation_created
     ON gig_workflow_events(conversation_id, created_at DESC);
 

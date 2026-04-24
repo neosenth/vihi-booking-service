@@ -10,9 +10,12 @@ DROP TABLE IF EXISTS gig_workflow_events;
 DROP TABLE IF EXISTS gig_workflow_instances;
 DROP TABLE IF EXISTS gig_orders;
 DROP TABLE IF EXISTS cancellation_records;
+DROP TABLE IF EXISTS rating_feedback_votes;
+DROP TABLE IF EXISTS review_media;
+DROP TABLE IF EXISTS review_media_uploads;
 DROP TABLE IF EXISTS ratings;
 DROP TABLE IF EXISTS quote_quotas;
 DROP TABLE IF EXISTS quotes;
 DROP TABLE IF EXISTS gigs;
 
-DROP EXTENSION IF EXISTS postgis;
+-- Extensions are intentionally retained because they can be shared/operator-managed.
