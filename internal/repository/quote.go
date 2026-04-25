@@ -338,8 +338,9 @@ func (r *QuoteRepository) ListByQuoterID(ctx context.Context, quoterID uuid.UUID
 	return quotes, total, nil
 }
 
-// ListReceivedQuoteGigSummaries lists poster-owned gigs with active received quotes.
-// The returned state is derived at the gig level: accepted wins over pending.
+// ListReceivedQuoteGigSummaries lists poster-owned gigs with received quotes.
+// The returned state is derived at the gig level: accepted wins over pending,
+// and rejected applies only when no active quote remains.
 func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 	ctx context.Context,
 	clientID uuid.UUID,
@@ -356,11 +357,13 @@ func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 				g.currency AS gig_currency,
 				COUNT(*)::int AS active_quote_count,
 				MAX(q.created_at) AS latest_quote_at,
-				BOOL_OR(q.status IN ('accepted', 'hired')) AS has_accepted
+				BOOL_OR(q.status IN ('accepted', 'hired')) AS has_accepted,
+				BOOL_OR(q.status = 'pending') AS has_pending,
+				BOOL_OR(q.status = 'rejected') AS has_rejected
 			FROM gigs g
 			JOIN quotes q ON q.gig_id = g.id
 			WHERE g.client_id = $1
-			  AND q.status IN ('pending', 'accepted', 'hired')
+			  AND q.status IN ('pending', 'accepted', 'hired', 'rejected')
 			GROUP BY g.id, g.content_id, g.title, g.currency
 		),
 		best_quotes AS (
@@ -370,7 +373,7 @@ func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 				COALESCE(NULLIF(q.currency, ''), a.gig_currency) AS currency
 			FROM quotes q
 			JOIN active_quote_rollups a ON a.gig_id = q.gig_id
-			WHERE q.status IN ('pending', 'accepted', 'hired')
+			WHERE q.status IN ('pending', 'accepted', 'hired', 'rejected')
 			ORDER BY q.gig_id, q.amount ASC, q.created_at DESC, q.id DESC
 		),
 		received_quote_gigs AS (
@@ -380,6 +383,8 @@ func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 				a.gig_title,
 				CASE
 					WHEN a.has_accepted THEN 'accepted'
+					WHEN a.has_pending THEN 'pending'
+					WHEN a.has_rejected THEN 'rejected'
 					ELSE 'pending'
 				END AS received_state,
 				a.active_quote_count,
@@ -433,7 +438,11 @@ func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 			latest_quote_at
 		FROM received_quote_gigs` + whereClause + fmt.Sprintf(`
 		ORDER BY
-			CASE WHEN received_state = 'pending' THEN 0 ELSE 1 END,
+			CASE
+				WHEN received_state = 'pending' THEN 0
+				WHEN received_state = 'accepted' THEN 1
+				ELSE 2
+			END,
 			latest_quote_at DESC,
 			gig_id ASC
 		LIMIT $%d OFFSET $%d`, limitPosition, offsetPosition)

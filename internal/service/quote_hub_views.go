@@ -122,6 +122,8 @@ func LoadReceivedQuoteGigStateFilter(
 		return models.QuoteStatusPending
 	case gigv1.ReceivedQuoteGigState_RECEIVED_QUOTE_GIG_STATE_ACCEPTED:
 		return models.QuoteStatusAccepted
+	case gigv1.ReceivedQuoteGigState_RECEIVED_QUOTE_GIG_STATE_REJECTED:
+		return models.QuoteStatusRejected
 	default:
 		return ""
 	}
@@ -135,6 +137,8 @@ func receivedQuoteGigStateToProto(
 		return gigv1.ReceivedQuoteGigState_RECEIVED_QUOTE_GIG_STATE_PENDING
 	case models.QuoteStatusAccepted:
 		return gigv1.ReceivedQuoteGigState_RECEIVED_QUOTE_GIG_STATE_ACCEPTED
+	case models.QuoteStatusRejected:
+		return gigv1.ReceivedQuoteGigState_RECEIVED_QUOTE_GIG_STATE_REJECTED
 	default:
 		return gigv1.ReceivedQuoteGigState_RECEIVED_QUOTE_GIG_STATE_UNSPECIFIED
 	}
