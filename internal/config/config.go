@@ -21,6 +21,7 @@ type Config struct {
 	UserService         UserServiceConfig
 	ChatService         ChatServiceConfig
 	ContentService      ContentServiceConfig
+	VerificationService VerificationServiceConfig
 	LocalizationService LocalizationServiceConfig
 }
 
@@ -120,6 +121,13 @@ type ContentServiceConfig struct {
 	BaseURL string
 }
 
+type VerificationServiceConfig struct {
+	BaseURL            string
+	InternalAPIToken   string
+	Timeout            time.Duration
+	EnforcementEnabled bool
+}
+
 type LocalizationServiceConfig struct {
 	BaseURL string
 	Timeout time.Duration
@@ -201,6 +209,12 @@ func Load() (*Config, error) {
 		ContentService: ContentServiceConfig{
 			BaseURL: getEnvOrDefault("CONTENT_SERVICE_BASE_URL", "http://localhost:8016"),
 		},
+		VerificationService: VerificationServiceConfig{
+			BaseURL:            getEnvOrDefault("VERIFICATION_SERVICE_BASE_URL", "http://localhost:8022"),
+			InternalAPIToken:   getEnvOrDefault("VERIFICATION_INTERNAL_API_TOKEN", ""),
+			Timeout:            getEnvAsDurationOrDefault("VERIFICATION_SERVICE_TIMEOUT", 3*time.Second),
+			EnforcementEnabled: getEnvAsBoolOrDefault("VERIFICATION_ENFORCEMENT_ENABLED", true),
+		},
 		LocalizationService: LocalizationServiceConfig{
 			BaseURL: getEnvOrDefault("LOCALIZATION_SERVICE_URL", "http://localhost:8021"),
 			Timeout: getEnvAsDurationOrDefault("LOCALIZATION_SERVICE_TIMEOUT", 3*time.Second),
@@ -265,6 +279,14 @@ func (c *Config) Validate() error {
 	}
 	if err := validateUpstreamBaseURL("CONTENT_SERVICE_BASE_URL", c.ContentService.BaseURL, c.Service.Environment); err != nil {
 		return err
+	}
+	if c.VerificationService.EnforcementEnabled {
+		if err := validateUpstreamBaseURL("VERIFICATION_SERVICE_BASE_URL", c.VerificationService.BaseURL, c.Service.Environment); err != nil {
+			return err
+		}
+		if len(strings.TrimSpace(c.VerificationService.InternalAPIToken)) < 24 {
+			return fmt.Errorf("VERIFICATION_INTERNAL_API_TOKEN must be at least 24 characters when verification enforcement is enabled")
+		}
 	}
 	if strings.TrimSpace(c.S3.AccessKeyID) == "" {
 		return fmt.Errorf("S3_ACCESS_KEY_ID is required")

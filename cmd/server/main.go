@@ -82,6 +82,18 @@ func main() {
 	contentClient := client.NewContentClient(cfg.ContentService.BaseURL, 5*time.Second)
 	log.Printf("Content service client initialized: %s", cfg.ContentService.BaseURL)
 
+	var verificationClient *client.VerificationClient
+	if cfg.VerificationService.EnforcementEnabled {
+		verificationClient = client.NewVerificationClient(
+			cfg.VerificationService.BaseURL,
+			cfg.VerificationService.InternalAPIToken,
+			cfg.VerificationService.Timeout,
+		)
+		log.Printf("Verification service client initialized: %s", cfg.VerificationService.BaseURL)
+	} else {
+		log.Println("Verification enforcement disabled")
+	}
+
 	localizationClient := client.NewLocalizationClient(cfg.LocalizationService.BaseURL, cfg.LocalizationService.Timeout)
 	log.Printf("Localization service client initialized: %s", cfg.LocalizationService.BaseURL)
 
@@ -128,6 +140,7 @@ func main() {
 		userClient,
 		chatClient,
 		contentClient,
+		verificationClient,
 		s3Client,
 		redisClient,
 		gigProducer,

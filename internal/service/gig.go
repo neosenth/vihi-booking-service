@@ -39,22 +39,23 @@ const (
 
 // GigService coordinates business logic for all gig operations
 type GigService struct {
-	gigRepo           *repository.GigRepository
-	orderRepo         *repository.OrderRepository
-	workflowRepo      *repository.WorkflowRepository
-	workflowEventRepo *repository.WorkflowEventRepository
-	outboxRepo        *repository.WorkflowOutboxRepository
-	quoteRepo         *repository.QuoteRepository
-	quotaRepo         *repository.QuotaRepository
-	ratingRepo        *repository.RatingRepository
-	cancellationRepo  *repository.CancellationRepository
-	userClient        *client.UserClient
-	chatClient        *client.ChatClient
-	contentClient     *client.ContentClient
-	s3Client          *s3storage.Client
-	redisClient       *redis.Client
-	gigProducer       *natspkg.Producer
-	cfg               *config.Config
+	gigRepo            *repository.GigRepository
+	orderRepo          *repository.OrderRepository
+	workflowRepo       *repository.WorkflowRepository
+	workflowEventRepo  *repository.WorkflowEventRepository
+	outboxRepo         *repository.WorkflowOutboxRepository
+	quoteRepo          *repository.QuoteRepository
+	quotaRepo          *repository.QuotaRepository
+	ratingRepo         *repository.RatingRepository
+	cancellationRepo   *repository.CancellationRepository
+	userClient         *client.UserClient
+	chatClient         *client.ChatClient
+	contentClient      *client.ContentClient
+	verificationClient *client.VerificationClient
+	s3Client           *s3storage.Client
+	redisClient        *redis.Client
+	gigProducer        *natspkg.Producer
+	cfg                *config.Config
 }
 
 // NewGigService creates a new gig service
@@ -71,28 +72,30 @@ func NewGigService(
 	userClient *client.UserClient,
 	chatClient *client.ChatClient,
 	contentClient *client.ContentClient,
+	verificationClient *client.VerificationClient,
 	s3Client *s3storage.Client,
 	redisClient *redis.Client,
 	gigProducer *natspkg.Producer,
 	cfg *config.Config,
 ) *GigService {
 	return &GigService{
-		gigRepo:           gigRepo,
-		orderRepo:         orderRepo,
-		workflowRepo:      workflowRepo,
-		workflowEventRepo: workflowEventRepo,
-		outboxRepo:        outboxRepo,
-		quoteRepo:         quoteRepo,
-		quotaRepo:         quotaRepo,
-		ratingRepo:        ratingRepo,
-		cancellationRepo:  cancellationRepo,
-		userClient:        userClient,
-		chatClient:        chatClient,
-		contentClient:     contentClient,
-		s3Client:          s3Client,
-		redisClient:       redisClient,
-		gigProducer:       gigProducer,
-		cfg:               cfg,
+		gigRepo:            gigRepo,
+		orderRepo:          orderRepo,
+		workflowRepo:       workflowRepo,
+		workflowEventRepo:  workflowEventRepo,
+		outboxRepo:         outboxRepo,
+		quoteRepo:          quoteRepo,
+		quotaRepo:          quotaRepo,
+		ratingRepo:         ratingRepo,
+		cancellationRepo:   cancellationRepo,
+		userClient:         userClient,
+		chatClient:         chatClient,
+		contentClient:      contentClient,
+		verificationClient: verificationClient,
+		s3Client:           s3Client,
+		redisClient:        redisClient,
+		gigProducer:        gigProducer,
+		cfg:                cfg,
 	}
 }
 
@@ -111,6 +114,42 @@ func (s *GigService) gigContentThumbnailURL(ctx context.Context, contentID uuid.
 		return ""
 	}
 	return strings.TrimSpace(item.GetHeroMedia().GetThumbnailUrl())
+}
+
+func (s *GigService) ensureQuoteEligibility(ctx context.Context, userID uuid.UUID, action string) error {
+	if !s.cfg.VerificationService.EnforcementEnabled {
+		return nil
+	}
+	if s.verificationClient == nil {
+		return errutil.WrapError(errutil.ErrUnavailable, "verification service client is not configured")
+	}
+	summary, err := s.gigRepo.GetUserGigSummary(ctx, userID)
+	if err != nil {
+		return errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("get completed gig count for verification policy: %v", err))
+	}
+	completedProGigs := 0
+	if summary != nil {
+		completedProGigs = summary.CompletedGigsAsProCount
+	}
+	decision, err := s.verificationClient.EvaluateQuoteEligibility(ctx, client.QuoteEligibilityRequest{
+		UserID:                userID,
+		CompletedProGigsCount: completedProGigs,
+		Action:                action,
+	})
+	if err != nil {
+		return errutil.WrapError(errutil.ErrUnavailable, fmt.Sprintf("evaluate verification policy: %v", err))
+	}
+	if decision == nil {
+		return errutil.WrapError(errutil.ErrUnavailable, "verification service returned an empty policy decision")
+	}
+	if decision.Allowed {
+		return nil
+	}
+	message := strings.TrimSpace(decision.Message)
+	if message == "" {
+		message = "identity verification is required before this gig action"
+	}
+	return errutil.NewVerificationRequiredError(decision.RequiredVerification, decision.ReasonCode, message)
 }
 
 // ==================== GIG CRUD ====================
@@ -344,6 +383,10 @@ func (s *GigService) PlaceQuote(ctx context.Context, userID uuid.UUID, quote *mo
 	// 2. Can't quote on own gig
 	if gig.ClientID == userID {
 		return nil, nil, errutil.ErrSelfQuote
+	}
+
+	if err := s.ensureQuoteEligibility(ctx, userID, "place_quote"); err != nil {
+		return nil, nil, err
 	}
 
 	// 3. Check for duplicate quote
@@ -597,6 +640,9 @@ func (s *GigService) AcceptQuote(ctx context.Context, userID uuid.UUID, quoteID 
 	if quote.Status != models.QuoteStatusPending {
 		return nil, errutil.ErrQuoteNotPending
 	}
+	if err := s.ensureQuoteEligibility(ctx, quote.QuoterID, "accept_quote"); err != nil {
+		return nil, err
+	}
 
 	// 1. Create (or get) chat conversation between client and quoter.
 	conversationID, err := s.chatClient.GetOrCreateConversation(ctx, userID.String(), quote.QuoterID.String(), gig.ID.String())
@@ -804,6 +850,9 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 	}
 	if quote.Status != models.QuoteStatusAccepted {
 		return nil, nil, errutil.ErrQuoteNotAccepted
+	}
+	if err := s.ensureQuoteEligibility(ctx, quote.QuoterID, "hire_quoter"); err != nil {
+		return nil, nil, err
 	}
 
 	otherQuotesByID := map[uuid.UUID]*models.Quote{}
