@@ -12,6 +12,9 @@ func TestNormalizeCanonicalIndiaLocales(t *testing.T) {
 		"EN-in": "en-IN",
 		"hi":    "hi-IN",
 		"ta-IN": "ta-IN",
+		"or":    "or-IN",
+		"or-IN": "or-IN",
+		"or_IN": "or-IN",
 	}
 	for input, want := range cases {
 		if got := Normalize(input, Default); got != want {
