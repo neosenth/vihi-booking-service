@@ -93,6 +93,8 @@ type NATSConfig struct {
 type NATSSubjects struct {
 	GigEvents          string
 	LocalizationUpsert string
+	LocalizationDelete string
+	UserEvents         string
 }
 
 // GigConfig holds gig-specific settings
@@ -189,6 +191,8 @@ func Load() (*Config, error) {
 			Subjects: NATSSubjects{
 				GigEvents:          getEnvOrDefault("NATS_SUBJECT_GIG_EVENTS", "vihi.gig.events.v1"),
 				LocalizationUpsert: getEnvOrDefault("NATS_SUBJECT_LOCALIZATION_TEXT_UPSERT", "vihi.localization.text.upserted.v1"),
+				LocalizationDelete: getEnvOrDefault("NATS_SUBJECT_LOCALIZATION_TEXT_DELETE", "vihi.localization.text.deleted.v1"),
+				UserEvents:         getEnvOrDefault("NATS_SUBJECT_USER_EVENTS", "vihi.user.events.v1"),
 			},
 		},
 		Gig: GigConfig{

@@ -14,6 +14,7 @@ import (
 
 	"connectrpc.com/connect"
 	"connectrpc.com/grpcreflect"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/accountdeletion"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/config"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/handler"
@@ -146,6 +147,15 @@ func main() {
 		gigProducer,
 		cfg,
 	)
+	deletionWorkerCtx, deletionWorkerCancel := context.WithCancel(context.Background())
+	defer deletionWorkerCancel()
+	deletionWorker := accountdeletion.NewWorker(db, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.Subjects.UserEvents, cfg.NATS.Subjects.LocalizationDelete)
+	if err := deletionWorker.Start(deletionWorkerCtx); err != nil {
+		log.Printf("Account deletion worker disabled: %v", err)
+	} else {
+		defer deletionWorker.Stop()
+		log.Println("Account deletion worker started")
+	}
 
 	// Initialize handlers
 	gigHandler := handler.NewGigHandler(gigService, localizationClient)
