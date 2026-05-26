@@ -347,6 +347,53 @@ func (r *GigRepository) ListByClientID(ctx context.Context, clientID uuid.UUID, 
 	return gigs, total, nil
 }
 
+func (r *GigRepository) ListForReview(ctx context.Context, userID *uuid.UUID, status, searchQuery string, page, pageSize int) ([]*models.Gig, int64, error) {
+	conditions := make([]string, 0, 3)
+	args := make([]any, 0, 5)
+	addArg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+	if userID != nil {
+		p := addArg(*userID)
+		conditions = append(conditions, "(client_id = "+p+" OR hired_user_id = "+p+")")
+	}
+	if strings.TrimSpace(status) != "" {
+		conditions = append(conditions, "status = "+addArg(strings.TrimSpace(status)))
+	}
+	if strings.TrimSpace(searchQuery) != "" {
+		p := addArg("%" + strings.TrimSpace(searchQuery) + "%")
+		conditions = append(conditions, "(id::text ILIKE "+p+" OR content_id::text ILIKE "+p+" OR title ILIKE "+p+")")
+	}
+	whereSQL := ""
+	if len(conditions) > 0 {
+		whereSQL = " WHERE " + strings.Join(conditions, " AND ")
+	}
+	countQ := "SELECT COUNT(*) FROM gigs" + whereSQL
+	var total int64
+	if err := r.db.GetContext(ctx, &total, countQ, args...); err != nil {
+		return nil, 0, fmt.Errorf("count gigs for review: %w", err)
+	}
+	limitParam := addArg(pageSize)
+	offsetParam := addArg((page - 1) * pageSize)
+	dataQ := `SELECT ` + gigSelectColumns + ` FROM gigs` + whereSQL + `
+		ORDER BY updated_at DESC
+		LIMIT ` + limitParam + ` OFFSET ` + offsetParam
+	gigs := []*models.Gig{}
+	if err := r.db.SelectContext(ctx, &gigs, dataQ, args...); err != nil {
+		return nil, 0, fmt.Errorf("list gigs for review: %w", err)
+	}
+	return gigs, total, nil
+}
+
+func (r *GigRepository) CountCreatedSince(ctx context.Context, since time.Time) (int64, error) {
+	var count int64
+	if err := r.db.GetContext(ctx, &count, `SELECT COUNT(*) FROM gigs WHERE created_at >= $1`, since); err != nil {
+		return 0, fmt.Errorf("count gigs created since: %w", err)
+	}
+	return count, nil
+}
+
 // ListCompletedAsPro lists gigs completed by the user as the hired pro for another client's gig.
 func (r *GigRepository) ListCompletedAsPro(ctx context.Context, userID uuid.UUID, page, pageSize int) ([]*models.Gig, int64, error) {
 	countQuery := `

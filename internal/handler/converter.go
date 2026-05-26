@@ -61,6 +61,39 @@ func gigToProto(j *models.Gig) *gigv1.Gig {
 	return pb
 }
 
+func gigForReviewToProto(j *models.Gig) *gigv1.GigForReview {
+	if j == nil {
+		return nil
+	}
+	return &gigv1.GigForReview{
+		GigId:          j.ID.String(),
+		ContentId:      j.ContentID.String(),
+		ClientId:       j.ClientID.String(),
+		Title:          j.Title,
+		Status:         gigStatusToProto(j.Status),
+		Currency:       j.Currency,
+		EstimatedPrice: nullInt64Value(j.EstimatedPrice),
+		AcceptedPrice:  nullInt64Value(j.AcceptedPrice),
+		CreatedAt:      j.CreatedAt.Unix(),
+		UpdatedAt:      j.UpdatedAt.Unix(),
+	}
+}
+
+func gigsForReviewToProto(gigs []*models.Gig) []*gigv1.GigForReview {
+	out := make([]*gigv1.GigForReview, 0, len(gigs))
+	for _, gig := range gigs {
+		out = append(out, gigForReviewToProto(gig))
+	}
+	return out
+}
+
+func nullInt64Value(value sql.NullInt64) int64 {
+	if !value.Valid {
+		return 0
+	}
+	return value.Int64
+}
+
 func quoteToProto(b *models.Quote) *gigv1.Quote {
 	if b == nil {
 		return nil

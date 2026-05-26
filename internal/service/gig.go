@@ -346,6 +346,64 @@ func (s *GigService) ListMyPostedGigs(ctx context.Context, userID uuid.UUID, sta
 	return gigs, total, nil
 }
 
+func (s *GigService) ListGigsForReview(ctx context.Context, userID *uuid.UUID, status, query string, page, pageSize int) ([]*models.Gig, int64, error) {
+	if page <= 0 {
+		page = 1
+	}
+	if pageSize <= 0 {
+		pageSize = 50
+	}
+	if pageSize > 100 {
+		pageSize = 100
+	}
+	return s.gigRepo.ListForReview(ctx, userID, status, query, page, pageSize)
+}
+
+func (s *GigService) CancelGigForStaff(ctx context.Context, gigID uuid.UUID, actorID uuid.UUID, reason string) (*models.Gig, error) {
+	reason = strings.TrimSpace(reason)
+	gig, err := s.gigRepo.GetByID(ctx, gigID)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("get gig for staff cancel: %v", err))
+	}
+	if gig == nil {
+		return nil, errutil.ErrNotFound
+	}
+	if gig.Status == models.GigStatusCompleted || gig.Status == models.GigStatusCancelled || gig.Status == models.GigStatusExpired {
+		return gig, nil
+	}
+	tx, err := s.quoteRepo.BeginTx(ctx)
+	if err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "begin staff cancel gig tx")
+	}
+	defer tx.Rollback()
+	if err := s.gigRepo.UpdateStatusTx(ctx, tx, gigID, models.GigStatusCancelled); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, fmt.Sprintf("staff cancel gig: %v", err))
+	}
+	if s.orderRepo != nil {
+		if err := s.orderRepo.CloseByGigIDTx(ctx, tx, gigID, models.OrderStatusCancelledByClient); err != nil {
+			return nil, errutil.WrapError(errutil.ErrInternal, "close order on staff cancel gig")
+		}
+	}
+	gig.Status = models.GigStatusCancelled
+	if err := s.enqueueGigLifecycleOutboxTx(ctx, tx, gig, nil, actorID, natspkg.GigEventPayload{
+		Event:       natspkg.EventCancelled,
+		ClientID:    gig.ClientID.String(),
+		GigTitle:    gig.Title,
+		CancelledBy: "staff",
+	}); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue staff cancel gig outbox")
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "commit staff cancel gig tx")
+	}
+	log.Printf("[Gig] Staff cancelled gig %s by actor %s reason=%q", gigID, actorID, reason)
+	return s.gigRepo.GetByID(ctx, gigID)
+}
+
+func (s *GigService) GigStatsForStaff(ctx context.Context) (int64, error) {
+	return s.gigRepo.CountCreatedSince(ctx, time.Now().Add(-24*time.Hour))
+}
+
 // ListCompletedGigsAsPro lists gigs completed by the user as the hired pro for another client's gig.
 func (s *GigService) ListCompletedGigsAsPro(ctx context.Context, userID uuid.UUID, page, pageSize int) ([]*models.Gig, int64, error) {
 	gigs, total, err := s.gigRepo.ListCompletedAsPro(ctx, userID, page, pageSize)

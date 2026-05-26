@@ -272,3 +272,75 @@ func (h *InternalGigHandler) CanBlockUsers(
 		Message:    message,
 	}), nil
 }
+
+func (h *InternalGigHandler) ListGigsForReview(
+	ctx context.Context,
+	req *connect.Request[gigv1.ListGigsForReviewRequest],
+) (*connect.Response[gigv1.ListGigsForReviewResponse], error) {
+	var userID *uuid.UUID
+	if req.Msg.GetUserId() != "" {
+		parsed, err := uuid.Parse(req.Msg.GetUserId())
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+		}
+		userID = &parsed
+	}
+	page, pageSize := extractPagination(req.Msg.GetPagination())
+	status := ""
+	if req.Msg.Status != nil {
+		status = gigStatusFromProto(req.Msg.GetStatus())
+	}
+	gigs, total, err := h.gigService.ListGigsForReview(ctx, userID, status, req.Msg.GetQuery(), page, pageSize)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&gigv1.ListGigsForReviewResponse{
+		Gigs:       gigsForReviewToProto(gigs),
+		Pagination: createPaginationResponse(page, pageSize, total),
+	}), nil
+}
+
+func (h *InternalGigHandler) GetGigForReview(
+	ctx context.Context,
+	req *connect.Request[gigv1.GetGigForReviewRequest],
+) (*connect.Response[gigv1.GetGigForReviewResponse], error) {
+	gigID, err := uuid.Parse(req.Msg.GetGigId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	gig, err := h.gigService.GetGig(ctx, gigID)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&gigv1.GetGigForReviewResponse{Gig: gigForReviewToProto(gig)}), nil
+}
+
+func (h *InternalGigHandler) CancelGigForStaff(
+	ctx context.Context,
+	req *connect.Request[gigv1.CancelGigForStaffRequest],
+) (*connect.Response[gigv1.CancelGigForStaffResponse], error) {
+	gigID, err := uuid.Parse(req.Msg.GetGigId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	actorID, err := uuid.Parse(req.Msg.GetContext().GetActorUserId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	gig, err := h.gigService.CancelGigForStaff(ctx, gigID, actorID, req.Msg.GetContext().GetReason())
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&gigv1.CancelGigForStaffResponse{Gig: gigForReviewToProto(gig)}), nil
+}
+
+func (h *InternalGigHandler) GetGigStatsForStaff(
+	ctx context.Context,
+	req *connect.Request[gigv1.GetGigStatsForStaffRequest],
+) (*connect.Response[gigv1.GetGigStatsForStaffResponse], error) {
+	count, err := h.gigService.GigStatsForStaff(ctx)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&gigv1.GetGigStatsForStaffResponse{GigPosts_24H: count}), nil
+}
