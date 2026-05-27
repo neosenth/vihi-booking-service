@@ -14,9 +14,8 @@ import (
 )
 
 const (
-	verificationServiceNameHeader  = "X-Service-Name"
-	verificationServiceTokenHeader = "X-Service-Token"
-	verificationServiceCallerName  = "vihi-gig-service"
+	verificationServiceNameHeader = "X-Service-Name"
+	verificationServiceCallerName = "vihi-gig-service"
 )
 
 type QuoteEligibilityRequest struct {
@@ -39,17 +38,15 @@ type QuoteEligibilityDecision struct {
 }
 
 type VerificationClient struct {
-	token  string
 	client verificationv1connect.InternalVerificationServiceClient
 }
 
-func NewVerificationClient(baseURL string, token string, timeout time.Duration) *VerificationClient {
+func NewVerificationClient(baseURL string, timeout time.Duration) *VerificationClient {
 	if timeout <= 0 {
 		timeout = 3 * time.Second
 	}
 	httpClient := &http.Client{Timeout: timeout}
 	return &VerificationClient{
-		token:  token,
 		client: verificationv1connect.NewInternalVerificationServiceClient(httpClient, strings.TrimRight(baseURL, "/")),
 	}
 }
@@ -64,7 +61,6 @@ func (c *VerificationClient) EvaluateQuoteEligibility(ctx context.Context, req Q
 		Action:                  quoteEligibilityActionToProto(req.Action),
 	})
 	connectReq.Header().Set(verificationServiceNameHeader, verificationServiceCallerName)
-	connectReq.Header().Set(verificationServiceTokenHeader, c.token)
 
 	resp, err := c.client.EvaluateQuoteEligibility(ctx, connectReq)
 	if err != nil {

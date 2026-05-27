@@ -14,18 +14,17 @@ import (
 )
 
 func TestVerificationClientEvaluateQuoteEligibility(t *testing.T) {
-	const token = "test-service-token"
 	userID := uuid.New()
 
 	path, handler := verificationv1connect.NewInternalVerificationServiceHandler(
-		&fakeInternalVerificationHandler{t: t, token: token, userID: userID},
+		&fakeInternalVerificationHandler{t: t, userID: userID},
 	)
 	mux := http.NewServeMux()
 	mux.Handle(path, handler)
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	client := NewVerificationClient(server.URL, token, time.Second)
+	client := NewVerificationClient(server.URL, time.Second)
 	decision, err := client.EvaluateQuoteEligibility(t.Context(), QuoteEligibilityRequest{
 		UserID:                userID,
 		CompletedProGigsCount: 3,
@@ -48,7 +47,6 @@ func TestVerificationClientEvaluateQuoteEligibility(t *testing.T) {
 type fakeInternalVerificationHandler struct {
 	verificationv1connect.UnimplementedInternalVerificationServiceHandler
 	t      *testing.T
-	token  string
 	userID uuid.UUID
 }
 
@@ -58,9 +56,6 @@ func (h *fakeInternalVerificationHandler) EvaluateQuoteEligibility(
 ) (*connect.Response[verificationv1.EvaluateQuoteEligibilityResponse], error) {
 	if got := req.Header().Get(verificationServiceNameHeader); got != verificationServiceCallerName {
 		h.t.Fatalf("service name = %q, want %q", got, verificationServiceCallerName)
-	}
-	if got := req.Header().Get(verificationServiceTokenHeader); got != h.token {
-		h.t.Fatalf("service token = %q, want %q", got, h.token)
 	}
 	if req.Msg.GetUserId() != h.userID.String() {
 		h.t.Fatalf("user_id = %q, want %s", req.Msg.GetUserId(), h.userID)

@@ -87,7 +87,6 @@ func main() {
 	if cfg.VerificationService.EnforcementEnabled {
 		verificationClient = client.NewVerificationClient(
 			cfg.VerificationService.BaseURL,
-			cfg.VerificationService.InternalAPIToken,
 			cfg.VerificationService.Timeout,
 		)
 		log.Printf("Verification service client initialized: %s", cfg.VerificationService.BaseURL)

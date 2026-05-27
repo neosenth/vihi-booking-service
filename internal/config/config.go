@@ -125,7 +125,6 @@ type ContentServiceConfig struct {
 
 type VerificationServiceConfig struct {
 	BaseURL            string
-	InternalAPIToken   string
 	Timeout            time.Duration
 	EnforcementEnabled bool
 }
@@ -219,7 +218,6 @@ func Load() (*Config, error) {
 		},
 		VerificationService: VerificationServiceConfig{
 			BaseURL:            getEnvOrDefault("VERIFICATION_SERVICE_BASE_URL", "http://localhost:8022"),
-			InternalAPIToken:   getEnvOrDefault("VERIFICATION_INTERNAL_API_TOKEN", ""),
 			Timeout:            getEnvAsDurationOrDefault("VERIFICATION_SERVICE_TIMEOUT", 3*time.Second),
 			EnforcementEnabled: getEnvAsBoolOrDefault("VERIFICATION_ENFORCEMENT_ENABLED", true),
 		},
@@ -291,9 +289,6 @@ func (c *Config) Validate() error {
 	if c.VerificationService.EnforcementEnabled {
 		if err := validateUpstreamBaseURL("VERIFICATION_SERVICE_BASE_URL", c.VerificationService.BaseURL, c.Service.Environment); err != nil {
 			return err
-		}
-		if len(strings.TrimSpace(c.VerificationService.InternalAPIToken)) < 24 {
-			return fmt.Errorf("VERIFICATION_INTERNAL_API_TOKEN must be at least 24 characters when verification enforcement is enabled")
 		}
 	}
 	if strings.TrimSpace(c.S3.AccessKeyID) == "" {
