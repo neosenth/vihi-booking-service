@@ -323,7 +323,11 @@ func (h *InternalGigHandler) CancelGigForStaff(
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
-	actorID, err := uuid.Parse(req.Msg.GetContext().GetActorUserId())
+	actorIDRaw := req.Msg.GetContext().GetActorStaffId()
+	if actorIDRaw == "" {
+		actorIDRaw = req.Msg.GetContext().GetActorUserId()
+	}
+	actorID, err := uuid.Parse(actorIDRaw)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 	}
