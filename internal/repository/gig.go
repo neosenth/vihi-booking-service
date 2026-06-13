@@ -29,6 +29,15 @@ func NewGigRepository(db *sqlx.DB) *GigRepository {
 }
 
 // Create inserts a new gig and returns the created gig
+// UpdateAcceptedPriceTx records a renegotiated price agreed by both parties.
+func (r *GigRepository) UpdateAcceptedPriceTx(ctx context.Context, tx *sqlx.Tx, gigID uuid.UUID, price int64) error {
+	const q = `UPDATE gigs SET accepted_price = $2, updated_at = NOW() WHERE id = $1`
+	if _, err := tx.ExecContext(ctx, q, gigID, price); err != nil {
+		return fmt.Errorf("update accepted price: %w", err)
+	}
+	return nil
+}
+
 func (r *GigRepository) Create(ctx context.Context, gig *models.Gig) (*models.Gig, error) {
 	return r.create(ctx, r.db, gig)
 }

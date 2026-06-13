@@ -44,6 +44,7 @@ type GigEventPayload struct {
 	ProID              string   `json:"pro_id,omitempty"`
 	GigTitle           string   `json:"gig_title,omitempty"`
 	Amount             int64    `json:"amount,omitempty"`
+	Currency           string   `json:"currency,omitempty"`
 	QuotaRefunded      bool     `json:"quota_refunded,omitempty"`
 	RejectedQuoterIDs  []string `json:"rejected_quoter_ids,omitempty"`
 	CancelledBy        string   `json:"cancelled_by,omitempty"`

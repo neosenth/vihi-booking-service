@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"database/sql"
 	"fmt"
+	"math/big"
 	"strings"
 	"time"
 
@@ -14,6 +16,35 @@ import (
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
+
+// workflowCompletionCodeMaxAttempts locks the completion code after this many
+// wrong entries; completion then requires the client Pay path or support.
+const workflowCompletionCodeMaxAttempts = 5
+
+// notPaidReportMinDelay is how long the pro must wait in completion_requested
+// before the not-paid report becomes available.
+const notPaidReportMinDelay = 24 * time.Hour
+
+// workflowNotPaidReportEligible reports whether the pro can flag a missing
+// payment: completion was requested long enough ago and no report exists yet.
+func workflowNotPaidReportEligible(workflow *models.GigWorkflowInstance, now time.Time) bool {
+	if workflow == nil || workflow.State != models.WorkflowStateCompletionRequested {
+		return false
+	}
+	if workflow.NotPaidReportedAt.Valid || !workflow.CompletionRequestedAt.Valid {
+		return false
+	}
+	return now.Sub(workflow.CompletionRequestedAt.Time) >= notPaidReportMinDelay
+}
+
+// generateCompletionCode returns a crypto-random 4-digit code ("0000".."9999").
+func generateCompletionCode() (string, error) {
+	n, err := cryptorand.Int(cryptorand.Reader, big.NewInt(10000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%04d", n.Int64()), nil
+}
 
 func workflowStateToProto(state string) gigv1.GigWorkflowState {
 	switch state {
@@ -83,7 +114,7 @@ func workflowStateLabel(state string) string {
 	case models.WorkflowStateInProgress:
 		return "In progress"
 	case models.WorkflowStateCompletionRequested:
-		return "Completion requested"
+		return "Work finished"
 	case models.WorkflowStateCompleted:
 		return "Completed"
 	case models.WorkflowStateCancelledByClient:
@@ -129,37 +160,49 @@ func (s *GigService) workflowActionsForViewer(
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
 			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_HIRE, "Hire", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				[]*gigv1.WorkflowAction{
-					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REJECT, "Reject", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Reject quote?", "This closes this accepted quote path."),
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REJECT, "Decline quote", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Decline this quote?", "This closes this quote."),
 				},
 				true
 		}
 	case models.WorkflowStateAwaitingProStart:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_PRO {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_START, "Request Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_START, "Start work", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				nil,
 				true
 		}
 	case models.WorkflowStateAwaitingStartApproval:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_APPROVE_START, "Approve Start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_APPROVE_START, "Approve start", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				nil,
 				true
 		}
 	case models.WorkflowStateInProgress:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_PRO {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION, "Request Completion", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REQUEST_COMPLETION, "I'm finished", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
 				nil,
 				true
 		}
 	case models.WorkflowStateCompletionRequested:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ACCEPT_COMPLETION, "Accept Completion", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ACCEPT_COMPLETION, "Pay", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "Pay and complete?", "Pay in cash. This completes the gig."),
 				nil,
 				true
 		}
+		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_PRO &&
+			workflow.CompletionCode.Valid && !workflow.CompletionCodeLockedAt.Valid {
+			var secondary []*gigv1.WorkflowAction
+			if workflowNotPaidReportEligible(workflow, time.Now().UTC()) {
+				secondary = []*gigv1.WorkflowAction{
+					workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REPORT_NOT_PAID, "Report not paid", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_DESTRUCTIVE, "Report payment not received?", "Use this only if the work is done but the client has not paid. Support will review."),
+				}
+			}
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CONFIRM_COMPLETION_OTP, "Enter completion code", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""),
+				secondary,
+				false
+		}
 	case models.WorkflowStateCompleted:
 		if workflowReviewPendingForViewer(workflow, viewerID) {
-			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_AND_REVIEW, "Rate and Review", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""), nil, true
+			return workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RATE_AND_REVIEW, "Leave review", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "", ""), nil, true
 		}
 	}
 	return nil, nil, false
@@ -185,53 +228,56 @@ func (s *GigService) buildWorkflowCardForViewerWithThumbnail(
 	thumbnailURL string,
 ) *gigv1.WorkflowCard {
 	primary, secondary, requiresAttention := s.workflowActionsForViewer(workflow, viewerID)
-	actions := make([]*gigv1.WorkflowAction, 0, 1+len(secondary))
+	priceActions, priceAttention := workflowPriceActions(workflow, viewerID)
+	requiresAttention = requiresAttention || priceAttention
+	actions := make([]*gigv1.WorkflowAction, 0, 1+len(secondary)+len(priceActions))
 	if primary != nil {
 		actions = append(actions, primary)
 	}
 	actions = append(actions, secondary...)
+	actions = append(actions, priceActions...)
 
 	role := workflowViewerRole(workflow, viewerID)
 	body := workflowStateLabel(workflow.State)
 	switch workflow.State {
 	case models.WorkflowStateAwaitingHire:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
-			body = "You accepted this quote. Choose whether to hire or reject this path."
+			body = "You accepted this quote. Hire the pro or decline this quote."
 		} else {
-			body = "Your quote was accepted. The client still needs to hire you."
+			body = "Your quote was accepted. Waiting for the client to hire you."
 		}
 	case models.WorkflowStateAwaitingProStart:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_PRO {
-			body = "You were hired. Request start when you are ready to begin."
+			body = "You were hired. Request start when you are ready."
 		} else {
-			body = "Waiting for the pro to request the gig start."
+			body = "Waiting for the pro to request the start."
 		}
 	case models.WorkflowStateAwaitingStartApproval:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
-			body = "The pro requested to start. Approve to mark the gig in progress."
+			body = "The pro is ready to start. Approve start when you are ready."
 		} else {
-			body = "Start requested. Waiting for the client to approve the gig start."
+			body = "Start requested. Waiting for the client to approve."
 		}
 	case models.WorkflowStateInProgress:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_PRO {
-			body = "Work is in progress. Request completion when you are done."
+			body = "Work is in progress. Tap I'm finished when the work is ready to check."
 		} else {
-			body = "The pro marked this gig as started."
+			body = "You approved the start. The pro will let you know when the work is finished."
 		}
 	case models.WorkflowStateCompletionRequested:
 		if role == gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT {
-			body = "The pro requested completion. Accept it once the work is done to your satisfaction."
+			body = "The pro says the work is finished. Check it, then pay to complete the gig."
 		} else {
-			body = "Completion was requested. Waiting for the client to accept it."
+			body = "Waiting for the client to check the work and finish the gig."
 		}
 	case models.WorkflowStateCompleted:
 		if workflowReviewPendingForViewer(workflow, viewerID) {
-			body = "This gig was completed successfully. Add your rating and review."
+			body = "The gig is complete. Leave a review when you are ready."
 		} else {
-			body = "This gig was completed successfully."
+			body = "The gig is complete."
 		}
 	case models.WorkflowStateSuperseded:
-		body = "Another accepted quote path was chosen for this gig."
+		body = "Another pro was hired for this gig."
 	case models.WorkflowStateCancelledByClient, models.WorkflowStateCancelledByPro:
 		body = "This gig was cancelled."
 	case models.WorkflowStateCancellationRequestedClient, models.WorkflowStateCancellationRequestedPro:
@@ -259,7 +305,7 @@ func (s *GigService) buildWorkflowCardForViewerWithThumbnail(
 		Body:               body,
 		GigTitle:           gig.Title,
 		StateLabel:         workflowStateLabel(workflow.State),
-		Price:              quote.Amount,
+		Price:              workflowEffectivePrice(gig, quote),
 		Currency:           quote.Currency,
 		MediaUrl:           thumbnailURL,
 		ContentId:          gig.ContentID.String(),
@@ -267,7 +313,105 @@ func (s *GigService) buildWorkflowCardForViewerWithThumbnail(
 		Actions:            actions,
 		UpdatedAt:          workflow.UpdatedAt.UnixMilli(),
 		IsTerminal:         models.IsWorkflowTerminal(workflow.State),
+		CompletionCode:     workflowCompletionCodeForViewer(workflow, viewerID),
+		NotPaidReportedAt:  workflowNotPaidReportedAtMillis(workflow),
+		CompletionProofUrls: append([]string(nil), workflow.CompletionProofUrls...),
+		ProposedPrice:      workflowPendingProposedPrice(workflow),
+		ProposedByRole:     workflowProposedPriceByRole(workflow),
 	}
+}
+
+func workflowPendingProposedPrice(workflow *models.GigWorkflowInstance) int64 {
+	if workflow == nil || !workflow.ProposedPrice.Valid {
+		return 0
+	}
+	return workflow.ProposedPrice.Int64
+}
+
+// workflowEffectivePrice prefers the (re)negotiated accepted price over the
+// original quote amount so cards, Pay labels, and OTP confirms stay in sync.
+func workflowEffectivePrice(gig *models.Gig, quote *models.Quote) int64 {
+	if gig != nil && gig.AcceptedPrice.Valid && gig.AcceptedPrice.Int64 > 0 {
+		return gig.AcceptedPrice.Int64
+	}
+	if quote == nil {
+		return 0
+	}
+	return quote.Amount
+}
+
+// workflowPriceProposalEligible reports whether a new price proposal can be
+// raised in the workflow's current state.
+func workflowPriceProposalEligible(workflow *models.GigWorkflowInstance) bool {
+	if workflow == nil {
+		return false
+	}
+	switch workflow.State {
+	case models.WorkflowStateAwaitingProStart,
+		models.WorkflowStateAwaitingStartApproval,
+		models.WorkflowStateInProgress,
+		models.WorkflowStateCompletionRequested:
+		return true
+	default:
+		return false
+	}
+}
+
+// workflowPriceActions appends price-change actions for the viewer: a pending
+// proposal offers accept/decline to the other party; otherwise either party
+// may propose while the workflow is in an eligible state.
+func workflowPriceActions(workflow *models.GigWorkflowInstance, viewerID uuid.UUID) (actions []*gigv1.WorkflowAction, requiresAttention bool) {
+	if !workflowPriceProposalEligible(workflow) {
+		return nil, false
+	}
+	if workflow.ProposedPrice.Valid && workflow.ProposedPrice.Int64 > 0 {
+		if workflow.ProposedPriceBy.Valid && workflow.ProposedPriceBy.UUID == viewerID {
+			return nil, false
+		}
+		return []*gigv1.WorkflowAction{
+			workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ACCEPT_PRICE, "Accept new price", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_PRIMARY, "Accept the new price?", "This updates the agreed price for this gig."),
+			workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_DECLINE_PRICE, "Keep current price", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
+		}, true
+	}
+	return []*gigv1.WorkflowAction{
+		workflowAction(gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_PROPOSE_PRICE, "Propose new price", gigv1.WorkflowActionStyle_WORKFLOW_ACTION_STYLE_SECONDARY, "", ""),
+	}, false
+}
+
+func workflowProposedPriceByRole(workflow *models.GigWorkflowInstance) gigv1.GigWorkflowViewerRole {
+	if workflow == nil || !workflow.ProposedPrice.Valid || !workflow.ProposedPriceBy.Valid {
+		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_UNSPECIFIED
+	}
+	switch workflow.ProposedPriceBy.UUID {
+	case workflow.ClientID:
+		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_CLIENT
+	case workflow.ProID:
+		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_PRO
+	default:
+		return gigv1.GigWorkflowViewerRole_GIG_WORKFLOW_VIEWER_ROLE_UNSPECIFIED
+	}
+}
+
+func workflowNotPaidReportedAtMillis(workflow *models.GigWorkflowInstance) int64 {
+	if workflow == nil || !workflow.NotPaidReportedAt.Valid {
+		return 0
+	}
+	return workflow.NotPaidReportedAt.Time.UnixMilli()
+}
+
+// workflowCompletionCodeForViewer reveals the completion code only to the
+// client, only while completion is pending and the code is not locked.
+func workflowCompletionCodeForViewer(workflow *models.GigWorkflowInstance, viewerID uuid.UUID) string {
+	if workflow == nil || viewerID != workflow.ClientID {
+		return ""
+	}
+	if workflow.State != models.WorkflowStateCompletionRequested {
+		return ""
+	}
+	if !workflow.CompletionCode.Valid || workflow.CompletionCodeLockedAt.Valid {
+		return ""
+	}
+	return workflow.CompletionCode.String
 }
 
 func (s *GigService) buildWorkflowRibbonItemForViewer(
@@ -321,13 +465,17 @@ func (s *GigService) buildWorkflowRibbonItemForViewerWithCard(
 		ContentId:            gig.ContentID.String(),
 		Urgency:              protoUrgencyFromStorage(gig.Urgency),
 		LocationName:         locationName,
-		Price:                quote.Amount,
+		Price:                workflowEffectivePrice(gig, quote),
 		Currency:             quote.Currency,
 		PrimaryAction:        primary,
 		SecondaryActions:     secondary,
 		RequiresAttention:    card.RequiresAttention,
 		SortUpdatedAt:        workflow.UpdatedAt.UnixMilli(),
 		IsTerminal:           card.IsTerminal,
+		CompletionCode:       workflowCompletionCodeForViewer(workflow, viewerID),
+		NotPaidReportedAt:    workflowNotPaidReportedAtMillis(workflow),
+		ProposedPrice:        workflowPendingProposedPrice(workflow),
+		ProposedByRole:       workflowProposedPriceByRole(workflow),
 	}
 }
 

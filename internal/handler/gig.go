@@ -169,9 +169,41 @@ func (h *GigHandler) GetGig(
 		return nil, errutil.ToConnectError(err)
 	}
 
-	return connect.NewResponse(&gigv1.GetGigResponse{
+	resp := &gigv1.GetGigResponse{
 		Gig: h.localizeGigProto(ctx, req.Msg.GetLocaleContext().GetLocale(), gigToProto(gig)),
-	}), nil
+	}
+	// Quote eligibility is viewer-specific and best-effort: an evaluation failure
+	// (e.g. verification service down) must not fail the gig read. Default stays
+	// can_quote=false / UNSPECIFIED so the client falls back to a safe state.
+	if userID, ok := middleware.GetUserID(ctx); ok && userID != uuid.Nil {
+		reason, evalErr := h.gigService.EvaluateQuoteBlock(ctx, gig, userID)
+		if evalErr != nil {
+			log.Printf("[GetGig] quote eligibility eval failed (user=%s gig=%s): %v", userID, gigID, evalErr)
+		} else {
+			resp.QuoteBlockReason = quoteBlockReasonToProto(reason)
+			resp.CanQuote = reason == service.QuoteBlockNone
+		}
+	}
+	return connect.NewResponse(resp), nil
+}
+
+func quoteBlockReasonToProto(r service.QuoteBlockReason) gigv1.QuoteBlockReason {
+	switch r {
+	case service.QuoteBlockUserIsClient:
+		return gigv1.QuoteBlockReason_QUOTE_BLOCK_REASON_USER_IS_CLIENT
+	case service.QuoteBlockGigClosed:
+		return gigv1.QuoteBlockReason_QUOTE_BLOCK_REASON_GIG_CLOSED
+	case service.QuoteBlockAlreadyQuoted:
+		return gigv1.QuoteBlockReason_QUOTE_BLOCK_REASON_ALREADY_QUOTED
+	case service.QuoteBlockSelfieRequired:
+		return gigv1.QuoteBlockReason_QUOTE_BLOCK_REASON_SELFIE_VERIFICATION_REQUIRED
+	case service.QuoteBlockGovernmentIDRequired:
+		return gigv1.QuoteBlockReason_QUOTE_BLOCK_REASON_GOVERNMENT_ID_VERIFICATION_REQUIRED
+	case service.QuoteBlockQuotaExhausted:
+		return gigv1.QuoteBlockReason_QUOTE_BLOCK_REASON_QUOTA_EXHAUSTED
+	default:
+		return gigv1.QuoteBlockReason_QUOTE_BLOCK_REASON_UNSPECIFIED
+	}
 }
 
 func (h *GigHandler) UpdateGig(
@@ -686,6 +718,9 @@ func (h *GigHandler) ExecuteWorkflowAction(
 		req.Msg.ExpectedVersion,
 		req.Msg.Reason,
 		req.Msg.ReopenGig,
+		req.Msg.GetCompletionOtp(),
+		req.Msg.GetCompletionProofUrls(),
+		req.Msg.GetProposedPrice(),
 	)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)

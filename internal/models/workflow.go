@@ -46,6 +46,16 @@ type GigWorkflowInstance struct {
 	CancellationRequestedAt sql.NullTime   `db:"cancellation_requested_at"`
 	CancellationRequestedBy uuid.NullUUID  `db:"cancellation_requested_by"`
 	CancellationReason      sql.NullString `db:"cancellation_reason"`
+	CompletionCode          sql.NullString `db:"completion_code"`
+	CompletionCodeAttempts  int            `db:"completion_code_attempts"`
+	CompletionCodeLockedAt  sql.NullTime   `db:"completion_code_locked_at"`
+	NotPaidReportedAt       sql.NullTime   `db:"not_paid_reported_at"`
+	NotPaidReason           sql.NullString `db:"not_paid_reason"`
+	CompletionProofUrls     StringArray    `db:"completion_proof_urls"`
+	StartReminderSentAt     sql.NullTime   `db:"start_reminder_sent_at"`
+	ProposedPrice           sql.NullInt64  `db:"proposed_price"`
+	ProposedPriceBy         uuid.NullUUID  `db:"proposed_price_by"`
+	ProposedPriceAt         sql.NullTime   `db:"proposed_price_at"`
 	CreatedAt               time.Time      `db:"created_at"`
 	UpdatedAt               time.Time      `db:"updated_at"`
 }

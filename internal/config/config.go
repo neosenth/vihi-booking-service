@@ -106,6 +106,23 @@ type GigConfig struct {
 	ReviewMaxPhotos        int
 	ReviewMaxVideos        int
 	ReviewRateLimitPerHour int
+	// AwaitingHireTTL expires accepted-but-never-hired quotes (0 disables).
+	AwaitingHireTTL time.Duration
+	// WorkflowExpiryInterval is how often the expiry sweep runs.
+	WorkflowExpiryInterval time.Duration
+	// StartReminderAfter nudges the pro when a hired gig sits without a
+	// start request (0 disables).
+	StartReminderAfter time.Duration
+	// StartCleanCancelGrace is how long after the pro starts the work the
+	// client may still cancel-and-reopen without penalty (one-sided start
+	// safeguard).
+	StartCleanCancelGrace time.Duration
+	// RatingWeightBase is the floor weight every rating gets regardless of the
+	// rater's history (0..1); RatingWeightFullAt is the completed-gig count at
+	// which a rater's rating reaches full weight. Together they down-weight
+	// throwaway/sockpuppet ratings without zeroing new accounts.
+	RatingWeightBase   float64
+	RatingWeightFullAt int
 }
 
 // UserServiceConfig holds the user service connection settings
@@ -202,6 +219,12 @@ func Load() (*Config, error) {
 			DefaultQuoteQuota:      getEnvAsIntOrDefault("GIG_DEFAULT_QUOTE_QUOTA", 5),
 			MaxGigsPerDay:          getEnvAsIntOrDefault("GIG_MAX_GIGS_PER_DAY", 3),
 			GigPostReservationTTL:  getEnvAsDurationOrDefault("GIG_POST_RESERVATION_TTL", 15*time.Minute),
+			AwaitingHireTTL:        getEnvAsDurationOrDefault("GIG_AWAITING_HIRE_TTL", 7*24*time.Hour),
+			WorkflowExpiryInterval: getEnvAsDurationOrDefault("GIG_WORKFLOW_EXPIRY_INTERVAL", time.Hour),
+			StartReminderAfter:     getEnvAsDurationOrDefault("GIG_START_REMINDER_AFTER", 72*time.Hour),
+			StartCleanCancelGrace:  getEnvAsDurationOrDefault("GIG_START_CLEAN_CANCEL_GRACE", 6*time.Hour),
+			RatingWeightBase:       getEnvAsFloat64OrDefault("GIG_RATING_WEIGHT_BASE", 0.3),
+			RatingWeightFullAt:     getEnvAsIntOrDefault("GIG_RATING_WEIGHT_FULL_AT", 5),
 			ReviewMaxTextLength:    getEnvAsIntOrDefault("GIG_REVIEW_MAX_TEXT_LENGTH", 2000),
 			ReviewMaxPhotos:        getEnvAsIntOrDefault("GIG_REVIEW_MAX_PHOTOS", 6),
 			ReviewMaxVideos:        getEnvAsIntOrDefault("GIG_REVIEW_MAX_VIDEOS", 2),

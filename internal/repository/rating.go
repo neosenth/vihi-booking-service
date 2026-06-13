@@ -30,11 +30,31 @@ const ratingSelectColumns = `
 // RatingRepository handles rating database operations.
 type RatingRepository struct {
 	db *sqlx.DB
+	// weightBase is the floor weight (0..1) applied to every rating; weightFullAt
+	// is the rater completed-gig count at which a rating reaches full weight.
+	weightBase   float64
+	weightFullAt int
 }
 
-// NewRatingRepository creates a new rating repository.
+// NewRatingRepository creates a new rating repository with default rating
+// weighting (floor 0.3, full at 5 completed gigs).
 func NewRatingRepository(db *sqlx.DB) *RatingRepository {
-	return &RatingRepository{db: db}
+	return NewRatingRepositoryWithWeighting(db, 0.3, 5)
+}
+
+// NewRatingRepositoryWithWeighting lets the caller tune the rater-credibility
+// weighting used by the aggregated rating summary.
+func NewRatingRepositoryWithWeighting(db *sqlx.DB, weightBase float64, weightFullAt int) *RatingRepository {
+	if weightBase < 0 {
+		weightBase = 0
+	}
+	if weightBase > 1 {
+		weightBase = 1
+	}
+	if weightFullAt < 1 {
+		weightFullAt = 1
+	}
+	return &RatingRepository{db: db, weightBase: weightBase, weightFullAt: weightFullAt}
 }
 
 func (r *RatingRepository) Create(ctx context.Context, rating *models.Rating) (*models.Rating, error) {
@@ -309,18 +329,67 @@ func (r *RatingRepository) GetByRatedUserIDPaginated(
 	return ratings, total, nil
 }
 
+// RatingWeight mirrors, in Go, the rater-credibility weight applied by
+// GetUserRatingSummary's SQL:
+//
+//	weight = base + (1-base) * min(1, completedGigs/fullAt)
+//
+// It exists so the curve is unit-testable and documented in one place; the
+// production aggregate computes the same value in SQL for efficiency.
+func RatingWeight(base float64, fullAt, completedGigs int) float64 {
+	if base < 0 {
+		base = 0
+	}
+	if base > 1 {
+		base = 1
+	}
+	if fullAt < 1 {
+		fullAt = 1
+	}
+	if completedGigs < 0 {
+		completedGigs = 0
+	}
+	ramp := float64(completedGigs) / float64(fullAt)
+	if ramp > 1 {
+		ramp = 1
+	}
+	return base + (1-base)*ramp
+}
+
 func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid.UUID) (*models.UserRatingSummary, error) {
+	// Rater-credibility weighting (T9): each rating's weight is
+	//   base + (1 - base) * LEAST(1, rater_completed_gigs / full_at)
+	// so throwaway/sockpuppet ratings barely move the average while genuine,
+	// active raters count fully. Distribution and review counts stay raw.
 	query := `
-		WITH rating_agg AS (
+		WITH scored AS (
 			SELECT
-				COALESCE(AVG(score), 0) AS avg_rating,
+				ra.id,
+				ra.score,
+				ra.review_text,
+				$2::numeric + (1 - $2::numeric) * LEAST(
+					1.0,
+					(
+						SELECT COUNT(*)
+						FROM gigs g
+						WHERE g.status = 'completed'
+						  AND (g.client_id = ra.rater_id OR g.hired_user_id = ra.rater_id)
+					)::numeric / $3::numeric
+				) AS weight
+			FROM ratings ra
+			WHERE ra.rated_user_id = $1
+			  AND ra.deleted_at IS NULL
+		),
+		rating_agg AS (
+			SELECT
+				COALESCE(SUM(score * weight) / NULLIF(SUM(weight), 0), 0) AS avg_rating,
 				COUNT(*) AS total_ratings,
 				COUNT(*) FILTER (
 					WHERE NULLIF(BTRIM(COALESCE(review_text, '')), '') IS NOT NULL
 					   OR EXISTS (
 							SELECT 1
 							FROM review_media rm
-							WHERE rm.rating_id = ratings.id
+							WHERE rm.rating_id = scored.id
 					   )
 				) AS total_reviews,
 				COUNT(*) FILTER (WHERE score = 5) AS five_star_count,
@@ -328,9 +397,7 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 				COUNT(*) FILTER (WHERE score = 3) AS three_star_count,
 				COUNT(*) FILTER (WHERE score = 2) AS two_star_count,
 				COUNT(*) FILTER (WHERE score = 1) AS one_star_count
-			FROM ratings
-			WHERE rated_user_id = $1
-			  AND deleted_at IS NULL
+			FROM scored
 		),
 		gig_agg AS (
 			SELECT
@@ -365,7 +432,7 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 		CROSS JOIN cancellation_agg c`
 
 	summary := &models.UserRatingSummary{}
-	if err := r.db.GetContext(ctx, summary, query, userID); err != nil {
+	if err := r.db.GetContext(ctx, summary, query, userID, r.weightBase, r.weightFullAt); err != nil {
 		if err == sql.ErrNoRows {
 			return &models.UserRatingSummary{UserID: userID}, nil
 		}

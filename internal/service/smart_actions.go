@@ -61,7 +61,7 @@ func (s *GigService) completeGigAndEmit(ctx context.Context, userID uuid.UUID, g
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
 		Quote:     quote,
-		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Gig completed", "This gig was completed successfully."),
+		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Gig completed", "The gig is complete."),
 		GigEvent: &natspkg.GigEventPayload{
 			Event:          natspkg.EventCompleted,
 			GigID:          gig.ID.String(),
@@ -124,7 +124,7 @@ func (s *GigService) completeGigAndEmitForWorkflowAction(ctx context.Context, us
 		Workflow:  updatedWorkflow,
 		Gig:       gig,
 		Quote:     quote,
-		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Gig completed", "This gig was completed successfully."),
+		Milestone: workflowMilestoneCard(updatedWorkflow, gig, quote, "Gig completed", "The gig is complete."),
 		GigEvent: &natspkg.GigEventPayload{
 			Event:          natspkg.EventCompleted,
 			GigID:          gig.ID.String(),

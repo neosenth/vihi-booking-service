@@ -45,8 +45,14 @@ const (
 	workflowEventTypeWorkflowSuperseded  = "workflow.superseded"
 	workflowEventTypeStartRequested      = "workflow.start_requested"
 	workflowEventTypeStarted             = "workflow.started"
+	workflowEventTypeWorkStarted         = "workflow.work_started"
 	workflowEventTypeCompletionRequested = "workflow.completion_requested"
 	workflowEventTypeWorkflowCompleted   = "workflow.completed"
+	workflowEventTypeNotPaidReported     = "workflow.not_paid_reported"
+	workflowEventTypeStartReminder       = "workflow.start_reminder"
+	workflowEventTypePriceProposed       = "workflow.price_proposed"
+	workflowEventTypePriceAccepted       = "workflow.price_accepted"
+	workflowEventTypePriceDeclined       = "workflow.price_declined"
 	workflowEventTypeReviewStatusUpdated = "workflow.review_status_updated"
 	workflowEventTypeCancelledByClient   = "workflow.cancelled_by_client"
 	workflowEventTypeCancelledByPro      = "workflow.cancelled_by_pro"
@@ -125,6 +131,12 @@ func (s *GigService) enqueueGigLifecycleOutboxTx(ctx context.Context, tx *sqlx.T
 		} else if gig.EstimatedPrice.Valid {
 			price = gig.EstimatedPrice.Int64
 		}
+	}
+	if payload.Amount == 0 && price > 0 {
+		payload.Amount = price
+	}
+	if strings.TrimSpace(payload.Currency) == "" {
+		payload.Currency = currency
 	}
 
 	snapshotBytes, err := json.Marshal(workflowEventSnapshot{
@@ -232,6 +244,17 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 	if err != nil {
 		return fmt.Errorf("marshal milestone workflow card: %w", err)
 	}
+	var gigEventSnapshot *natspkg.GigEventPayload
+	if intent.GigEvent != nil {
+		gigEvent := *intent.GigEvent
+		if gigEvent.Amount == 0 {
+			gigEvent.Amount = quote.Amount
+		}
+		if strings.TrimSpace(gigEvent.Currency) == "" {
+			gigEvent.Currency = quote.Currency
+		}
+		gigEventSnapshot = &gigEvent
+	}
 	eventPayload, err := json.Marshal(workflowEventSnapshot{
 		WorkflowInstanceID: workflow.ID.String(),
 		GigID:              gig.ID.String(),
@@ -251,7 +274,7 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 		ProViewJSON:        proViewJSON,
 		MilestoneCardJSON:  milestoneCardJSON,
 		MilestoneEventType: strings.TrimSpace(intent.EventType),
-		GigEvent:           intent.GigEvent,
+		GigEvent:           gigEventSnapshot,
 	})
 	if err != nil {
 		return fmt.Errorf("marshal workflow event payload: %w", err)
@@ -281,8 +304,8 @@ func (s *GigService) enqueueWorkflowProjectionTx(ctx context.Context, tx *sqlx.T
 	if err := s.enqueueWorkflowChatEventTx(ctx, tx, event, intent.ActorID, clientView, proView, intent.EventType, intent.Milestone); err != nil {
 		return err
 	}
-	if intent.GigEvent != nil {
-		gigEvent := *intent.GigEvent
+	if gigEventSnapshot != nil {
+		gigEvent := *gigEventSnapshot
 		gigEvent.EventID = event.ID.String()
 		gigEvent.WorkflowInstanceID = workflow.ID.String()
 		encoded, err := json.Marshal(natsGigEventOutboxPayload{Event: gigEvent})

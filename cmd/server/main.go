@@ -69,7 +69,7 @@ func main() {
 	outboxRepo := repository.NewWorkflowOutboxRepository(db)
 	quoteRepo := repository.NewQuoteRepository(db)
 	quotaRepo := repository.NewQuotaRepository(db)
-	ratingRepo := repository.NewRatingRepository(db)
+	ratingRepo := repository.NewRatingRepositoryWithWeighting(db, cfg.Gig.RatingWeightBase, cfg.Gig.RatingWeightFullAt)
 	cancellationRepo := repository.NewCancellationRepository(db)
 
 	// Initialize user client (for phone lookup in quote quota)
@@ -148,6 +148,7 @@ func main() {
 	)
 	deletionWorkerCtx, deletionWorkerCancel := context.WithCancel(context.Background())
 	defer deletionWorkerCancel()
+	gigService.StartWorkflowExpiryLoop(deletionWorkerCtx)
 	deletionWorker := accountdeletion.NewWorker(db, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.Subjects.UserEvents, cfg.NATS.Subjects.LocalizationDelete)
 	if err := deletionWorker.Start(deletionWorkerCtx); err != nil {
 		log.Printf("Account deletion worker disabled: %v", err)

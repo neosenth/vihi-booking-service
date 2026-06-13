@@ -34,17 +34,26 @@ func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *mo
 			gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
 			client_review_submitted_at, pro_review_submitted_at,
-			cancelled_at, cancellation_requested_at, cancellation_requested_by, cancellation_reason
+			cancelled_at, cancellation_requested_at, cancellation_requested_by, cancellation_reason,
+			completion_code, completion_code_attempts, completion_code_locked_at,
+			not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, COALESCE(NULLIF($7, 0), 1),
 			$8, $9, $10, $11,
-			$12, $13, $14, $15, $16, $17
+			$12, $13, $14, $15, $16, $17,
+			$18, $19, $20, $21, $22,
+			$23, $24, $25, $26, $27
 		)
 		RETURNING id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
 			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
-			cancellation_reason, created_at, updated_at
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
 	`
 	out := &models.GigWorkflowInstance{}
 	if err := exec.QueryRowxContext(
@@ -67,6 +76,16 @@ func (r *WorkflowRepository) create(ctx context.Context, exec dbExecutor, wf *mo
 		wf.CancellationRequestedAt,
 		wf.CancellationRequestedBy,
 		wf.CancellationReason,
+		wf.CompletionCode,
+		wf.CompletionCodeAttempts,
+		wf.CompletionCodeLockedAt,
+		wf.NotPaidReportedAt,
+		wf.NotPaidReason,
+		wf.CompletionProofUrls,
+		wf.StartReminderSentAt,
+		wf.ProposedPrice,
+		wf.ProposedPriceBy,
+		wf.ProposedPriceAt,
 	).StructScan(out); err != nil {
 		return nil, fmt.Errorf("create workflow instance: %w", err)
 	}
@@ -79,7 +98,10 @@ func (r *WorkflowRepository) GetByID(ctx context.Context, id uuid.UUID) (*models
 			completion_summary, started_at, completion_requested_at, completed_at,
 			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
-			cancellation_reason, created_at, updated_at
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE id = $1
 	`
@@ -99,7 +121,10 @@ func (r *WorkflowRepository) GetLatestByGigID(ctx context.Context, gigID uuid.UU
 			completion_summary, started_at, completion_requested_at, completed_at,
 			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
-			cancellation_reason, created_at, updated_at
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE gig_id = $1
 		ORDER BY updated_at DESC, created_at DESC
@@ -121,7 +146,10 @@ func (r *WorkflowRepository) GetLatestActiveByQuoteID(ctx context.Context, quote
 			completion_summary, started_at, completion_requested_at, completed_at,
 			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
-			cancellation_reason, created_at, updated_at
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE quote_id = $1
 		  AND state NOT IN ('completed', 'cancelled_by_client', 'cancelled_by_pro', 'superseded')
@@ -144,7 +172,10 @@ func (r *WorkflowRepository) GetLatestByQuoteID(ctx context.Context, quoteID uui
 			completion_summary, started_at, completion_requested_at, completed_at,
 			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
-			cancellation_reason, created_at, updated_at
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE quote_id = $1
 		ORDER BY created_at DESC
@@ -166,7 +197,10 @@ func (r *WorkflowRepository) GetActiveHiredByGigID(ctx context.Context, gigID uu
 			completion_summary, started_at, completion_requested_at, completed_at,
 			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
-			cancellation_reason, created_at, updated_at
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE gig_id = $1
 		  AND state IN (
@@ -196,7 +230,10 @@ func (r *WorkflowRepository) ListActiveByConversation(ctx context.Context, conve
 			completion_summary, started_at, completion_requested_at, completed_at,
 			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
-			cancellation_reason, created_at, updated_at
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE conversation_id = $1
 		  AND state NOT IN ('completed', 'cancelled_by_client', 'cancelled_by_pro', 'superseded')
@@ -215,7 +252,10 @@ func (r *WorkflowRepository) ListActiveByGigID(ctx context.Context, gigID uuid.U
 			completion_summary, started_at, completion_requested_at, completed_at,
 			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
-			cancellation_reason, created_at, updated_at
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
 		FROM gig_workflow_instances
 		WHERE gig_id = $1
 		  AND state NOT IN ('completed', 'cancelled_by_client', 'cancelled_by_pro', 'superseded')
@@ -224,6 +264,57 @@ func (r *WorkflowRepository) ListActiveByGigID(ctx context.Context, gigID uuid.U
 	var out []*models.GigWorkflowInstance
 	if err := r.db.SelectContext(ctx, &out, q, gigID); err != nil {
 		return nil, fmt.Errorf("list workflows by gig: %w", err)
+	}
+	return out, nil
+}
+
+// ListStaleAwaitingProStart returns hired workflows whose pro has not
+// requested a start before the cutoff and that have not been reminded yet.
+func (r *WorkflowRepository) ListStaleAwaitingProStart(ctx context.Context, cutoff time.Time, limit int) ([]*models.GigWorkflowInstance, error) {
+	const q = `
+		SELECT id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			client_review_submitted_at, pro_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
+		FROM gig_workflow_instances
+		WHERE state = 'awaiting_pro_start'
+		  AND start_reminder_sent_at IS NULL
+		  AND updated_at < $1
+		ORDER BY updated_at ASC
+		LIMIT $2
+	`
+	var out []*models.GigWorkflowInstance
+	if err := r.db.SelectContext(ctx, &out, q, cutoff, limit); err != nil {
+		return nil, fmt.Errorf("list stale awaiting-pro-start workflows: %w", err)
+	}
+	return out, nil
+}
+
+// ListStaleAwaitingHire returns workflows that were accepted but never hired
+// before the cutoff, oldest first, for the expiry sweep.
+func (r *WorkflowRepository) ListStaleAwaitingHire(ctx context.Context, cutoff time.Time, limit int) ([]*models.GigWorkflowInstance, error) {
+	const q = `
+		SELECT id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			client_review_submitted_at, pro_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
+		FROM gig_workflow_instances
+		WHERE state = 'awaiting_hire'
+		  AND created_at < $1
+		ORDER BY created_at ASC
+		LIMIT $2
+	`
+	var out []*models.GigWorkflowInstance
+	if err := r.db.SelectContext(ctx, &out, q, cutoff, limit); err != nil {
+		return nil, fmt.Errorf("list stale awaiting-hire workflows: %w", err)
 	}
 	return out, nil
 }
@@ -251,13 +342,26 @@ func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, i
 		    cancellation_requested_at = $10,
 		    cancellation_requested_by = $11,
 		    cancellation_reason = $12,
+		    completion_code = $14,
+		    completion_code_attempts = $15,
+		    completion_code_locked_at = $16,
+		    not_paid_reported_at = $17,
+		    not_paid_reason = $18,
+		    completion_proof_urls = $19,
+		    start_reminder_sent_at = $20,
+		    proposed_price = $21,
+		    proposed_price_by = $22,
+		    proposed_price_at = $23,
 		    updated_at = NOW()
 		WHERE id = $1 AND version = $13
 		RETURNING id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
 			completion_summary, started_at, completion_requested_at, completed_at,
 			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
-			cancellation_reason, created_at, updated_at
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
 	`
 	out := &models.GigWorkflowInstance{}
 	if err := exec.QueryRowxContext(
@@ -276,6 +380,16 @@ func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, i
 		next.CancellationRequestedBy,
 		next.CancellationReason,
 		expectedVersion,
+		next.CompletionCode,
+		next.CompletionCodeAttempts,
+		next.CompletionCodeLockedAt,
+		next.NotPaidReportedAt,
+		next.NotPaidReason,
+		next.CompletionProofUrls,
+		next.StartReminderSentAt,
+		next.ProposedPrice,
+		next.ProposedPriceBy,
+		next.ProposedPriceAt,
 	).StructScan(out); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
@@ -283,6 +397,59 @@ func (r *WorkflowRepository) updateState(ctx context.Context, exec dbExecutor, i
 		return nil, fmt.Errorf("update workflow state: %w", err)
 	}
 	return out, nil
+}
+
+// RecordCompletionCodeAttempt increments the failed-attempt counter and locks
+// the code once maxAttempts is reached. It intentionally does not bump the
+// workflow version: a failed guess must not invalidate client snapshots.
+func (r *WorkflowRepository) RecordCompletionCodeAttempt(
+	ctx context.Context, id uuid.UUID, maxAttempts int,
+) (*models.GigWorkflowInstance, error) {
+	const q = `
+		UPDATE gig_workflow_instances
+		SET completion_code_attempts = completion_code_attempts + 1,
+		    completion_code_locked_at = CASE
+		        WHEN completion_code_attempts + 1 >= $2 THEN NOW()
+		        ELSE completion_code_locked_at
+		    END,
+		    updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, gig_id, quote_id, conversation_id, client_id, pro_id, state, version,
+			completion_summary, started_at, completion_requested_at, completed_at,
+			client_review_submitted_at, pro_review_submitted_at,
+			cancelled_at, cancellation_requested_at, cancellation_requested_by,
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
+	`
+	out := &models.GigWorkflowInstance{}
+	if err := r.db.QueryRowxContext(ctx, q, id, maxAttempts).StructScan(out); err != nil {
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("record completion code attempt: %w", err)
+	}
+	return out, nil
+}
+
+// CountUnresolvedNotPaidByClient counts workflows where the pro reported a
+// missing payment and the gig is still awaiting the client (used to gate new
+// gig posts). A flag resolves itself when the workflow leaves
+// completion_requested (payment, OTP completion, or support cancellation).
+func (r *WorkflowRepository) CountUnresolvedNotPaidByClient(ctx context.Context, clientID uuid.UUID) (int64, error) {
+	const q = `
+		SELECT COUNT(*)
+		FROM gig_workflow_instances
+		WHERE client_id = $1
+		  AND not_paid_reported_at IS NOT NULL
+		  AND state = 'completion_requested'
+	`
+	var count int64
+	if err := r.db.GetContext(ctx, &count, q, clientID); err != nil {
+		return 0, fmt.Errorf("count unresolved not-paid workflows: %w", err)
+	}
+	return count, nil
 }
 
 func (r *WorkflowRepository) SupersedeOtherAcceptedByGig(ctx context.Context, gigID, keepID uuid.UUID) error {
@@ -308,7 +475,10 @@ func (r *WorkflowRepository) SupersedeOtherAcceptedByGigTx(ctx context.Context, 
 			completion_summary, started_at, completion_requested_at, completed_at,
 			client_review_submitted_at, pro_review_submitted_at,
 			cancelled_at, cancellation_requested_at, cancellation_requested_by,
-			cancellation_reason, created_at, updated_at
+			cancellation_reason, completion_code, completion_code_attempts,
+			completion_code_locked_at, not_paid_reported_at, not_paid_reason,
+			completion_proof_urls, start_reminder_sent_at, proposed_price, proposed_price_by,
+			proposed_price_at, created_at, updated_at
 	`
 	var out []*models.GigWorkflowInstance
 	if err := exec.SelectContext(ctx, &out, q, gigID, keepID); err != nil {
