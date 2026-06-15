@@ -14,7 +14,7 @@ const workflowExpiryBatchSize = 50
 
 // ExpireStaleAcceptedQuotes declines accepted quotes whose client never hired
 // within the configured TTL. It reuses the standard decline path on behalf of
-// the inactive client, so the pro gets the normal "not selected" outcome, the
+// the inactive client, so the pro gets the normal "declined" outcome, the
 // quote quota is refunded, and the chat/notification projections stay
 // consistent. Returns how many workflows were expired.
 func (s *GigService) ExpireStaleAcceptedQuotes(ctx context.Context) (int, error) {

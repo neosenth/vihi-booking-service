@@ -40,15 +40,16 @@ func (s *GigService) ListMyReceivedQuoteGigs(
 			continue
 		}
 		views = append(views, &gigv1.ReceivedQuoteGigSummary{
-			GigId:            summary.GigID.String(),
-			ContentId:        summary.ContentID.String(),
-			GigTitle:         summary.GigTitle,
-			GigMediaUrl:      s.loadQuoteMediaURL(ctx, summary.ContentID, mediaCache),
-			State:            receivedQuoteGigStateToProto(summary.ReceivedState),
-			ActiveQuoteCount: int32(summary.ActiveQuoteCount),
-			BestQuoteAmount:  summary.BestQuoteAmount,
-			Currency:         summary.Currency,
-			LatestQuoteAt:    summary.LatestQuoteAt.Unix(),
+			GigId:             summary.GigID.String(),
+			ContentId:         summary.ContentID.String(),
+			GigTitle:          summary.GigTitle,
+			GigTitleLocalized: localizedText(summary.GigTitleLocale, summary.GigTitle),
+			GigMediaUrl:       s.loadQuoteMediaURL(ctx, summary.ContentID, mediaCache),
+			State:             receivedQuoteGigStateToProto(summary.ReceivedState),
+			ActiveQuoteCount:  int32(summary.ActiveQuoteCount),
+			BestQuoteAmount:   summary.BestQuoteAmount,
+			Currency:          summary.Currency,
+			LatestQuoteAt:     summary.LatestQuoteAt.Unix(),
 		})
 	}
 

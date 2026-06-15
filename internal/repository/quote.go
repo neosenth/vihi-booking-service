@@ -354,6 +354,7 @@ func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 				g.id AS gig_id,
 				g.content_id AS content_id,
 				g.title AS gig_title,
+				g.title_locale AS gig_title_locale,
 				g.currency AS gig_currency,
 				COUNT(*)::int AS active_quote_count,
 				MAX(q.created_at) AS latest_quote_at,
@@ -364,7 +365,7 @@ func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 			JOIN quotes q ON q.gig_id = g.id
 			WHERE g.client_id = $1
 			  AND q.status IN ('pending', 'accepted', 'hired', 'rejected')
-			GROUP BY g.id, g.content_id, g.title, g.currency
+			GROUP BY g.id, g.content_id, g.title, g.title_locale, g.currency
 		),
 		best_quotes AS (
 			SELECT DISTINCT ON (q.gig_id)
@@ -381,6 +382,7 @@ func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 				a.gig_id,
 				a.content_id,
 				a.gig_title,
+				a.gig_title_locale,
 				CASE
 					WHEN a.has_accepted THEN 'accepted'
 					WHEN a.has_pending THEN 'pending'
@@ -431,6 +433,7 @@ func (r *QuoteRepository) ListReceivedQuoteGigSummaries(
 			gig_id,
 			content_id,
 			gig_title,
+			gig_title_locale,
 			received_state,
 			active_quote_count,
 			best_quote_amount,

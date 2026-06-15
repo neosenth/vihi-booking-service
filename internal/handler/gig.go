@@ -116,6 +116,92 @@ func (h *GigHandler) localizeGigProtos(ctx context.Context, locale string, gigs 
 	return gigs
 }
 
+// localizeReceivedQuoteGigSummaries resolves translated gig titles for the
+// quotes-hub received list, overwriting GigTitleLocalized in the target locale.
+func (h *GigHandler) localizeReceivedQuoteGigSummaries(
+	ctx context.Context,
+	locale string,
+	summaries []*gigv1.ReceivedQuoteGigSummary,
+) []*gigv1.ReceivedQuoteGigSummary {
+	locale = strings.TrimSpace(locale)
+	if h.localizationClient == nil || locale == "" || len(summaries) == 0 {
+		return summaries
+	}
+	keys := make([]gigclient.LocalizationResourceKey, 0, len(summaries))
+	for _, summary := range summaries {
+		if summary == nil || strings.TrimSpace(summary.GetGigId()) == "" {
+			continue
+		}
+		keys = append(keys, gigclient.LocalizationResourceKey{
+			ResourceType: "gig",
+			ResourceID:   summary.GetGigId(),
+			FieldName:    "title",
+		})
+	}
+	resolved, err := h.localizationClient.BatchResolveText(ctx, locale, keys)
+	if err != nil {
+		log.Printf("[quote-hub-localization] resolve locale=%s keys=%d: %v", locale, len(keys), err)
+		return summaries
+	}
+	for _, summary := range summaries {
+		if summary == nil || strings.TrimSpace(summary.GetGigId()) == "" {
+			continue
+		}
+		if title := resolved[gigclient.LocalizationResourceKey{
+			ResourceType: "gig",
+			ResourceID:   summary.GetGigId(),
+			FieldName:    "title",
+		}]; title != nil {
+			summary.GigTitleLocalized = title
+		}
+	}
+	return summaries
+}
+
+// localizeQuoteDetailView resolves translated title/description for the quote
+// detail view, overwriting the localized fields in the target locale.
+func (h *GigHandler) localizeQuoteDetailView(
+	ctx context.Context,
+	locale string,
+	view *gigv1.QuoteDetailView,
+) *gigv1.QuoteDetailView {
+	locale = strings.TrimSpace(locale)
+	if view == nil || h.localizationClient == nil || locale == "" || strings.TrimSpace(view.GetGigId()) == "" {
+		return view
+	}
+	keys := []gigclient.LocalizationResourceKey{
+		{ResourceType: "gig", ResourceID: view.GetGigId(), FieldName: "title"},
+	}
+	if view.GetGigDescriptionLocalized() != nil &&
+		strings.TrimSpace(view.GetGigDescriptionLocalized().GetSourceText()) != "" {
+		keys = append(keys, gigclient.LocalizationResourceKey{
+			ResourceType: "gig",
+			ResourceID:   view.GetGigId(),
+			FieldName:    "description",
+		})
+	}
+	resolved, err := h.localizationClient.BatchResolveText(ctx, locale, keys)
+	if err != nil {
+		log.Printf("[quote-detail-localization] resolve locale=%s gig=%s: %v", locale, view.GetGigId(), err)
+		return view
+	}
+	if title := resolved[gigclient.LocalizationResourceKey{
+		ResourceType: "gig",
+		ResourceID:   view.GetGigId(),
+		FieldName:    "title",
+	}]; title != nil {
+		view.GigTitleLocalized = title
+	}
+	if description := resolved[gigclient.LocalizationResourceKey{
+		ResourceType: "gig",
+		ResourceID:   view.GetGigId(),
+		FieldName:    "description",
+	}]; description != nil {
+		view.GigDescriptionLocalized = description
+	}
+	return view
+}
+
 // ================== GIG CRUD ==================
 
 func (h *GigHandler) CreateGig(
@@ -434,7 +520,11 @@ func (h *GigHandler) ListMyReceivedQuoteGigs(
 	}
 
 	return connect.NewResponse(&gigv1.ListMyReceivedQuoteGigsResponse{
-		Gigs:            gigs,
+		Gigs: h.localizeReceivedQuoteGigSummaries(
+			ctx,
+			req.Msg.GetLocaleContext().GetLocale(),
+			gigs,
+		),
 		Pagination:      createPaginationResponse(page, pageSize, total),
 		PendingGigCount: int32(pendingGigCount),
 		TotalGigCount:   totalGigCount,
@@ -532,7 +622,11 @@ func (h *GigHandler) GetQuoteDetailView(
 	}
 
 	return connect.NewResponse(&gigv1.GetQuoteDetailViewResponse{
-		View: view,
+		View: h.localizeQuoteDetailView(
+			ctx,
+			req.Msg.GetLocaleContext().GetLocale(),
+			view,
+		),
 	}), nil
 }
 
