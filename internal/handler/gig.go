@@ -802,7 +802,7 @@ func (h *GigHandler) ExecuteWorkflowAction(
 			return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
 		}
 	}
-	snapshot, gig, quote, order, reopened, err := h.gigService.ExecuteWorkflowAction(
+	snapshot, gig, quote, order, reopened, payment, err := h.gigService.ExecuteWorkflowAction(
 		ctx,
 		userID,
 		workflowID,
@@ -815,6 +815,7 @@ func (h *GigHandler) ExecuteWorkflowAction(
 		req.Msg.GetCompletionOtp(),
 		req.Msg.GetCompletionProofUrls(),
 		req.Msg.GetProposedPrice(),
+		req.Msg.GetPaymentMethod(),
 	)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)
@@ -822,6 +823,10 @@ func (h *GigHandler) ExecuteWorkflowAction(
 	resp := &gigv1.ExecuteWorkflowActionResponse{
 		Snapshot: snapshot,
 		Reopened: reopened,
+	}
+	if payment != nil {
+		resp.CheckoutHandle = payment.CheckoutHandle
+		resp.PaymentIntentId = payment.PaymentIntentID
 	}
 	if gig != nil {
 		resp.Gig = gigToProto(gig)

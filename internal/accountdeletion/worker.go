@@ -266,6 +266,9 @@ func (w *Worker) cleanupGigs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID
 		`DELETE FROM review_media_uploads WHERE owner_user_id = $1`,
 		`DELETE FROM rating_feedback_votes WHERE voter_id = $1`,
 		`DELETE FROM cancellation_records WHERE user_id = $1`,
+		// Pivot (celebrations): a deleted provider's service packages are
+		// removed; service_categories is a shared catalog (no PII), left intact.
+		`DELETE FROM service_packages WHERE provider_id = $1`,
 	}
 	for _, stmt := range statements {
 		if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {

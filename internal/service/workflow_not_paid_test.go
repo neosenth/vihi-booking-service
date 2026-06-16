@@ -49,7 +49,7 @@ func TestWorkflowNotPaidReportEligible(t *testing.T) {
 	}
 }
 
-func TestWorkflowActionsForViewer_ProReportNotPaidSecondary(t *testing.T) {
+func TestWorkflowActionsForViewer_ProReportNotPaid(t *testing.T) {
 	svc := &GigService{}
 	clientID := uuid.New()
 	proID := uuid.New()
@@ -66,38 +66,35 @@ func TestWorkflowActionsForViewer_ProReportNotPaidSecondary(t *testing.T) {
 		},
 	}
 
+	// Eligible: the pro's only action is report-not-paid. There is no code-entry
+	// action — the pro already entered the code at "I'm finished".
 	primary, secondary, _ := svc.workflowActionsForViewer(workflow, proID)
 	if primary == nil ||
-		primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CONFIRM_COMPLETION_OTP {
-		t.Fatalf("expected enter-code primary, got %#v", primary)
+		primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REPORT_NOT_PAID {
+		t.Fatalf("expected report-not-paid primary, got %#v", primary)
 	}
-	if len(secondary) != 1 ||
-		secondary[0].ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_REPORT_NOT_PAID {
-		t.Fatalf("expected report-not-paid secondary, got %#v", secondary)
-	}
-	if !secondary[0].RequiresConfirmation {
+	if !primary.RequiresConfirmation {
 		t.Fatal("report-not-paid must require confirmation")
 	}
-
-	// Fresh completion request: no report option yet.
-	workflow.CompletionRequestedAt = sql.NullTime{Time: now, Valid: true}
-	_, secondary, _ = svc.workflowActionsForViewer(workflow, proID)
 	if len(secondary) != 0 {
-		t.Fatalf("expected no secondary before delay, got %#v", secondary)
+		t.Fatalf("expected no secondary, got %#v", secondary)
 	}
 
-	// Already reported: option gone, code entry stays.
+	// Fresh completion request: no report option yet, the pro just waits.
+	workflow.CompletionRequestedAt = sql.NullTime{Time: now, Valid: true}
+	primary, _, _ = svc.workflowActionsForViewer(workflow, proID)
+	if primary != nil {
+		t.Fatalf("expected no pro action before delay, got %#v", primary)
+	}
+
+	// Already reported: option gone, the pro stays action-less.
 	workflow.CompletionRequestedAt = sql.NullTime{
 		Time:  now.Add(-notPaidReportMinDelay - time.Hour),
 		Valid: true,
 	}
 	workflow.NotPaidReportedAt = sql.NullTime{Time: now, Valid: true}
-	primary, secondary, _ = svc.workflowActionsForViewer(workflow, proID)
-	if primary == nil ||
-		primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CONFIRM_COMPLETION_OTP {
-		t.Fatalf("expected enter-code primary after report, got %#v", primary)
-	}
-	if len(secondary) != 0 {
-		t.Fatalf("expected no secondary after report, got %#v", secondary)
+	primary, _, _ = svc.workflowActionsForViewer(workflow, proID)
+	if primary != nil {
+		t.Fatalf("expected no pro action after report, got %#v", primary)
 	}
 }

@@ -348,3 +348,67 @@ func (h *InternalGigHandler) GetGigStatsForStaff(
 	}
 	return connect.NewResponse(&gigv1.GetGigStatsForStaffResponse{GigPosts_24H: count}), nil
 }
+
+// CancelInFlightGigsForStaff terminates all non-terminal workflows before the
+// escrow cutover (§4.3). Invoked by admin-service; staff actor + reason are
+// carried on the request context.
+func (h *InternalGigHandler) CancelInFlightGigsForStaff(
+	ctx context.Context,
+	req *connect.Request[gigv1.CancelInFlightGigsForStaffRequest],
+) (*connect.Response[gigv1.CancelInFlightGigsForStaffResponse], error) {
+	reason := firstNonEmptyStaffReason(req.Msg.GetReason(), req.Msg.GetContext().GetReason(), req.Msg.GetReasonCode())
+	count, err := h.gigService.CancelInFlightGigsForStaff(ctx, reason)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	return connect.NewResponse(&gigv1.CancelInFlightGigsForStaffResponse{CancelledCount: count}), nil
+}
+
+// ResolveDisputeForStaff resolves a dispute_raised workflow toward completion
+// (release) or cancellation (refund). Invoked by admin-service.
+func (h *InternalGigHandler) ResolveDisputeForStaff(
+	ctx context.Context,
+	req *connect.Request[gigv1.ResolveDisputeForStaffRequest],
+) (*connect.Response[gigv1.ResolveDisputeForStaffResponse], error) {
+	gigID, err := uuid.Parse(req.Msg.GetGigId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	workflowID, err := uuid.Parse(req.Msg.GetWorkflowInstanceId())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	actorIDRaw := req.Msg.GetContext().GetActorStaffId()
+	if actorIDRaw == "" {
+		actorIDRaw = req.Msg.GetContext().GetActorUserId()
+	}
+	actorID, err := uuid.Parse(actorIDRaw)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errutil.ErrInvalidInput)
+	}
+	snapshot, order, err := h.gigService.ResolveDisputeForStaff(
+		ctx,
+		actorID,
+		gigID,
+		workflowID,
+		req.Msg.GetResolveInFavorOfClient(),
+		req.Msg.GetContext().GetReason(),
+	)
+	if err != nil {
+		return nil, errutil.ToConnectError(err)
+	}
+	resp := &gigv1.ResolveDisputeForStaffResponse{Snapshot: snapshot}
+	if order != nil {
+		resp.Order = orderToProto(order)
+	}
+	return connect.NewResponse(resp), nil
+}
+
+func firstNonEmptyStaffReason(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}

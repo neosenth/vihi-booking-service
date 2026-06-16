@@ -11,10 +11,17 @@ const (
 	WorkflowOutboxDestinationContent = "content"
 	WorkflowOutboxDestinationChat    = "chat"
 	WorkflowOutboxDestinationNATS    = "nats"
+	// WorkflowOutboxDestinationPayment routes a money operation to the
+	// payment-service via the saga outbox (gig -> payment, at-least-once).
+	WorkflowOutboxDestinationPayment = "payment"
 
 	WorkflowOutboxOperationGigContentSync     = "gig_content_sync"
 	WorkflowOutboxOperationApplyWorkflowEvent = "apply_workflow_event"
 	WorkflowOutboxOperationGigEventPublish    = "gig_event_publish"
+	// Payment saga operations (gig -> payment-service InternalPaymentService).
+	WorkflowOutboxOperationPaymentCreateIntent = "payment_create_intent"
+	WorkflowOutboxOperationPaymentRelease      = "payment_release"
+	WorkflowOutboxOperationPaymentRefund       = "payment_refund"
 
 	WorkflowOutboxStatusPending    = "pending"
 	WorkflowOutboxStatusLeased     = "leased"

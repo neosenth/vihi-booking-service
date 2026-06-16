@@ -427,6 +427,12 @@ func orderToProto(o *models.GigOrder) *gigv1.GigOrder {
 	if o.ClosedAt.Valid {
 		pb.ClosedAt = o.ClosedAt.Time.Unix()
 	}
+	switch o.PaymentMethod.String {
+	case "online":
+		pb.PaymentMethod = gigv1.PaymentMethod_PAYMENT_METHOD_ONLINE
+	case "cash":
+		pb.PaymentMethod = gigv1.PaymentMethod_PAYMENT_METHOD_CASH
+	}
 	return pb
 }
 

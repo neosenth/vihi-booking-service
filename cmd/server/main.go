@@ -17,6 +17,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/accountdeletion"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/config"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/consumer"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/handler"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/repository"
@@ -126,6 +127,11 @@ func main() {
 		log.Println("NATS not configured; gig event notifications disabled")
 	}
 
+	// Payment-service client (escrow rail; the workflow drives money via the
+	// payment outbox -> this client; events come back via the payment-events consumer).
+	paymentClient := client.NewPaymentClient(cfg.PaymentService.BaseURL, cfg.PaymentService.Timeout)
+	log.Printf("Payment service client initialized: %s", cfg.PaymentService.BaseURL)
+
 	// Initialize service
 	gigService := service.NewGigService(
 		gigRepo,
@@ -141,6 +147,7 @@ func main() {
 		chatClient,
 		contentClient,
 		verificationClient,
+		paymentClient,
 		s3Client,
 		redisClient,
 		gigProducer,
@@ -155,6 +162,23 @@ func main() {
 	} else {
 		defer deletionWorker.Stop()
 		log.Println("Account deletion worker started")
+	}
+
+	// Payment-events consumer: applies payment-service InternalEvents (EscrowHeld
+	// advances awaiting_advance_payment -> awaiting_pro_start, etc.). Without this
+	// the escrow loop stalls after PAY_ADVANCE. Safe no-op when NATS is unconfigured.
+	paymentEventsConsumer := consumer.NewPaymentEventsConsumer(
+		gigService,
+		cfg.NATS.Servers,
+		cfg.NATS.AuthToken,
+		cfg.PaymentService.EventsSubject,
+		"", // default JetStream stream
+	)
+	if err := paymentEventsConsumer.Start(deletionWorkerCtx); err != nil {
+		log.Printf("Payment events consumer disabled: %v", err)
+	} else {
+		defer paymentEventsConsumer.Stop()
+		log.Println("Payment events consumer started")
 	}
 
 	// Initialize handlers

@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"regexp"
 	"testing"
-	"time"
 
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
@@ -24,7 +23,7 @@ func TestGenerateCompletionCode_FourDigits(t *testing.T) {
 	}
 }
 
-func TestWorkflowActionsForViewer_ProGetsEnterCodeOnlyWithUsableCode(t *testing.T) {
+func TestWorkflowActionsForViewer_ProHasNoCodeEntryInCompletionRequested(t *testing.T) {
 	svc := &GigService{}
 	clientID := uuid.New()
 	proID := uuid.New()
@@ -37,37 +36,25 @@ func TestWorkflowActionsForViewer_ProGetsEnterCodeOnlyWithUsableCode(t *testing.
 		}
 	}
 
-	// No code generated (legacy row): pro stays action-less.
-	primary, _, attention := svc.workflowActionsForViewer(base(), proID)
-	if primary != nil {
-		t.Fatalf("expected no pro action without completion code, got %#v", primary)
+	// The pro enters the code at "I'm finished" now, so in completion_requested
+	// the pro has no action and just waits for payment.
+	primary, secondary, attention := svc.workflowActionsForViewer(base(), proID)
+	if primary != nil || len(secondary) != 0 {
+		t.Fatalf("expected no pro action in completion_requested, got %#v / %#v", primary, secondary)
 	}
 	if attention {
-		t.Fatal("expected no attention without completion code")
+		t.Fatal("expected no pro attention in completion_requested")
 	}
 
-	// Code present: pro gets the enter-code action.
+	// A present completion code does not give the pro an action either.
 	withCode := base()
 	withCode.CompletionCode = sql.NullString{String: "1234", Valid: true}
-	primary, secondary, _ := svc.workflowActionsForViewer(withCode, proID)
-	if primary == nil ||
-		primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_CONFIRM_COMPLETION_OTP {
-		t.Fatalf("expected CONFIRM_COMPLETION_OTP primary action, got %#v", primary)
-	}
-	if len(secondary) != 0 {
-		t.Fatalf("expected no secondary actions, got %#v", secondary)
-	}
-
-	// Locked code: action disappears again.
-	locked := base()
-	locked.CompletionCode = sql.NullString{String: "1234", Valid: true}
-	locked.CompletionCodeLockedAt = sql.NullTime{Time: time.Now(), Valid: true}
-	primary, _, _ = svc.workflowActionsForViewer(locked, proID)
+	primary, _, _ = svc.workflowActionsForViewer(withCode, proID)
 	if primary != nil {
-		t.Fatalf("expected no pro action for locked code, got %#v", primary)
+		t.Fatalf("expected no pro action even with a code, got %#v", primary)
 	}
 
-	// Client keeps the Pay action regardless of the code.
+	// The client keeps the Pay action.
 	primary, _, attention = svc.workflowActionsForViewer(withCode, clientID)
 	if primary == nil ||
 		primary.ActionType != gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ACCEPT_COMPLETION {
@@ -78,7 +65,7 @@ func TestWorkflowActionsForViewer_ProGetsEnterCodeOnlyWithUsableCode(t *testing.
 	}
 }
 
-func TestWorkflowCompletionCodeForViewer_ClientOnlyAndStateGated(t *testing.T) {
+func TestWorkflowCompletionCodeForViewer_ClientOnlyFromInProgress(t *testing.T) {
 	clientID := uuid.New()
 	proID := uuid.New()
 	workflow := &models.GigWorkflowInstance{
@@ -89,7 +76,7 @@ func TestWorkflowCompletionCodeForViewer_ClientOnlyAndStateGated(t *testing.T) {
 	}
 
 	if got := workflowCompletionCodeForViewer(workflow, clientID); got != "4821" {
-		t.Fatalf("expected client to see code, got %q", got)
+		t.Fatalf("expected client to see code in completion_requested, got %q", got)
 	}
 	if got := workflowCompletionCodeForViewer(workflow, proID); got != "" {
 		t.Fatalf("pro must never see the code, got %q", got)
@@ -98,15 +85,17 @@ func TestWorkflowCompletionCodeForViewer_ClientOnlyAndStateGated(t *testing.T) {
 		t.Fatalf("stranger must never see the code, got %q", got)
 	}
 
-	earlier := *workflow
-	earlier.State = models.WorkflowStateInProgress
-	if got := workflowCompletionCodeForViewer(&earlier, clientID); got != "" {
-		t.Fatalf("code must not be revealed before completion_requested, got %q", got)
+	// The client now sees the code from the moment work starts.
+	inProgress := *workflow
+	inProgress.State = models.WorkflowStateInProgress
+	if got := workflowCompletionCodeForViewer(&inProgress, clientID); got != "4821" {
+		t.Fatalf("expected client to see code in in_progress, got %q", got)
 	}
 
-	lockedCopy := *workflow
-	lockedCopy.CompletionCodeLockedAt = sql.NullTime{Time: time.Now(), Valid: true}
-	if got := workflowCompletionCodeForViewer(&lockedCopy, clientID); got != "" {
-		t.Fatalf("locked code must not be revealed, got %q", got)
+	// After completion the code is no longer revealed.
+	done := *workflow
+	done.State = models.WorkflowStateCompleted
+	if got := workflowCompletionCodeForViewer(&done, clientID); got != "" {
+		t.Fatalf("completed gig must not reveal the code, got %q", got)
 	}
 }

@@ -550,8 +550,13 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 		return nil, nil, errutil.WrapError(errutil.ErrInvalidInput, "accepted quote is missing conversation_id")
 	}
 
-	// 2. Set gig as hired and snapshot accepted price from hired quote amount.
-	if err := s.gigRepo.SetHiredTx(ctx, tx, gig.ID, quoteID, quote.QuoterID, quote.Amount); err != nil {
+	// 2. Set gig as hired and snapshot the accepted price. Prefer a price already
+	// agreed via a pre-hire price change over the original quote amount.
+	hiredPrice := quote.Amount
+	if gig.AcceptedPrice.Valid && gig.AcceptedPrice.Int64 > 0 {
+		hiredPrice = gig.AcceptedPrice.Int64
+	}
+	if err := s.gigRepo.SetHiredTx(ctx, tx, gig.ID, quoteID, quote.QuoterID, hiredPrice); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil, errutil.ErrGigClosed
 		}
@@ -577,7 +582,7 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 		ProID:          quote.QuoterID,
 		HiredQuoteID:   quote.ID,
 		EstimatedPrice: estimated,
-		AcceptedPrice:  quote.Amount,
+		AcceptedPrice:  hiredPrice,
 		Currency:       quote.Currency,
 		Status:         models.OrderStatusActive,
 	})
@@ -590,7 +595,11 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "load accepted workflow before hire")
 	}
 	next := *workflow
-	next.State = models.WorkflowStateAwaitingProStart
+	// Pivot (celebrations escrow): HIRE always routes to awaiting_advance_payment
+	// (clean cutover, no flag, no record-only fallback). The pro can only start
+	// once the client pays the advance into escrow and the EscrowHeld event
+	// advances the workflow to awaiting_pro_start.
+	next.State = models.WorkflowStateAwaitingAdvancePayment
 	updatedWorkflow, updateErr := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, workflow.Version, &next)
 	if updateErr != nil {
 		return nil, nil, errutil.WrapError(errutil.ErrInternal, "transition hired workflow")
@@ -657,7 +666,7 @@ func (s *GigService) HireQuoter(ctx context.Context, userID uuid.UUID, quoteID u
 	gig.Status = models.GigStatusHired
 	gig.HiredQuoteID = uuid.NullUUID{UUID: quoteID, Valid: true}
 	gig.HiredUserID = uuid.NullUUID{UUID: quote.QuoterID, Valid: true}
-	gig.AcceptedPrice = sql.NullInt64{Int64: quote.Amount, Valid: true}
+	gig.AcceptedPrice = sql.NullInt64{Int64: hiredPrice, Valid: true}
 	_ = order
 
 	log.Printf("[Gig] Client %s hired quoter %s (quote %s) for gig %s", userID, quote.QuoterID, quoteID, gig.ID)
@@ -777,8 +786,10 @@ func (s *GigService) cancelHiringForWorkflowAction(ctx context.Context, userID, 
 	if workflow.ClientID != userID || gig.ClientID != userID {
 		return nil, false, errutil.ErrNotGigPoster
 	}
-	cleanCancelAllowed := workflow.State == models.WorkflowStateAwaitingProStart ||
-		workflow.State == models.WorkflowStateAwaitingStartApproval
+	cleanCancelAllowed := workflow.State == models.WorkflowStateAwaitingAdvancePayment ||
+		workflow.State == models.WorkflowStateAwaitingProStart ||
+		workflow.State == models.WorkflowStateAwaitingStartApproval ||
+		workflow.State == models.WorkflowStateDisputeRaised
 	if !cleanCancelAllowed && workflow.State == models.WorkflowStateInProgress {
 		// One-sided start safeguard: the client keeps a no-penalty
 		// cancel-and-reopen window for a grace period after the work started,
@@ -848,6 +859,22 @@ func (s *GigService) cancelHiringForWorkflowAction(ctx context.Context, userID, 
 	if updatedWorkflow == nil {
 		return nil, false, errutil.ErrWorkflowVersionConflict
 	}
+	// Pivot (celebrations escrow): if the advance is in escrow when the client
+	// cancels, enqueue a refund via the payment saga in the SAME tx as the
+	// cancelled-state write. RefundCompleted will finalize escrow_status; the
+	// workflow is already terminal-cancelled.
+	if workflowHasHeldEscrow(updatedWorkflow) {
+		bookingID := ""
+		if order, orderErr := s.orderRepo.GetByGigID(ctx, gigID); orderErr == nil && order != nil {
+			bookingID = order.ID.String()
+		}
+		if err := s.enqueuePaymentOutboxTx(ctx, tx, updatedWorkflow, userID, models.WorkflowOutboxOperationPaymentRefund, paymentOutboxPayload{
+			BookingID: bookingID,
+			Reason:    firstNonEmpty(reason, "Cancelled by client"),
+		}); err != nil {
+			return nil, false, errutil.WrapError(errutil.ErrInternal, "enqueue cancel refund")
+		}
+	}
 	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
 		EventType: workflowEventTypeCancelledByClient,
 		ActorID:   userID,
@@ -886,7 +913,8 @@ func (s *GigService) proCancelAfterHireForWorkflowAction(ctx context.Context, us
 	if workflow.ProID != userID || !gig.HiredUserID.Valid || gig.HiredUserID.UUID != userID {
 		return nil, errutil.ErrNotHiredWorker
 	}
-	if workflow.State != models.WorkflowStateAwaitingProStart &&
+	if workflow.State != models.WorkflowStateAwaitingAdvancePayment &&
+		workflow.State != models.WorkflowStateAwaitingProStart &&
 		workflow.State != models.WorkflowStateAwaitingStartApproval {
 		return nil, errutil.ErrInvalidWorkflowTransition
 	}
@@ -934,6 +962,20 @@ func (s *GigService) proCancelAfterHireForWorkflowAction(ctx context.Context, us
 	}
 	if updatedWorkflow == nil {
 		return nil, errutil.ErrWorkflowVersionConflict
+	}
+	// Pivot (celebrations escrow): the pro backing out after the advance is held
+	// must refund the client's escrowed advance.
+	if workflowHasHeldEscrow(updatedWorkflow) {
+		bookingID := ""
+		if order, orderErr := s.orderRepo.GetByGigID(ctx, gigID); orderErr == nil && order != nil {
+			bookingID = order.ID.String()
+		}
+		if err := s.enqueuePaymentOutboxTx(ctx, tx, updatedWorkflow, userID, models.WorkflowOutboxOperationPaymentRefund, paymentOutboxPayload{
+			BookingID: bookingID,
+			Reason:    firstNonEmpty(reason, "Cancelled by pro"),
+		}); err != nil {
+			return nil, errutil.WrapError(errutil.ErrInternal, "enqueue pro-cancel refund")
+		}
 	}
 	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
 		EventType: workflowEventTypeCancelledByPro,

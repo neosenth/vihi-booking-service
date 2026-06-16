@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-gig-service/pkg/errutil"
 	natspkg "git.xsenth.com/neosenth/vihi-gig-service/pkg/nats"
@@ -25,7 +26,7 @@ func (s *GigService) completeGigAndEmit(ctx context.Context, userID uuid.UUID, g
 		}
 		return nil, errutil.WrapError(errutil.ErrInternal, "complete gig")
 	}
-	if err := s.orderRepo.CompleteByGigIDTx(ctx, tx, gig.ID); err != nil {
+	if err := s.orderRepo.CompleteByGigIDTx(ctx, tx, gig.ID, ""); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "complete order")
 	}
 
@@ -85,7 +86,7 @@ func (s *GigService) completeGigAndEmit(ctx context.Context, userID uuid.UUID, g
 	return gig, nil
 }
 
-func (s *GigService) completeGigAndEmitForWorkflowAction(ctx context.Context, userID uuid.UUID, workflow *models.GigWorkflowInstance, gig *models.Gig, quote *models.Quote) (*models.Gig, error) {
+func (s *GigService) completeGigAndEmitForWorkflowAction(ctx context.Context, userID uuid.UUID, workflow *models.GigWorkflowInstance, gig *models.Gig, quote *models.Quote, paymentMethod gigv1.PaymentMethod) (*models.Gig, error) {
 	tx, err := s.quoteRepo.BeginTx(ctx)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "begin complete tx")
@@ -98,7 +99,11 @@ func (s *GigService) completeGigAndEmitForWorkflowAction(ctx context.Context, us
 		}
 		return nil, errutil.WrapError(errutil.ErrInternal, "complete gig")
 	}
-	if err := s.orderRepo.CompleteByGigIDTx(ctx, tx, gig.ID); err != nil {
+	// Pivot (celebrations escrow, clean cutover): the record-only payment_method
+	// write is removed. ACCEPT_COMPLETION always releases escrow to the pro via
+	// the payment saga; paymentMethod is now ignored.
+	_ = paymentMethod
+	if err := s.orderRepo.CompleteByGigIDTx(ctx, tx, gig.ID, ""); err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "complete order")
 	}
 
@@ -117,6 +122,22 @@ func (s *GigService) completeGigAndEmitForWorkflowAction(ctx context.Context, us
 	}
 	if updatedWorkflow == nil {
 		return nil, errutil.ErrWorkflowVersionConflict
+	}
+	// Release the held escrow to the pro (net = service price, platform fee kept).
+	// Enqueued in the same tx as the completed-state write; the dispatcher calls
+	// InternalPaymentService.ReleaseEscrow idempotently.
+	servicePrice := workflowEffectivePrice(gig, quote)
+	bookingID := ""
+	if order, orderErr := s.orderRepo.GetByGigID(ctx, gig.ID); orderErr == nil && order != nil {
+		bookingID = order.ID.String()
+	}
+	if err := s.enqueuePaymentOutboxTx(ctx, tx, updatedWorkflow, userID, models.WorkflowOutboxOperationPaymentRelease, paymentOutboxPayload{
+		BookingID:          bookingID,
+		ServiceAmountMinor: servicePrice,
+		PlatformFeeMinor:   s.platformFeeMinor(servicePrice),
+		Currency:           quote.Currency,
+	}); err != nil {
+		return nil, errutil.WrapError(errutil.ErrInternal, "enqueue escrow release")
 	}
 	if err := s.enqueueWorkflowProjectionTx(ctx, tx, workflowProjectionIntent{
 		EventType: workflowEventTypeWorkflowCompleted,

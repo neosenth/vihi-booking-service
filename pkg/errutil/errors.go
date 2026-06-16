@@ -37,6 +37,7 @@ var (
 	ErrInvalidWorkflowTransition        = errors.New("invalid workflow transition for current state")
 	ErrCompletionCodeInvalid            = errors.New("completion code is incorrect")
 	ErrCompletionCodeLocked             = errors.New("completion code locked after too many attempts")
+	ErrCompletionCodeCooldown           = errors.New("too many wrong completion-code attempts, try again shortly")
 	ErrUnpaidGigsBlockPosting           = errors.New("resolve gigs with reported missing payment before posting a new gig")
 	ErrSelfieVerificationRequired       = errors.New("selfie verification required")
 	ErrGovernmentIDVerificationRequired = errors.New("government ID verification required")
@@ -109,6 +110,7 @@ func ToConnectError(err error) *connect.Error {
 		errors.Is(err, ErrInvalidScore),
 		errors.Is(err, ErrWorkflowVersionConflict), errors.Is(err, ErrInvalidWorkflowTransition),
 		errors.Is(err, ErrCompletionCodeInvalid), errors.Is(err, ErrCompletionCodeLocked),
+		errors.Is(err, ErrCompletionCodeCooldown),
 		errors.Is(err, ErrUnpaidGigsBlockPosting):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
 	default:

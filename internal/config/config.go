@@ -23,6 +23,7 @@ type Config struct {
 	ContentService      ContentServiceConfig
 	VerificationService VerificationServiceConfig
 	LocalizationService LocalizationServiceConfig
+	PaymentService      PaymentServiceConfig
 }
 
 // ServiceConfig holds server settings
@@ -151,6 +152,20 @@ type LocalizationServiceConfig struct {
 	Timeout time.Duration
 }
 
+// PaymentServiceConfig holds the payment-service connection + escrow economics.
+// PlatformFeeBPS is the buyer-side, all-inclusive platform fee charged on top of
+// the provider's price (1000 = 10%). AdvanceBPS is the share of the provider
+// price taken as the advance into escrow (10000 = full-in-escrow). EventsSubject
+// is the NATS subject the payment-events consumer binds to.
+type PaymentServiceConfig struct {
+	BaseURL        string
+	Timeout        time.Duration
+	PlatformFeeBPS int64
+	AdvanceBPS     int64
+	Currency       string
+	EventsSubject  string
+}
+
 // Load loads configuration from environment variables
 func Load() (*Config, error) {
 	cfg := &Config{
@@ -177,6 +192,8 @@ func Load() (*Config, error) {
 				"/gig.v1.InternalGigService/GetGigForReview":             true,
 				"/gig.v1.InternalGigService/CancelGigForStaff":           true,
 				"/gig.v1.InternalGigService/GetGigStatsForStaff":         true,
+				"/gig.v1.InternalGigService/CancelInFlightGigsForStaff":  true,
+				"/gig.v1.InternalGigService/ResolveDisputeForStaff":      true,
 			},
 			EnableReflection: getEnvAsBoolOrDefault("SERVICE_ENABLE_REFLECTION", true),
 			MediaAuthSecret:  getEnvOrDefault("MEDIA_CDN_AUTH_SECRET", ""),
@@ -247,6 +264,14 @@ func Load() (*Config, error) {
 		LocalizationService: LocalizationServiceConfig{
 			BaseURL: getEnvOrDefault("LOCALIZATION_SERVICE_URL", "http://localhost:8021"),
 			Timeout: getEnvAsDurationOrDefault("LOCALIZATION_SERVICE_TIMEOUT", 3*time.Second),
+		},
+		PaymentService: PaymentServiceConfig{
+			BaseURL:        getEnvOrDefault("PAYMENT_SERVICE_BASE_URL", "http://localhost:8025"),
+			Timeout:        getEnvAsDurationOrDefault("PAYMENT_SERVICE_TIMEOUT", 5*time.Second),
+			PlatformFeeBPS: int64(getEnvAsIntOrDefault("PAYMENT_PLATFORM_FEE_BPS", 1000)),
+			AdvanceBPS:     int64(getEnvAsIntOrDefault("PAYMENT_ADVANCE_BPS", 10000)),
+			Currency:       getEnvOrDefault("PAYMENT_CURRENCY", "INR"),
+			EventsSubject:  getEnvOrDefault("NATS_SUBJECT_PAYMENT_EVENTS", "vihi.payment.events"),
 		},
 	}
 

@@ -53,10 +53,13 @@ const (
 	workflowEventTypePriceProposed       = "workflow.price_proposed"
 	workflowEventTypePriceAccepted       = "workflow.price_accepted"
 	workflowEventTypePriceDeclined       = "workflow.price_declined"
+	workflowEventTypePriceCancelled      = "workflow.price_cancelled"
 	workflowEventTypeReviewStatusUpdated = "workflow.review_status_updated"
 	workflowEventTypeCancelledByClient   = "workflow.cancelled_by_client"
 	workflowEventTypeCancelledByPro      = "workflow.cancelled_by_pro"
 	workflowEventTypeQuoteWithdrawn      = "workflow.quote_withdrawn"
+	workflowEventTypeDisputeRaised       = "workflow.dispute_raised"
+	workflowEventTypeEscrowHeld          = "workflow.escrow_held"
 )
 
 type chatWorkflowEventOutboxPayload struct {

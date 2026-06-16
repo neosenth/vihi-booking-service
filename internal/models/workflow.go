@@ -9,16 +9,30 @@ import (
 
 const (
 	WorkflowStateAwaitingHire                = "awaiting_hire"
+	WorkflowStateAwaitingAdvancePayment      = "awaiting_advance_payment"
 	WorkflowStateAwaitingProStart            = "awaiting_pro_start"
 	WorkflowStateAwaitingStartApproval       = "awaiting_start_approval"
 	WorkflowStateInProgress                  = "in_progress"
 	WorkflowStateCompletionRequested         = "completion_requested"
+	WorkflowStateDisputeRaised               = "dispute_raised"
 	WorkflowStateCompleted                   = "completed"
 	WorkflowStateCancelledByClient           = "cancelled_by_client"
 	WorkflowStateCancelledByPro              = "cancelled_by_pro"
 	WorkflowStateCancellationRequestedClient = "cancellation_requested_by_client"
 	WorkflowStateCancellationRequestedPro    = "cancellation_requested_by_pro"
 	WorkflowStateSuperseded                  = "superseded"
+)
+
+// Escrow status values persisted on gig_workflow_instances.escrow_status. This
+// is the gig-side display mirror of payment-service's authoritative money state;
+// the payment rail remains the source of truth.
+const (
+	EscrowStatusPending  = "pending"  // PAY_ADVANCE enqueued, advance not yet confirmed held
+	EscrowStatusHeld     = "held"     // EscrowHeld event applied; funds in escrow
+	EscrowStatusReleased = "released" // EscrowReleased event applied
+	EscrowStatusPaidOut  = "paid_out" // PayoutCompleted event applied
+	EscrowStatusRefunded = "refunded" // RefundCompleted event applied
+	EscrowStatusFailed   = "failed"   // PaymentFailed event applied
 )
 
 const (
@@ -56,8 +70,20 @@ type GigWorkflowInstance struct {
 	ProposedPrice           sql.NullInt64  `db:"proposed_price"`
 	ProposedPriceBy         uuid.NullUUID  `db:"proposed_price_by"`
 	ProposedPriceAt         sql.NullTime   `db:"proposed_price_at"`
-	CreatedAt               time.Time      `db:"created_at"`
-	UpdatedAt               time.Time      `db:"updated_at"`
+	// PaymentMethod records how the client settled payment on completion
+	// ("upi"/"cash"; record-only). CompletionCodeCooldownUntil throttles
+	// repeated wrong completion-code entries at "I'm finished".
+	PaymentMethod               sql.NullString `db:"payment_method"`
+	CompletionCodeCooldownUntil sql.NullTime   `db:"completion_code_cooldown_until"`
+	// Pivot (celebrations escrow): AdvancePaymentID is the opaque payment-service
+	// payment-intent ref, EscrowStatus mirrors the rail's money state (see the
+	// EscrowStatus* constants), and AdvancePaidAt is stamped when the advance is
+	// confirmed held. All nullable: a workflow before/without escrow has none set.
+	AdvancePaymentID uuid.NullUUID  `db:"advance_payment_id"`
+	EscrowStatus     sql.NullString `db:"escrow_status"`
+	AdvancePaidAt    sql.NullTime   `db:"advance_paid_at"`
+	CreatedAt        time.Time      `db:"created_at"`
+	UpdatedAt        time.Time      `db:"updated_at"`
 }
 
 func IsWorkflowTerminal(state string) bool {

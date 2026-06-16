@@ -32,4 +32,8 @@ type GigOrder struct {
 	CreatedAt time.Time    `db:"created_at"`
 	UpdatedAt time.Time    `db:"updated_at"`
 	ClosedAt  sql.NullTime `db:"closed_at"`
+
+	// PaymentMethod records how the client paid the pro ("upi"/"cash"; set on
+	// completion, record-only).
+	PaymentMethod sql.NullString `db:"payment_method"`
 }

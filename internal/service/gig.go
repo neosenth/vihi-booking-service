@@ -50,6 +50,7 @@ type GigService struct {
 	chatClient         *client.ChatClient
 	contentClient      *client.ContentClient
 	verificationClient *client.VerificationClient
+	paymentClient      *client.PaymentClient
 	s3Client           *s3storage.Client
 	redisClient        *redis.Client
 	gigProducer        *natspkg.Producer
@@ -71,6 +72,7 @@ func NewGigService(
 	chatClient *client.ChatClient,
 	contentClient *client.ContentClient,
 	verificationClient *client.VerificationClient,
+	paymentClient *client.PaymentClient,
 	s3Client *s3storage.Client,
 	redisClient *redis.Client,
 	gigProducer *natspkg.Producer,
@@ -90,6 +92,7 @@ func NewGigService(
 		chatClient:         chatClient,
 		contentClient:      contentClient,
 		verificationClient: verificationClient,
+		paymentClient:      paymentClient,
 		s3Client:           s3Client,
 		redisClient:        redisClient,
 		gigProducer:        gigProducer,

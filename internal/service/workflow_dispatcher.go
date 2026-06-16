@@ -12,6 +12,7 @@ import (
 
 	chatv1 "git.xsenth.com/neosenth/vihi-gen-go/chat/v1"
 	gigv1 "git.xsenth.com/neosenth/vihi-gen-go/gig/v1"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -25,6 +26,7 @@ const (
 	defaultOutboxRetryMax    = 5 * time.Minute
 	defaultOutboxMaxAttempts = 25
 	defaultOutboxStatsEvery  = 1 * time.Minute
+	paymentDispatchTimeout   = 5 * time.Second
 )
 
 var workflowOutboxJitter = rand.New(rand.NewSource(time.Now().UnixNano()))
@@ -109,9 +111,93 @@ func (s *GigService) dispatchOutboxEvent(ctx context.Context, event *models.GigO
 		return s.dispatchChatOutboxEvent(ctx, event)
 	case models.WorkflowOutboxDestinationNATS:
 		return s.dispatchNATSOutboxEvent(ctx, event)
+	case models.WorkflowOutboxDestinationPayment:
+		return s.dispatchPaymentOutboxEvent(ctx, event)
 	default:
 		return fmt.Errorf("unsupported outbox destination %q", event.Destination)
 	}
+}
+
+// dispatchPaymentOutboxEvent is the gig->payment leg of the escrow saga: it
+// decodes the payment instruction, calls InternalPaymentService idempotently
+// (the outbox idempotency key is the money idempotency key), and persists the
+// returned opaque refs + escrow_status onto the workflow. Authoritative money
+// state still flows back via the NATS payment-events consumer; this only records
+// the synchronous ack so the UI reflects "pending"/"refunded" promptly.
+func (s *GigService) dispatchPaymentOutboxEvent(ctx context.Context, event *models.GigOutboxEvent) error {
+	if s.paymentClient == nil {
+		// No payment client configured: leave the row to retry rather than
+		// silently dropping a money op.
+		return fmt.Errorf("payment client unavailable")
+	}
+	var payload paymentOutboxPayload
+	if err := json.Unmarshal(event.Payload, &payload); err != nil {
+		return fmt.Errorf("decode payment outbox payload: %w", err)
+	}
+	idemKey := firstNonEmpty(payload.IdempotencyKey, event.IdempotencyKey)
+	callCtx, cancel := context.WithTimeout(ctx, paymentDispatchTimeout)
+	defer cancel()
+
+	switch payload.Operation {
+	case models.WorkflowOutboxOperationPaymentCreateIntent:
+		res, err := s.paymentClient.CreateAdvanceIntent(callCtx, client.CreateAdvanceIntentRequest{
+			IdempotencyKey:     idemKey,
+			BookingID:          payload.BookingID,
+			GigID:              payload.GigID,
+			WorkflowInstanceID: payload.WorkflowInstanceID,
+			PayerID:            payload.PayerID,
+			PayeeID:            payload.PayeeID,
+			ServiceAmountMinor: payload.ServiceAmountMinor,
+			PlatformFeeMinor:   payload.PlatformFeeMinor,
+			Currency:           payload.Currency,
+		})
+		if err != nil {
+			return fmt.Errorf("dispatch payment create-intent: %w", err)
+		}
+		return s.persistPaymentDispatchResult(ctx, payload.WorkflowInstanceID, res.PaymentID, firstNonEmpty(res.Status, models.EscrowStatusPending))
+	case models.WorkflowOutboxOperationPaymentRelease:
+		res, err := s.paymentClient.ReleaseEscrow(callCtx, client.ReleaseEscrowRequest{
+			IdempotencyKey:   idemKey,
+			BookingID:        payload.BookingID,
+			PlatformFeeMinor: payload.PlatformFeeMinor,
+		})
+		if err != nil {
+			return fmt.Errorf("dispatch payment release: %w", err)
+		}
+		return s.persistPaymentDispatchResult(ctx, payload.WorkflowInstanceID, "", firstNonEmpty(res.Status, models.EscrowStatusReleased))
+	case models.WorkflowOutboxOperationPaymentRefund:
+		res, err := s.paymentClient.RefundPayment(callCtx, client.RefundPaymentRequest{
+			IdempotencyKey: idemKey,
+			BookingID:      payload.BookingID,
+			AmountMinor:    payload.RefundAmountMinor,
+			Reason:         payload.Reason,
+		})
+		if err != nil {
+			return fmt.Errorf("dispatch payment refund: %w", err)
+		}
+		return s.persistPaymentDispatchResult(ctx, payload.WorkflowInstanceID, "", firstNonEmpty(res.Status, models.EscrowStatusRefunded))
+	default:
+		return fmt.Errorf("unsupported payment outbox operation %q", payload.Operation)
+	}
+}
+
+// persistPaymentDispatchResult records the synchronous payment ack onto the
+// workflow without bumping the version (a money ack must not invalidate client
+// snapshots; the authoritative transition arrives via the NATS consumer). It
+// updates advance_payment_id (when newly known) and escrow_status.
+func (s *GigService) persistPaymentDispatchResult(ctx context.Context, workflowInstanceID, paymentID, escrowStatus string) error {
+	id, err := uuid.Parse(strings.TrimSpace(workflowInstanceID))
+	if err != nil || id == uuid.Nil {
+		return nil
+	}
+	var intentID uuid.NullUUID
+	if parsed, parseErr := uuid.Parse(strings.TrimSpace(paymentID)); parseErr == nil && parsed != uuid.Nil {
+		intentID = uuid.NullUUID{UUID: parsed, Valid: true}
+	}
+	if err := s.workflowRepo.UpdatePaymentDispatchResult(ctx, id, intentID, strings.TrimSpace(escrowStatus)); err != nil {
+		return fmt.Errorf("persist payment dispatch result: %w", err)
+	}
+	return nil
 }
 
 func (s *GigService) dispatchContentOutboxEvent(ctx context.Context, event *models.GigOutboxEvent) error {

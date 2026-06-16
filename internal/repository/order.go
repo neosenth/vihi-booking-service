@@ -26,7 +26,7 @@ func (r *OrderRepository) Create(ctx context.Context, order *models.GigOrder) (*
 		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			created_at, updated_at, closed_at`
+			created_at, updated_at, closed_at, payment_method`
 	out := &models.GigOrder{}
 	if err := r.db.QueryRowxContext(
 		ctx, q,
@@ -42,7 +42,7 @@ func (r *OrderRepository) GetByGigID(ctx context.Context, gigID uuid.UUID) (*mod
 	const q = `
 		SELECT id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			created_at, updated_at, closed_at
+			created_at, updated_at, closed_at, payment_method
 		FROM gig_orders WHERE gig_id = $1`
 	out := &models.GigOrder{}
 	if err := r.db.GetContext(ctx, out, q, gigID); err != nil {
@@ -82,7 +82,7 @@ func (r *OrderRepository) BatchGetByGigIDs(ctx context.Context, gigIDs []uuid.UU
 	query, args, err := sqlx.In(`
 		SELECT id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			created_at, updated_at, closed_at
+			created_at, updated_at, closed_at, payment_method
 		FROM gig_orders WHERE gig_id IN (?)`, gigIDs)
 	if err != nil {
 		return nil, fmt.Errorf("batch get orders: %w", err)
@@ -105,7 +105,7 @@ func (r *OrderRepository) ListByUser(ctx context.Context, userID uuid.UUID, stat
 	dataQ := `
 		SELECT id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			created_at, updated_at, closed_at
+			created_at, updated_at, closed_at, payment_method
 		FROM gig_orders WHERE (client_id = $1 OR pro_id = $1)`
 
 	if status != "" {
@@ -146,7 +146,7 @@ func (r *OrderRepository) UpsertActiveByGig(ctx context.Context, order *models.G
 			closed_at = NULL
 		RETURNING id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			created_at, updated_at, closed_at`
+			created_at, updated_at, closed_at, payment_method`
 	out := &models.GigOrder{}
 	if err := r.db.QueryRowxContext(
 		ctx, q,
@@ -175,7 +175,7 @@ func (r *OrderRepository) UpsertActiveByGigTx(ctx context.Context, tx *sqlx.Tx, 
 			closed_at = NULL
 		RETURNING id, gig_id, client_id, pro_id, hired_quote_id,
 			estimated_price, accepted_price, currency, status,
-			created_at, updated_at, closed_at`
+			created_at, updated_at, closed_at, payment_method`
 	out := &models.GigOrder{}
 	if err := tx.QueryRowxContext(
 		ctx, q,
@@ -212,17 +212,19 @@ func (r *OrderRepository) CloseByGigIDTx(ctx context.Context, tx *sqlx.Tx, gigID
 	return nil
 }
 
-func (r *OrderRepository) CompleteByGigIDTx(ctx context.Context, tx *sqlx.Tx, gigID uuid.UUID) error {
+func (r *OrderRepository) CompleteByGigIDTx(ctx context.Context, tx *sqlx.Tx, gigID uuid.UUID, paymentMethod string) error {
 	if _, err := tx.ExecContext(
 		ctx,
 		`UPDATE gig_orders
 		 SET status = $2,
 		     closed_at = NOW(),
-		     updated_at = NOW()
+		     updated_at = NOW(),
+		     payment_method = NULLIF($4, '')
 		 WHERE gig_id = $1 AND status = $3`,
 		gigID,
 		models.OrderStatusCompleted,
 		models.OrderStatusActive,
+		paymentMethod,
 	); err != nil {
 		return fmt.Errorf("complete order tx: %w", err)
 	}
