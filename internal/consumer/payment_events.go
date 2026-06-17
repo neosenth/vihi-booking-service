@@ -103,7 +103,7 @@ func (c *PaymentEventsConsumer) run(ctx context.Context) {
 		msgs, err := c.sub.Fetch(1, nats.Context(fetchCtx))
 		cancel()
 		if err != nil {
-			if errors.Is(err, nats.ErrTimeout) || strings.Contains(err.Error(), "timeout") {
+			if errors.Is(err, nats.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "timeout") {
 				continue
 			}
 			log.Printf("payment events fetch failed: %v", err)
