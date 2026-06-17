@@ -88,6 +88,44 @@ func (c *PaymentClient) CreateAdvanceIntent(ctx context.Context, req CreateAdvan
 	}, nil
 }
 
+// ConfirmEscrowRequest captures an authorized advance into escrow (HELD) after
+// the client returns from the hosted checkout. PaymentID is the opaque advance
+// intent ref; CheckoutReturnToken is the (opaque) token the PSP redirect handed
+// back — the mock ignores it, a real adapter verifies it server-side.
+type ConfirmEscrowRequest struct {
+	IdempotencyKey      string
+	PaymentID           string
+	CheckoutReturnToken string
+}
+
+type ConfirmEscrowResult struct {
+	PaymentID   string
+	ProviderRef string
+	Status      string
+}
+
+func (c *PaymentClient) ConfirmEscrow(ctx context.Context, req ConfirmEscrowRequest) (*ConfirmEscrowResult, error) {
+	if c == nil {
+		return nil, fmt.Errorf("payment client is nil")
+	}
+	connectReq := connect.NewRequest(&paymentv1.ConfirmEscrowRequest{
+		IdempotencyKey:      req.IdempotencyKey,
+		PaymentId:           req.PaymentID,
+		CheckoutReturnToken: req.CheckoutReturnToken,
+	})
+	connectReq.Header().Set(paymentServiceNameHeader, paymentServiceCallerName)
+	resp, err := c.client.ConfirmEscrow(ctx, connectReq)
+	if err != nil {
+		return nil, fmt.Errorf("call payment confirm-escrow: %w", err)
+	}
+	payment := resp.Msg.GetPayment()
+	return &ConfirmEscrowResult{
+		PaymentID:   payment.GetId(),
+		ProviderRef: payment.GetProviderPaymentId(),
+		Status:      internalPaymentStatusToString(payment.GetStatus()),
+	}, nil
+}
+
 // ReleaseEscrowRequest releases held escrow to the pro on completion.
 type ReleaseEscrowRequest struct {
 	IdempotencyKey   string

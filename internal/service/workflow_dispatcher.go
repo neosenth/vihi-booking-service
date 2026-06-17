@@ -155,6 +155,16 @@ func (s *GigService) dispatchPaymentOutboxEvent(ctx context.Context, event *mode
 			return fmt.Errorf("dispatch payment create-intent: %w", err)
 		}
 		return s.persistPaymentDispatchResult(ctx, payload.WorkflowInstanceID, res.PaymentID, firstNonEmpty(res.Status, models.EscrowStatusPending))
+	case models.WorkflowOutboxOperationPaymentConfirm:
+		res, err := s.paymentClient.ConfirmEscrow(callCtx, client.ConfirmEscrowRequest{
+			IdempotencyKey:      idemKey,
+			PaymentID:           payload.PaymentIntentID,
+			CheckoutReturnToken: payload.CheckoutReturnToken,
+		})
+		if err != nil {
+			return fmt.Errorf("dispatch payment confirm: %w", err)
+		}
+		return s.persistPaymentDispatchResult(ctx, payload.WorkflowInstanceID, res.PaymentID, firstNonEmpty(res.Status, models.EscrowStatusHeld))
 	case models.WorkflowOutboxOperationPaymentRelease:
 		res, err := s.paymentClient.ReleaseEscrow(callCtx, client.ReleaseEscrowRequest{
 			IdempotencyKey:   idemKey,

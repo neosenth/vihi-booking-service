@@ -118,6 +118,7 @@ func TestPayAdvance_NoSyncTransition_EnqueuesPaymentOutbox(t *testing.T) {
 		gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_PAY_ADVANCE,
 		4, "", false, "", nil, 0,
 		gigv1.PaymentMethod_PAYMENT_METHOD_UNSPECIFIED,
+		"",
 	)
 	if err != nil {
 		t.Fatalf("PAY_ADVANCE ExecuteWorkflowAction error = %v", err)
@@ -246,9 +247,131 @@ func TestAcceptCompletion_ReleasesEscrow_NoRecordOnlyPaymentMethod(t *testing.T)
 		gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_ACCEPT_COMPLETION,
 		7, "", false, "", nil, 0,
 		gigv1.PaymentMethod_PAYMENT_METHOD_CASH,
+		"",
 	)
 	if err != nil {
 		t.Fatalf("ACCEPT_COMPLETION ExecuteWorkflowAction error = %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet SQL expectations: %v", err)
+	}
+}
+
+// --- Phase 2: PAY_ADVANCE w/ checkout_return_token confirms (no sync transition)
+
+// §2.8/§4.1: when the client returns from the hosted checkout, the controller
+// re-submits PAY_ADVANCE WITH a checkout_return_token. That second leg must NOT
+// transition synchronously either — it enqueues a payment_confirm saga row (the
+// gig->payment ConfirmEscrow leg) in the same tx, bumps the version (CAS), and
+// leaves the state at awaiting_advance_payment. EscrowHeld -> awaiting_pro_start
+// still arrives only via the NATS consumer.
+func TestPayAdvance_Confirm_EnqueuesConfirmOutbox_NoSyncTransition(t *testing.T) {
+	svc, mock, cleanup := newSqlmockGigService(t)
+	defer cleanup()
+	ids := newPivotTestIDs()
+	orderID := uuid.New()
+	advanceID := uuid.New()
+
+	wf := baseWorkflow(ids, models.WorkflowStateAwaitingAdvancePayment, 5)
+	// Phase 1 already ran: escrow pending + the advance intent ref recorded.
+	wf.EscrowStatus = makeNullString(models.EscrowStatusPending)
+	wf.AdvancePaymentID = uuid.NullUUID{UUID: advanceID, Valid: true}
+	after := *wf
+	after.Version = 6
+
+	mock.ExpectQuery(regexp.QuoteMeta("FROM gig_workflow_instances")).
+		WithArgs(ids.workflowID).
+		WillReturnRows(workflowRow(wf))
+	mock.ExpectQuery(regexp.QuoteMeta("FROM gigs WHERE id = $1")).
+		WithArgs(ids.gigID).
+		WillReturnRows(gigRow(ids))
+	mock.ExpectQuery(regexp.QuoteMeta("FROM quotes WHERE id = $1")).
+		WithArgs(ids.quoteID).
+		WillReturnRows(quoteRow(ids, 1000))
+	mock.ExpectQuery(regexp.QuoteMeta("FROM gig_orders WHERE gig_id = $1")).
+		WithArgs(ids.gigID).
+		WillReturnRows(orderRow(ids, orderID))
+	mock.ExpectQuery(regexp.QuoteMeta("state IN (")).
+		WithArgs(ids.gigID).
+		WillReturnRows(workflowRow(wf))
+
+	mock.ExpectBegin()
+	// UpdateStateTx: state UNCHANGED, escrow still pending, CAS on version 5.
+	mock.ExpectQuery(regexp.QuoteMeta("UPDATE gig_workflow_instances")).
+		WithArgs(
+			ids.workflowID,                             // $1 id
+			models.WorkflowStateAwaitingAdvancePayment, // $2 state (UNCHANGED)
+			sqlmock.AnyArg(),                           // $3 completion_summary
+			sqlmock.AnyArg(),                           // $4 started_at
+			sqlmock.AnyArg(),                           // $5 completion_requested_at
+			sqlmock.AnyArg(),                           // $6 completed_at
+			sqlmock.AnyArg(),                           // $7 client_review_submitted_at
+			sqlmock.AnyArg(),                           // $8 pro_review_submitted_at
+			sqlmock.AnyArg(),                           // $9 cancelled_at
+			sqlmock.AnyArg(),                           // $10 cancellation_requested_at
+			sqlmock.AnyArg(),                           // $11 cancellation_requested_by
+			sqlmock.AnyArg(),                           // $12 cancellation_reason
+			int64(5),                                   // $13 expectedVersion (CAS)
+			sqlmock.AnyArg(),                           // $14 completion_code
+			sqlmock.AnyArg(),                           // $15 completion_code_attempts
+			sqlmock.AnyArg(),                           // $16 completion_code_locked_at
+			sqlmock.AnyArg(),                           // $17 not_paid_reported_at
+			sqlmock.AnyArg(),                           // $18 not_paid_reason
+			sqlmock.AnyArg(),                           // $19 completion_proof_urls
+			sqlmock.AnyArg(),                           // $20 start_reminder_sent_at
+			sqlmock.AnyArg(),                           // $21 proposed_price
+			sqlmock.AnyArg(),                           // $22 proposed_price_by
+			sqlmock.AnyArg(),                           // $23 proposed_price_at
+			sqlmock.AnyArg(),                           // $24 payment_method
+			sqlmock.AnyArg(),                           // $25 completion_code_cooldown_until
+			advanceID,                                  // $26 advance_payment_id (unchanged)
+			models.EscrowStatusPending,                 // $27 escrow_status (still pending)
+			sqlmock.AnyArg(),                           // $28 advance_paid_at
+		).
+		WillReturnRows(workflowRow(&after))
+	// payment_confirm saga: workflow event + outbox row (destination 'payment').
+	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO gig_workflow_events")).
+		WillReturnRows(workflowEventReturnRow(ids))
+	mock.ExpectQuery(regexp.QuoteMeta("INSERT INTO gig_outbox_events")).
+		WithArgs(
+			sqlmock.AnyArg(), // id
+			sqlmock.AnyArg(), // workflow_event_id
+			models.WorkflowOutboxDestinationPayment,  // destination = "payment"
+			models.WorkflowOutboxOperationPaymentConfirm, // operation
+			sqlmock.AnyArg(), // idempotency_key
+			sqlmock.AnyArg(), // payload
+			sqlmock.AnyArg(), // status
+			sqlmock.AnyArg(), // attempt_count
+			sqlmock.AnyArg(), // available_at
+			sqlmock.AnyArg(), // lease_owner
+			sqlmock.AnyArg(), // lease_expires_at
+			sqlmock.AnyArg(), // last_error
+		).
+		WillReturnRows(paymentOutboxReturnRow())
+	mock.ExpectCommit()
+	mock.ExpectQuery(regexp.QuoteMeta("FROM gig_orders WHERE gig_id = $1")).
+		WithArgs(ids.gigID).
+		WillReturnRows(orderRow(ids, orderID))
+
+	snapshot, _, _, _, _, payResult, err := svc.ExecuteWorkflowAction(
+		context.Background(),
+		ids.clientID, ids.workflowID, ids.gigID, ids.quoteID,
+		gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_PAY_ADVANCE,
+		5, "", false, "", nil, 0,
+		gigv1.PaymentMethod_PAYMENT_METHOD_UNSPECIFIED,
+		"mock-return-token",
+	)
+	if err != nil {
+		t.Fatalf("PAY_ADVANCE confirm ExecuteWorkflowAction error = %v", err)
+	}
+	if payResult == nil || payResult.PaymentIntentID != advanceID.String() {
+		t.Fatalf("expected payment result carrying the advance intent ref %s; got %+v", advanceID, payResult)
+	}
+	if snapshot == nil || snapshot.GetRibbonItem() == nil {
+		t.Fatal("expected a workflow snapshot with a ribbon item")
+	}
+	if got := snapshot.GetRibbonItem().GetWorkflowState(); got != gigv1.GigWorkflowState_GIG_WORKFLOW_STATE_AWAITING_ADVANCE_PAYMENT {
+		t.Fatalf("PAY_ADVANCE confirm must not transition synchronously; got state %v", got)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet SQL expectations: %v", err)

@@ -20,6 +20,7 @@ const (
 	WorkflowOutboxOperationGigEventPublish    = "gig_event_publish"
 	// Payment saga operations (gig -> payment-service InternalPaymentService).
 	WorkflowOutboxOperationPaymentCreateIntent = "payment_create_intent"
+	WorkflowOutboxOperationPaymentConfirm      = "payment_confirm"
 	WorkflowOutboxOperationPaymentRelease      = "payment_release"
 	WorkflowOutboxOperationPaymentRefund       = "payment_refund"
 

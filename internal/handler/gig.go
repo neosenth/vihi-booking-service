@@ -816,6 +816,7 @@ func (h *GigHandler) ExecuteWorkflowAction(
 		req.Msg.GetCompletionProofUrls(),
 		req.Msg.GetProposedPrice(),
 		req.Msg.GetPaymentMethod(),
+		req.Msg.GetCheckoutReturnToken(),
 	)
 	if err != nil {
 		return nil, errutil.ToConnectError(err)

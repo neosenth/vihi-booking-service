@@ -30,6 +30,11 @@ type paymentOutboxPayload struct {
 	RefundAmountMinor  int64  `json:"refund_amount_minor"` // 0 = full refund
 	Currency           string `json:"currency"`
 	Reason             string `json:"reason"`
+	// Confirm leg (payment_confirm): the opaque advance intent ref to capture +
+	// the hosted-checkout return token the client came back with. The mock ignores
+	// the token; a real PSP verifies it server-side before capturing the hold.
+	PaymentIntentID     string `json:"payment_intent_id"`
+	CheckoutReturnToken string `json:"checkout_return_token"`
 }
 
 // enqueuePaymentOutboxTx writes one payment-saga outbox row in the caller's tx.

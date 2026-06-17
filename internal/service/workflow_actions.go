@@ -394,6 +394,7 @@ func (s *GigService) ExecuteWorkflowAction(
 	completionProofURLs []string,
 	proposedPrice int64,
 	paymentMethod gigv1.PaymentMethod,
+	checkoutReturnToken string,
 ) (*gigv1.WorkflowSnapshot, *models.Gig, *models.Quote, *models.GigOrder, bool, *WorkflowActionPaymentResult, error) {
 	switch actionType {
 	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_HIRE:
@@ -667,7 +668,7 @@ func (s *GigService) ExecuteWorkflowAction(
 		}
 		return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote), gig, quote, order, false, nil, nil
 	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_PAY_ADVANCE:
-		return s.payAdvanceForWorkflowAction(ctx, userID, workflowID, gigID, quoteID, expectedVersion)
+		return s.payAdvanceForWorkflowAction(ctx, userID, workflowID, gigID, quoteID, expectedVersion, checkoutReturnToken)
 	case gigv1.GigWorkflowActionType_GIG_WORKFLOW_ACTION_TYPE_RAISE_DISPUTE:
 		return s.raiseDisputeForWorkflowAction(ctx, userID, workflowID, gigID, quoteID, expectedVersion, reason, completionProofURLs)
 	default:
@@ -687,6 +688,7 @@ func (s *GigService) payAdvanceForWorkflowAction(
 	ctx context.Context,
 	userID, workflowID, gigID, quoteID uuid.UUID,
 	expectedVersion int64,
+	checkoutReturnToken string,
 ) (*gigv1.WorkflowSnapshot, *models.Gig, *models.Quote, *models.GigOrder, bool, *WorkflowActionPaymentResult, error) {
 	workflow, gig, quote, order, err := s.requireActiveHiredWorkflowAction(ctx, workflowID, gigID, quoteID, expectedVersion)
 	if err != nil {
@@ -698,6 +700,57 @@ func (s *GigService) payAdvanceForWorkflowAction(
 	if workflow.State != models.WorkflowStateAwaitingAdvancePayment {
 		return nil, nil, nil, nil, false, nil, errutil.ErrInvalidWorkflowTransition
 	}
+
+	// Phase 2 (confirm): the client returned from the hosted checkout with a
+	// return token. Capture the (already-pending) advance into escrow. This does
+	// NOT transition synchronously — EscrowHeld -> awaiting_pro_start arrives via
+	// the NATS consumer (§2.9 #4). The confirm is dispatched through the saga
+	// outbox (at-least-once, idempotent: payment-service no-ops an already-held
+	// intent), exactly like release/refund.
+	if strings.TrimSpace(checkoutReturnToken) != "" {
+		// Nothing pending to confirm (held event already landed, or an idempotent
+		// re-confirm): return the current snapshot.
+		if !workflow.EscrowStatus.Valid || workflow.EscrowStatus.String != models.EscrowStatusPending {
+			return s.workflowSnapshotForViewer(ctx, userID, workflow, gig, quote), gig, quote, order, false,
+				&WorkflowActionPaymentResult{PaymentIntentID: workflowAdvancePaymentID(workflow)}, nil
+		}
+		paymentIntentID := workflowAdvancePaymentID(workflow)
+		if strings.TrimSpace(paymentIntentID) == "" {
+			// Pending escrow with no recorded intent ref: the create-intent ack has
+			// not landed yet — let the client retry rather than confirming blind.
+			return nil, nil, nil, nil, false, nil, errutil.ErrInvalidWorkflowTransition
+		}
+
+		tx, err := s.quoteRepo.BeginTx(ctx)
+		if err != nil {
+			return nil, nil, nil, nil, false, nil, errutil.WrapError(errutil.ErrInternal, "begin confirm advance tx")
+		}
+		defer tx.Rollback()
+		// Bump the version (optimistic CAS) without changing state/escrow so the
+		// client snapshot converges promptly; the EscrowHeld consumer applies the
+		// real transition.
+		next := *workflow
+		updated, updateErr := s.workflowRepo.UpdateStateTx(ctx, tx, workflow.ID, expectedVersion, &next)
+		if updateErr != nil {
+			return nil, nil, nil, nil, false, nil, errutil.WrapError(errutil.ErrInternal, "record advance confirm")
+		}
+		if updated == nil {
+			return nil, nil, nil, nil, false, nil, errutil.ErrWorkflowVersionConflict
+		}
+		if err := s.enqueuePaymentOutboxTx(ctx, tx, workflow, userID, models.WorkflowOutboxOperationPaymentConfirm, paymentOutboxPayload{
+			PaymentIntentID:     paymentIntentID,
+			CheckoutReturnToken: strings.TrimSpace(checkoutReturnToken),
+		}); err != nil {
+			return nil, nil, nil, nil, false, nil, errutil.WrapError(errutil.ErrInternal, "enqueue advance confirm")
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, nil, nil, nil, false, nil, errutil.WrapError(errutil.ErrInternal, "commit confirm advance tx")
+		}
+		order, _ = s.orderRepo.GetByGigID(ctx, gig.ID)
+		return s.workflowSnapshotForViewer(ctx, userID, updated, gig, quote), gig, quote, order, false,
+			&WorkflowActionPaymentResult{PaymentIntentID: paymentIntentID}, nil
+	}
+
 	// Idempotent re-tap: if the advance is already pending/held, just return the
 	// current snapshot (the client may re-open the checkout via the stored ref).
 	if workflowHasHeldEscrow(workflow) {
