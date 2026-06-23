@@ -176,7 +176,7 @@ func (s *GigService) GetRatingByID(ctx context.Context, userID uuid.UUID, rating
 	if rating == nil {
 		return nil, errutil.ErrNotFound
 	}
-	gig, err := s.gigRepo.GetByID(ctx, rating.GigID)
+	gig, err := s.gigRepo.GetByID(ctx, rating.GigID.UUID)
 	if err != nil {
 		return nil, errutil.WrapError(errutil.ErrInternal, "get gig")
 	}

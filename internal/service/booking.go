@@ -1,0 +1,419 @@
+package service
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
+	"github.com/google/uuid"
+)
+
+// Booking lifecycle errors (mapped to Connect codes by the handler).
+var (
+	ErrBookingNotFound        = errors.New("booking not found")
+	ErrBookingForbidden       = errors.New("not your booking")
+	ErrBookingInvalidState    = errors.New("booking is not in a valid state for this action")
+	ErrCompletionCodeInvalid  = errors.New("incorrect completion code")
+	ErrCompletionCodeCooldown = errors.New("too many attempts; try again later")
+	ErrRescheduleWindow       = errors.New("bookings can only be rescheduled at least 4h before the slot")
+	ErrRatingExists           = errors.New("you have already rated this booking")
+)
+
+const (
+	maxCompletionAttempts = 5
+	completionCooldown    = 15 * time.Minute
+	rescheduleWindow      = 4 * time.Hour
+)
+
+// BookingStore is the persistence surface BookingService needs (satisfied by
+// repository.BookingRepository; mocked in tests).
+type BookingStore interface {
+	Create(ctx context.Context, b *models.Booking) (*models.Booking, error)
+	GetByID(ctx context.Context, id uuid.UUID) (*models.Booking, error)
+	Update(ctx context.Context, b *models.Booking) error
+	ListByClient(ctx context.Context, clientID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error)
+	ListByProvider(ctx context.Context, providerID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error)
+}
+
+// BookingEscrow is the payment-saga surface (satisfied by *client.PaymentClient;
+// mocked in tests). Bookings reuse the same payment integration + idempotency-key
+// discipline as the gig flow, but call it directly (not via the workflow-coupled
+// transactional outbox) — see the booking-service notes.
+type BookingEscrow interface {
+	CreateAdvanceIntent(ctx context.Context, req client.CreateAdvanceIntentRequest) (*client.CreateAdvanceIntentResult, error)
+	ConfirmEscrow(ctx context.Context, req client.ConfirmEscrowRequest) (*client.ConfirmEscrowResult, error)
+	ReleaseEscrow(ctx context.Context, req client.ReleaseEscrowRequest) (*client.ReleaseEscrowResult, error)
+	RefundPayment(ctx context.Context, req client.RefundPaymentRequest) (*client.RefundPaymentResult, error)
+}
+
+// RatingStore is the rating-persistence surface BookingService needs for
+// SubmitRating (satisfied by *repository.RatingRepository; mocked in tests).
+type RatingStore interface {
+	ExistsByBookingAndRater(ctx context.Context, bookingID, raterID uuid.UUID) (bool, error)
+	Create(ctx context.Context, r *models.Rating) (*models.Rating, error)
+}
+
+type BookingService struct {
+	store    BookingStore
+	escrow   BookingEscrow
+	ratings  RatingStore
+	feeBPS   int64
+	currency string
+}
+
+func NewBookingService(store BookingStore, escrow BookingEscrow, feeBPS int64, currency string) *BookingService {
+	if currency == "" {
+		currency = "INR"
+	}
+	return &BookingService{store: store, escrow: escrow, feeBPS: feeBPS, currency: currency}
+}
+
+// SetRatingStore wires the rating store used by SubmitRating (kept off the
+// constructor so existing call sites are unaffected).
+func (s *BookingService) SetRatingStore(rs RatingStore) { s.ratings = rs }
+
+// SubmitRating records the caller's rating of the other party on a COMPLETED or
+// RELEASED booking. Errors map to Connect codes in the handler. One rating per
+// rater per booking.
+func (s *BookingService) SubmitRating(ctx context.Context, bookingID, raterID uuid.UUID, score int, reviewText string) (*models.Rating, error) {
+	if s.ratings == nil {
+		return nil, ErrBookingInvalidState
+	}
+	b, err := s.store.GetByID(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	if b == nil {
+		return nil, ErrBookingNotFound
+	}
+	if raterID != b.ClientID && raterID != b.ProviderID {
+		return nil, ErrBookingForbidden
+	}
+	if b.Status != models.BookingStatusCompleted && b.Status != models.BookingStatusReleased {
+		return nil, ErrBookingInvalidState
+	}
+	role, rated := models.RaterRoleClient, b.ProviderID
+	if raterID == b.ProviderID {
+		role, rated = models.RaterRolePro, b.ClientID
+	}
+	exists, err := s.ratings.ExistsByBookingAndRater(ctx, bookingID, raterID)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, ErrRatingExists
+	}
+	return s.ratings.Create(ctx, &models.Rating{
+		BookingID:   uuid.NullUUID{UUID: bookingID, Valid: true},
+		RaterID:     raterID,
+		RatedUserID: rated,
+		RaterRole:   role,
+		Score:       score,
+		ReviewText:  sql.NullString{String: reviewText, Valid: reviewText != ""},
+	})
+}
+
+func (s *BookingService) platformFee(total int64) int64 {
+	if s.feeBPS <= 0 {
+		return 0
+	}
+	return total * s.feeBPS / 10000
+}
+
+// CreateBookingParams carries the values the handler resolved (the pro's package
+// price/duration come from user-service via GetProviderStorefront).
+type CreateBookingParams struct {
+	ClientID          uuid.UUID
+	ProviderID        uuid.UUID
+	CategoryID        string
+	SubcategoryID     string
+	PackageID         string
+	ServiceTitle      string
+	ScheduledStart    int64
+	DurationMinutes   int32
+	ServicePriceMinor int64
+	AddressID         string
+}
+
+// Create inserts a PENDING_PAYMENT booking, then opens the escrow advance for
+// the FULL amount and returns the hosted-checkout handle. Addons/coupons/visit
+// fee are 0 until those catalogs exist (Phase 3).
+func (s *BookingService) Create(ctx context.Context, p CreateBookingParams) (*models.Booking, string, error) {
+	total := p.ServicePriceMinor
+	code, err := generateCompletionCode()
+	if err != nil {
+		return nil, "", fmt.Errorf("generate completion code: %w", err)
+	}
+	b := &models.Booking{
+		ClientID:          p.ClientID,
+		ProviderID:        p.ProviderID,
+		CategoryID:        p.CategoryID,
+		SubcategoryID:     p.SubcategoryID,
+		PackageID:         p.PackageID,
+		ServiceTitle:      p.ServiceTitle,
+		Status:            models.BookingStatusPendingPayment,
+		BookingStyle:      "INSTANT_SLOT",
+		ScheduledStart:    p.ScheduledStart,
+		DurationMinutes:   p.DurationMinutes,
+		AddressID:         p.AddressID,
+		Currency:          s.currency,
+		ServicePriceMinor: p.ServicePriceMinor,
+		Addons:            models.JSONB("[]"),
+		TotalMinor:        total,
+		PaymentState:      models.BookingPaymentStatePending,
+		CompletionCode:    code,
+		Version:           1,
+	}
+	created, err := s.store.Create(ctx, b)
+	if err != nil {
+		return nil, "", err
+	}
+	res, err := s.escrow.CreateAdvanceIntent(ctx, client.CreateAdvanceIntentRequest{
+		IdempotencyKey:     "booking:" + created.ID.String() + ":create_intent",
+		BookingID:          created.ID.String(),
+		PayerID:            p.ClientID.String(),
+		PayeeID:            p.ProviderID.String(),
+		ServiceAmountMinor: total,
+		PlatformFeeMinor:   s.platformFee(total),
+		Currency:           s.currency,
+	})
+	if err != nil {
+		// Booking stays PENDING_PAYMENT with no intent; recoverable by retry.
+		return nil, "", fmt.Errorf("open escrow advance: %w", err)
+	}
+	created.PaymentIntentID = res.PaymentID
+	created.EscrowStatus = res.Status
+	if err := s.store.Update(ctx, created); err != nil {
+		return nil, "", err
+	}
+	return created, res.CheckoutHandle, nil
+}
+
+// ConfirmPayment captures the authorized advance into escrow (HELD) after the
+// client returns from hosted checkout, moving the booking to CONFIRMED.
+func (s *BookingService) ConfirmPayment(ctx context.Context, bookingID, callerID uuid.UUID, returnToken string) (*models.Booking, error) {
+	b, err := s.load(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	if b.ClientID != callerID {
+		return nil, ErrBookingForbidden
+	}
+	if b.Status == models.BookingStatusConfirmed {
+		return b, nil // idempotent
+	}
+	if b.Status != models.BookingStatusPendingPayment {
+		return nil, ErrBookingInvalidState
+	}
+	res, err := s.escrow.ConfirmEscrow(ctx, client.ConfirmEscrowRequest{
+		IdempotencyKey:      "booking:" + b.ID.String() + ":confirm",
+		PaymentID:           b.PaymentIntentID,
+		CheckoutReturnToken: returnToken,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("confirm escrow: %w", err)
+	}
+	b.EscrowStatus = res.Status
+	if res.Status == "held" {
+		b.Status = models.BookingStatusConfirmed
+		b.PaymentState = models.BookingPaymentStateHeld
+	} else {
+		b.PaymentState = models.BookingPaymentStateFailed
+	}
+	if err := s.store.Update(ctx, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func (s *BookingService) Get(ctx context.Context, bookingID, callerID uuid.UUID) (*models.Booking, error) {
+	b, err := s.load(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	if b.ClientID != callerID && b.ProviderID != callerID {
+		return nil, ErrBookingForbidden
+	}
+	return b, nil
+}
+
+func (s *BookingService) ListMine(ctx context.Context, clientID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error) {
+	return s.store.ListByClient(ctx, clientID, statuses, limit, offset)
+}
+
+func (s *BookingService) ListJobs(ctx context.Context, providerID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error) {
+	return s.store.ListByProvider(ctx, providerID, statuses, limit, offset)
+}
+
+// Start transitions a confirmed booking to PRO_ENROUTE (enroute=true) or
+// IN_PROGRESS. Pro-only.
+func (s *BookingService) Start(ctx context.Context, bookingID, callerID uuid.UUID, enroute bool) (*models.Booking, error) {
+	b, err := s.load(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	if b.ProviderID != callerID {
+		return nil, ErrBookingForbidden
+	}
+	if enroute {
+		if b.Status != models.BookingStatusConfirmed {
+			return nil, ErrBookingInvalidState
+		}
+		b.Status = models.BookingStatusProEnroute
+	} else {
+		if b.Status != models.BookingStatusConfirmed && b.Status != models.BookingStatusProEnroute {
+			return nil, ErrBookingInvalidState
+		}
+		b.Status = models.BookingStatusInProgress
+	}
+	if err := s.store.Update(ctx, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// ConfirmCompletion validates the client's completion code (with attempt limit +
+// cooldown), marks the booking COMPLETED and releases escrow → RELEASED. If a
+// prior release failed, a retry on a COMPLETED booking re-attempts the release.
+func (s *BookingService) ConfirmCompletion(ctx context.Context, bookingID, callerID uuid.UUID, code string) (*models.Booking, error) {
+	b, err := s.load(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	if b.ProviderID != callerID {
+		return nil, ErrBookingForbidden
+	}
+
+	switch b.Status {
+	case models.BookingStatusCompleted:
+		// Code already accepted; just retry the escrow release.
+	case models.BookingStatusInProgress, models.BookingStatusProEnroute:
+		if b.CompletionCodeCooldownUntil.Valid && time.Now().Before(b.CompletionCodeCooldownUntil.Time) {
+			return nil, ErrCompletionCodeCooldown
+		}
+		if code == "" || code != b.CompletionCode {
+			b.CompletionCodeAttempts++
+			if b.CompletionCodeAttempts >= maxCompletionAttempts {
+				b.CompletionCodeCooldownUntil = sql.NullTime{Time: time.Now().Add(completionCooldown), Valid: true}
+				b.CompletionCodeAttempts = 0
+			}
+			if uErr := s.store.Update(ctx, b); uErr != nil {
+				return nil, uErr
+			}
+			return nil, ErrCompletionCodeInvalid
+		}
+		b.Status = models.BookingStatusCompleted
+		b.CompletionCodeCooldownUntil = sql.NullTime{}
+		if uErr := s.store.Update(ctx, b); uErr != nil {
+			return nil, uErr
+		}
+	default:
+		return nil, ErrBookingInvalidState
+	}
+
+	res, err := s.escrow.ReleaseEscrow(ctx, client.ReleaseEscrowRequest{
+		IdempotencyKey:   "booking:" + b.ID.String() + ":release",
+		BookingID:        b.ID.String(),
+		PlatformFeeMinor: s.platformFee(b.TotalMinor),
+	})
+	if err != nil {
+		// Stays COMPLETED with escrow HELD; ConfirmCompletion can be retried.
+		return nil, fmt.Errorf("release escrow: %w", err)
+	}
+	b.Status = models.BookingStatusReleased
+	b.PaymentState = models.BookingPaymentStateReleased
+	b.EscrowStatus = "released"
+	b.PayoutID = res.PayoutID
+	if err := s.store.Update(ctx, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// Cancel cancels a non-terminal booking; if escrow is HELD it is refunded.
+func (s *BookingService) Cancel(ctx context.Context, bookingID, callerID uuid.UUID, reason string) (*models.Booking, error) {
+	b, err := s.load(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	byClient := b.ClientID == callerID
+	byPro := b.ProviderID == callerID
+	if !byClient && !byPro {
+		return nil, ErrBookingForbidden
+	}
+	if isTerminalBookingStatus(b.Status) {
+		return nil, ErrBookingInvalidState
+	}
+	if b.PaymentState == models.BookingPaymentStateHeld {
+		if _, rErr := s.escrow.RefundPayment(ctx, client.RefundPaymentRequest{
+			IdempotencyKey: "booking:" + b.ID.String() + ":refund",
+			BookingID:      b.ID.String(),
+			Reason:         reason,
+		}); rErr != nil {
+			return nil, fmt.Errorf("refund escrow: %w", rErr)
+		}
+		b.PaymentState = models.BookingPaymentStateRefunded
+		b.EscrowStatus = "refunded"
+	}
+	if byClient {
+		b.Status = models.BookingStatusCancelledByClient
+	} else {
+		b.Status = models.BookingStatusCancelledByPro
+	}
+	if err := s.store.Update(ctx, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// Reschedule moves a confirmed booking to a new slot, at least 4h before the
+// current slot.
+func (s *BookingService) Reschedule(ctx context.Context, bookingID, callerID uuid.UUID, newStart int64) (*models.Booking, error) {
+	b, err := s.load(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	if b.ClientID != callerID && b.ProviderID != callerID {
+		return nil, ErrBookingForbidden
+	}
+	if b.Status != models.BookingStatusConfirmed && b.Status != models.BookingStatusProEnroute {
+		return nil, ErrBookingInvalidState
+	}
+	cutoff := time.UnixMilli(b.ScheduledStart).Add(-rescheduleWindow)
+	if time.Now().After(cutoff) {
+		return nil, ErrRescheduleWindow
+	}
+	b.ScheduledStart = newStart
+	if err := s.store.Update(ctx, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func (s *BookingService) load(ctx context.Context, id uuid.UUID) (*models.Booking, error) {
+	b, err := s.store.GetByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if b == nil {
+		return nil, ErrBookingNotFound
+	}
+	return b, nil
+}
+
+func isTerminalBookingStatus(status string) bool {
+	switch status {
+	case models.BookingStatusReleased,
+		models.BookingStatusCancelledByClient,
+		models.BookingStatusCancelledByPro,
+		models.BookingStatusNoShow,
+		models.BookingStatusRefunded:
+		return true
+	default:
+		return false
+	}
+}

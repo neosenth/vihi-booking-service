@@ -1,0 +1,145 @@
+package repository
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
+	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
+)
+
+// ErrBookingConcurrentUpdate is returned when an optimistic-version update
+// loses the race (the row changed since it was read).
+var ErrBookingConcurrentUpdate = errors.New("booking changed concurrently; retry")
+
+const bookingColumns = `id, client_id, provider_id, category_id, subcategory_id, package_id,
+	service_title, status, booking_style, scheduled_start, duration_minutes,
+	address_id, address_label, address_line, address_lat, address_lng,
+	currency, service_price_minor, addons, addons_total_minor, visit_fee_minor,
+	discount_minor, coupon_code, total_minor,
+	payment_state, payment_intent_id, payout_id, escrow_status,
+	completion_code, completion_code_attempts, completion_code_cooldown_until,
+	version, created_at, updated_at`
+
+type BookingRepository struct {
+	db *sqlx.DB
+}
+
+func NewBookingRepository(db *sqlx.DB) *BookingRepository {
+	return &BookingRepository{db: db}
+}
+
+func (r *BookingRepository) Create(ctx context.Context, b *models.Booking) (*models.Booking, error) {
+	if b == nil {
+		return nil, fmt.Errorf("booking is required")
+	}
+	if b.ID == uuid.Nil {
+		b.ID = uuid.New()
+	}
+	if b.Version == 0 {
+		b.Version = 1
+	}
+	if len(b.Addons) == 0 {
+		b.Addons = models.JSONB("[]")
+	}
+	const q = `
+		INSERT INTO bookings (
+			id, client_id, provider_id, category_id, subcategory_id, package_id,
+			service_title, status, booking_style, scheduled_start, duration_minutes,
+			address_id, address_label, address_line, address_lat, address_lng,
+			currency, service_price_minor, addons, addons_total_minor, visit_fee_minor,
+			discount_minor, coupon_code, total_minor,
+			payment_state, payment_intent_id, payout_id, escrow_status,
+			completion_code, completion_code_attempts, completion_code_cooldown_until, version
+		) VALUES (
+			:id, :client_id, :provider_id, :category_id, :subcategory_id, :package_id,
+			:service_title, :status, :booking_style, :scheduled_start, :duration_minutes,
+			:address_id, :address_label, :address_line, :address_lat, :address_lng,
+			:currency, :service_price_minor, :addons, :addons_total_minor, :visit_fee_minor,
+			:discount_minor, :coupon_code, :total_minor,
+			:payment_state, :payment_intent_id, :payout_id, :escrow_status,
+			:completion_code, :completion_code_attempts, :completion_code_cooldown_until, :version
+		)`
+	if _, err := r.db.NamedExecContext(ctx, q, b); err != nil {
+		return nil, fmt.Errorf("create booking: %w", err)
+	}
+	return r.GetByID(ctx, b.ID)
+}
+
+func (r *BookingRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Booking, error) {
+	var b models.Booking
+	err := r.db.GetContext(ctx, &b, `SELECT `+bookingColumns+` FROM bookings WHERE id = $1`, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get booking: %w", err)
+	}
+	return &b, nil
+}
+
+// Update writes all mutable columns guarded by an optimistic version CAS: it
+// updates WHERE id AND version = b.Version, then bumps b.Version on success.
+func (r *BookingRepository) Update(ctx context.Context, b *models.Booking) error {
+	if b == nil {
+		return fmt.Errorf("booking is required")
+	}
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE bookings SET
+			status = $1, scheduled_start = $2, duration_minutes = $3,
+			payment_state = $4, payment_intent_id = $5, payout_id = $6, escrow_status = $7,
+			completion_code = $8, completion_code_attempts = $9, completion_code_cooldown_until = $10,
+			total_minor = $11, version = version + 1, updated_at = NOW()
+		WHERE id = $12 AND version = $13`,
+		b.Status, b.ScheduledStart, b.DurationMinutes,
+		b.PaymentState, b.PaymentIntentID, b.PayoutID, b.EscrowStatus,
+		b.CompletionCode, b.CompletionCodeAttempts, b.CompletionCodeCooldownUntil,
+		b.TotalMinor, b.ID, b.Version,
+	)
+	if err != nil {
+		return fmt.Errorf("update booking: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrBookingConcurrentUpdate
+	}
+	b.Version++
+	return nil
+}
+
+func (r *BookingRepository) listBy(ctx context.Context, column string, ownerID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error) {
+	where := column + " = $1"
+	args := []interface{}{ownerID}
+	if len(statuses) > 0 {
+		where += fmt.Sprintf(" AND status = ANY($%d)", len(args)+1)
+		args = append(args, pq.Array(statuses))
+	}
+
+	var total int
+	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM bookings WHERE `+where, args...); err != nil {
+		return nil, 0, fmt.Errorf("count bookings: %w", err)
+	}
+	if limit <= 0 {
+		limit = 20
+	}
+	q := `SELECT ` + bookingColumns + ` FROM bookings WHERE ` + where +
+		fmt.Sprintf(" ORDER BY scheduled_start DESC LIMIT $%d OFFSET $%d", len(args)+1, len(args)+2)
+	args = append(args, limit, offset)
+	var out []*models.Booking
+	if err := r.db.SelectContext(ctx, &out, q, args...); err != nil {
+		return nil, 0, fmt.Errorf("list bookings: %w", err)
+	}
+	return out, total, nil
+}
+
+func (r *BookingRepository) ListByClient(ctx context.Context, clientID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error) {
+	return r.listBy(ctx, "client_id", clientID, statuses, limit, offset)
+}
+
+func (r *BookingRepository) ListByProvider(ctx context.Context, providerID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error) {
+	return r.listBy(ctx, "provider_id", providerID, statuses, limit, offset)
+}

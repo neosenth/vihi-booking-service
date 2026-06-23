@@ -452,7 +452,7 @@ func ratingToProto(r *models.Rating) *gigv1.Rating {
 	}
 	pb := &gigv1.Rating{
 		Id:          r.ID.String(),
-		GigId:       r.GigID.String(),
+		GigId:       r.GigID.UUID.String(),
 		RaterId:     r.RaterID.String(),
 		RatedUserId: r.RatedUserID.String(),
 		RaterRole:   r.RaterRole,

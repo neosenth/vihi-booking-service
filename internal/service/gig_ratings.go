@@ -371,7 +371,7 @@ func (s *GigService) SubmitRating(
 	defer tx.Rollback()
 
 	rating := &models.Rating{
-		GigID:       gigID,
+		GigID:       uuid.NullUUID{UUID: gigID, Valid: true},
 		RaterID:     userID,
 		RatedUserID: ratedUserID,
 		RaterRole:   raterRole,

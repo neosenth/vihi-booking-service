@@ -14,6 +14,7 @@ import (
 const ratingSelectColumns = `
 	id,
 	gig_id,
+	booking_id,
 	rater_id,
 	rated_user_id,
 	rater_role,
@@ -69,6 +70,7 @@ func (r *RatingRepository) create(ctx context.Context, exec dbExecutor, rating *
 	query := `
 		INSERT INTO ratings (
 			gig_id,
+			booking_id,
 			rater_id,
 			rated_user_id,
 			rater_role,
@@ -77,7 +79,7 @@ func (r *RatingRepository) create(ctx context.Context, exec dbExecutor, rating *
 			created_at,
 			updated_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
 		RETURNING ` + ratingSelectColumns
 
 	created := &models.Rating{}
@@ -85,6 +87,7 @@ func (r *RatingRepository) create(ctx context.Context, exec dbExecutor, rating *
 		ctx,
 		query,
 		rating.GigID,
+		rating.BookingID,
 		rating.RaterID,
 		rating.RatedUserID,
 		rating.RaterRole,
@@ -195,6 +198,26 @@ func (r *RatingRepository) ExistsByGigAndRater(ctx context.Context, gigID, rater
 			  AND deleted_at IS NULL
 		)`,
 		gigID,
+		raterID,
+	)
+	return exists, err
+}
+
+// ExistsByBookingAndRater reports whether the rater has already rated the
+// booking (one rating per rater per booking).
+func (r *RatingRepository) ExistsByBookingAndRater(ctx context.Context, bookingID, raterID uuid.UUID) (bool, error) {
+	var exists bool
+	err := r.db.GetContext(
+		ctx,
+		&exists,
+		`SELECT EXISTS(
+			SELECT 1
+			FROM ratings
+			WHERE booking_id = $1
+			  AND rater_id = $2
+			  AND deleted_at IS NULL
+		)`,
+		bookingID,
 		raterID,
 	)
 	return exists, err

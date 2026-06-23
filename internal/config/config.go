@@ -176,7 +176,15 @@ func Load() (*Config, error) {
 			Environment:     getEnvOrDefault("ENVIRONMENT", "development"),
 			LogLevel:        getEnvOrDefault("LOG_LEVEL", "info"),
 			ServiceName:     getEnvOrDefault("SERVICE_NAME", "gig-service"),
-			PublicEndpoints: make(map[string]bool),
+			PublicEndpoints: map[string]bool{
+				// Catalog browse + availability are unauthenticated (browse before login).
+				// Working-hours Get/Set stay protected (provider-only).
+				"/booking.v1.BookingService/ListServiceCategories":  true,
+				"/booking.v1.BookingService/ListServicesInCategory": true,
+				"/booking.v1.BookingService/ListProsForService":     true,
+				"/booking.v1.BookingService/GetProStorefront":       true,
+				"/booking.v1.BookingService/GetProAvailability":     true,
+			},
 			InternalEndpoints: map[string]bool{
 				"/gig.v1.InternalGigService/GetGigByContentId":           true,
 				"/gig.v1.InternalGigService/BatchGetGigsByContentIds":    true,

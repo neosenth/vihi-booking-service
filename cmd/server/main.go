@@ -185,6 +185,17 @@ func main() {
 	gigHandler := handler.NewGigHandler(gigService, localizationClient)
 	internalHandler := handler.NewInternalGigHandler(gigService)
 
+	// Booking service (booking.v1) — registered alongside gig.v1 during the
+	// incremental gig→booking migration. Increment A: catalog browse + scheduling.
+	catalogRepo := repository.NewCatalogRepository(db)
+	workingHoursRepo := repository.NewWorkingHoursRepository(db)
+	bookingRepo := repository.NewBookingRepository(db)
+	// Bookings reuse the payment client (+ idempotency-key discipline) directly,
+	// not the workflow-coupled transactional outbox; see internal/service/booking.go.
+	bookingService := service.NewBookingService(bookingRepo, paymentClient, cfg.PaymentService.PlatformFeeBPS, cfg.PaymentService.Currency)
+	bookingService.SetRatingStore(ratingRepo)
+	bookingHandler := handler.NewBookingHandler(catalogRepo, workingHoursRepo, userClient, ratingRepo, bookingService)
+
 	// Create interceptors
 	interceptors := connect.WithInterceptors(
 		middleware.NewAuthInterceptor(cfg),
@@ -193,21 +204,24 @@ func main() {
 	// Register Connect-RPC handlers
 	gigPath, gigConnectHandler := handler.NewGigServiceHandler(gigHandler, interceptors)
 	internalPath, internalConnectHandler := handler.NewInternalGigServiceHandler(internalHandler, interceptors)
+	bookingPath, bookingConnectHandler := handler.NewBookingServiceHandler(bookingHandler, interceptors)
 
 	// Create HTTP mux
 	mux := http.NewServeMux()
 	mux.Handle(gigPath, gigConnectHandler)
 	mux.Handle(internalPath, internalConnectHandler)
+	mux.Handle(bookingPath, bookingConnectHandler)
 
 	// gRPC reflection for gateway discovery
 	if cfg.Service.EnableReflection {
 		reflector := grpcreflect.NewStaticReflector(
 			handler.GigServiceName,
 			handler.InternalGigServiceName,
+			handler.BookingServiceName,
 		)
 		mux.Handle(grpcreflect.NewHandlerV1(reflector))
 		mux.Handle(grpcreflect.NewHandlerV1Alpha(reflector))
-		log.Printf("gRPC reflection enabled for %s & %s", handler.GigServiceName, handler.InternalGigServiceName)
+		log.Printf("gRPC reflection enabled for %s, %s & %s", handler.GigServiceName, handler.InternalGigServiceName, handler.BookingServiceName)
 	}
 
 	// Health check endpoint

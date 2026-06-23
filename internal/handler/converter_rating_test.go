@@ -13,7 +13,7 @@ import (
 func TestRatingToProtoIncludesRaterSummary(t *testing.T) {
 	rating := &models.Rating{
 		ID:          uuid.MustParse("11111111-1111-1111-1111-111111111111"),
-		GigID:       uuid.MustParse("22222222-2222-2222-2222-222222222222"),
+		GigID:       uuid.NullUUID{UUID: uuid.MustParse("22222222-2222-2222-2222-222222222222"), Valid: true},
 		RaterID:     uuid.MustParse("33333333-3333-3333-3333-333333333333"),
 		RatedUserID: uuid.MustParse("44444444-4444-4444-4444-444444444444"),
 		RaterRole:   models.RaterRoleClient,

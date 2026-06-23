@@ -1,0 +1,866 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
+	"git.xsenth.com/neosenth/vihi-gen-go/booking/v1/bookingv1connect"
+	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
+	userv1 "git.xsenth.com/neosenth/vihi-gen-go/user/v1"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/middleware"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/repository"
+	"git.xsenth.com/neosenth/vihi-gig-service/internal/service"
+	"github.com/google/uuid"
+)
+
+// Service name + handler constructor for booking.v1 (registered alongside
+// gig.v1 during the incremental gig→booking migration).
+const BookingServiceName = bookingv1connect.BookingServiceName
+
+var NewBookingServiceHandler = bookingv1connect.NewBookingServiceHandler
+
+const (
+	defaultOpenMinute  = 540  // 09:00
+	defaultCloseMinute = 1140 // 19:00
+	slotGranularityMin = 30
+	defaultDurationMin = 60 // TODO(phase2-C): replace with the chosen ServicePackage.duration_minutes
+)
+
+// providerLocation is the assumed provider-local timezone for slot math until
+// per-provider timezones exist. TODO(phase2-C): store/resolve provider tz.
+var providerLocation = func() *time.Location {
+	if loc, err := time.LoadLocation("Asia/Kolkata"); err == nil {
+		return loc
+	}
+	return time.UTC
+}()
+
+// BookingHandler implements booking.v1.BookingService. Increment A: catalog
+// browse + scheduling are live; lifecycle/pros/ratings are stubbed.
+type BookingHandler struct {
+	catalog  *repository.CatalogRepository
+	hours    *repository.WorkingHoursRepository
+	users    *client.UserClient
+	ratings  *repository.RatingRepository
+	bookings *service.BookingService
+}
+
+func NewBookingHandler(
+	catalog *repository.CatalogRepository,
+	hours *repository.WorkingHoursRepository,
+	users *client.UserClient,
+	ratings *repository.RatingRepository,
+	bookings *service.BookingService,
+) *BookingHandler {
+	return &BookingHandler{catalog: catalog, hours: hours, users: users, ratings: ratings, bookings: bookings}
+}
+
+var _ bookingv1connect.BookingServiceHandler = (*BookingHandler)(nil)
+
+func bookingStyleFromDB(s string) bookingv1.BookingStyle {
+	switch strings.ToUpper(strings.TrimSpace(s)) {
+	case "INSTANT_SLOT":
+		return bookingv1.BookingStyle_BOOKING_STYLE_INSTANT_SLOT
+	default:
+		return bookingv1.BookingStyle_BOOKING_STYLE_UNSPECIFIED
+	}
+}
+
+func toProtoCategory(c models.ServiceCategory) *bookingv1.ServiceCategory {
+	parent := ""
+	if c.ParentID.Valid {
+		parent = c.ParentID.String
+	}
+	return &bookingv1.ServiceCategory{
+		Id:           c.ID,
+		ParentId:     parent,
+		Name:         c.Name,
+		Slug:         c.Slug,
+		Icon:         c.Icon,
+		ImageUrl:     c.ImageURL,
+		Tagline:      c.Tagline,
+		SortOrder:    c.SortOrder,
+		BookingStyle: bookingStyleFromDB(c.BookingStyle),
+		Active:       c.Active,
+	}
+}
+
+// ---- Catalog (browse) -----------------------------------------------------
+
+func (h *BookingHandler) ListServiceCategories(ctx context.Context, _ *connect.Request[bookingv1.ListServiceCategoriesRequest]) (*connect.Response[bookingv1.ListServiceCategoriesResponse], error) {
+	cats, err := h.catalog.ListAll(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*bookingv1.ServiceCategory, 0, len(cats))
+	for _, c := range cats {
+		out = append(out, toProtoCategory(c))
+	}
+	return connect.NewResponse(&bookingv1.ListServiceCategoriesResponse{Categories: out}), nil
+}
+
+func (h *BookingHandler) ListServicesInCategory(ctx context.Context, req *connect.Request[bookingv1.ListServicesInCategoryRequest]) (*connect.Response[bookingv1.ListServicesInCategoryResponse], error) {
+	catID := strings.TrimSpace(req.Msg.GetCategoryId())
+	if catID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("category_id is required"))
+	}
+	cat, err := h.catalog.GetByID(ctx, catID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if cat == nil {
+		return nil, connect.NewError(connect.CodeNotFound, errors.New("category not found"))
+	}
+	subs, err := h.catalog.ListByParent(ctx, catID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*bookingv1.ServiceCategory, 0, len(subs))
+	for _, s := range subs {
+		out = append(out, toProtoCategory(s))
+	}
+	return connect.NewResponse(&bookingv1.ListServicesInCategoryResponse{
+		Category:      toProtoCategory(*cat),
+		Subcategories: out,
+	}), nil
+}
+
+// ---- Scheduling / availability --------------------------------------------
+
+func workingHoursProto(rows []models.ProviderWorkingHours) *bookingv1.WorkingHours {
+	byDay := make(map[int16]models.ProviderWorkingHours, len(rows))
+	for _, r := range rows {
+		byDay[r.Weekday] = r
+	}
+	days := make([]*bookingv1.WorkingHoursDay, 0, 7)
+	for wd := int16(0); wd < 7; wd++ {
+		if r, ok := byDay[wd]; ok {
+			days = append(days, &bookingv1.WorkingHoursDay{
+				Weekday:     int32(wd),
+				Open:        r.IsOpen,
+				OpenMinute:  r.OpenMinute,
+				CloseMinute: r.CloseMinute,
+			})
+		} else {
+			days = append(days, &bookingv1.WorkingHoursDay{
+				Weekday:     int32(wd),
+				Open:        true,
+				OpenMinute:  defaultOpenMinute,
+				CloseMinute: defaultCloseMinute,
+			})
+		}
+	}
+	return &bookingv1.WorkingHours{Days: days}
+}
+
+func (h *BookingHandler) GetMyWorkingHours(ctx context.Context, _ *connect.Request[bookingv1.GetMyWorkingHoursRequest]) (*connect.Response[bookingv1.GetMyWorkingHoursResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	if uid == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	rows, err := h.hours.GetForProvider(ctx, uid.String())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&bookingv1.GetMyWorkingHoursResponse{WorkingHours: workingHoursProto(rows)}), nil
+}
+
+func (h *BookingHandler) SetMyWorkingHours(ctx context.Context, req *connect.Request[bookingv1.SetMyWorkingHoursRequest]) (*connect.Response[bookingv1.SetMyWorkingHoursResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	if uid == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	wh := req.Msg.GetWorkingHours()
+	if wh == nil || len(wh.GetDays()) == 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("working_hours.days is required"))
+	}
+	days := make([]models.ProviderWorkingHours, 0, len(wh.GetDays()))
+	for _, d := range wh.GetDays() {
+		wd := d.GetWeekday()
+		if wd < 0 || wd > 6 {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid weekday %d", wd))
+		}
+		om, cm := d.GetOpenMinute(), d.GetCloseMinute()
+		if d.GetOpen() && (om < 0 || cm > 1440 || om >= cm) {
+			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid open/close minutes for weekday %d", wd))
+		}
+		days = append(days, models.ProviderWorkingHours{
+			ProviderID:  uid.String(),
+			Weekday:     int16(wd),
+			IsOpen:      d.GetOpen(),
+			OpenMinute:  om,
+			CloseMinute: cm,
+		})
+	}
+	if err := h.hours.Upsert(ctx, uid.String(), days); err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	rows, err := h.hours.GetForProvider(ctx, uid.String())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&bookingv1.SetMyWorkingHoursResponse{WorkingHours: workingHoursProto(rows)}), nil
+}
+
+func (h *BookingHandler) GetProAvailability(ctx context.Context, req *connect.Request[bookingv1.GetProAvailabilityRequest]) (*connect.Response[bookingv1.GetProAvailabilityResponse], error) {
+	providerID := strings.TrimSpace(req.Msg.GetProviderId())
+	if providerID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("provider_id is required"))
+	}
+	from, err := time.ParseInLocation("2006-01-02", req.Msg.GetDateFrom(), providerLocation)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("date_from must be YYYY-MM-DD"))
+	}
+	to, err := time.ParseInLocation("2006-01-02", req.Msg.GetDateTo(), providerLocation)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("date_to must be YYYY-MM-DD"))
+	}
+	if to.Before(from) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("date_to is before date_from"))
+	}
+	if to.Sub(from) > 31*24*time.Hour {
+		to = from.AddDate(0, 0, 31)
+	}
+
+	rows, err := h.hours.GetForProvider(ctx, providerID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	byWeekday := make(map[int32]*bookingv1.WorkingHoursDay, 7)
+	for _, d := range workingHoursProto(rows).GetDays() {
+		byWeekday[d.GetWeekday()] = d
+	}
+
+	// TODO(phase2-C): resolve real ServicePackage.duration_minutes (from
+	// user-service) and subtract already-booked slots once bookings exist.
+	durationMin := int32(defaultDurationMin)
+
+	var out []*bookingv1.DayAvailability
+	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
+		// time.Weekday: Sunday=0..Saturday=6, matching the proto convention.
+		wd := byWeekday[int32(d.Weekday())]
+		day := &bookingv1.DayAvailability{
+			Date: d.Format("2006-01-02"),
+			Open: wd != nil && wd.GetOpen(),
+		}
+		if day.Open {
+			midnight := time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, providerLocation)
+			for m := wd.GetOpenMinute(); m+durationMin <= wd.GetCloseMinute(); m += slotGranularityMin {
+				start := midnight.Add(time.Duration(m) * time.Minute)
+				end := start.Add(time.Duration(durationMin) * time.Minute)
+				day.Slots = append(day.Slots, &bookingv1.TimeSlot{
+					Start: start.UnixMilli(),
+					End:   end.UnixMilli(),
+				})
+			}
+		}
+		out = append(out, day)
+	}
+	return connect.NewResponse(&bookingv1.GetProAvailabilityResponse{Days: out}), nil
+}
+
+// ---- Stubs: filled in later Phase-2 increments ----------------------------
+
+func unimplemented(name string) error {
+	return connect.NewError(connect.CodeUnimplemented, fmt.Errorf("%s: implemented in a later Phase-2 increment", name))
+}
+
+const (
+	prosFetchCap        = 200
+	defaultProsPageSize = 20
+	maxProsPageSize     = 50
+)
+
+// ListProsForService lists LIVE pros offering the subcategory (provider + package
+// from user-service), layering booking-service ratings and applying ProSort. The
+// candidate set is fetched (capped) then sorted + paginated here so the sort is
+// global, not per-page.
+func (h *BookingHandler) ListProsForService(ctx context.Context, req *connect.Request[bookingv1.ListProsForServiceRequest]) (*connect.Response[bookingv1.ListProsForServiceResponse], error) {
+	subcategoryID := strings.TrimSpace(req.Msg.GetSubcategoryId())
+	if subcategoryID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("subcategory_id is required"))
+	}
+	page, pageSize := normalizeProsPage(req.Msg.GetPagination())
+
+	resp, err := h.users.ListProvidersForService(ctx, subcategoryID, req.Msg.GetLat(), req.Msg.GetLng(), req.Msg.GetRadiusKm(), 1, prosFetchCap)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	all := make([]*bookingv1.ProServiceOffer, 0, len(resp.GetOffers()))
+	for _, io := range resp.GetOffers() {
+		provider := io.GetProvider()
+		offer := &bookingv1.ProServiceOffer{
+			Provider:   provider,
+			Package:    io.GetPackage(),
+			DistanceKm: io.GetDistanceKm(),
+		}
+		if provider != nil {
+			if sum, sErr := h.ratingSummary(ctx, provider.GetId()); sErr == nil && sum != nil {
+				offer.AvgRating = sum.GetAvgRating()
+				offer.TotalReviews = sum.GetTotalReviews()
+			}
+			offer.CompletedBookings = int32(provider.GetProviderProfile().GetCompletedBookingsCount())
+		}
+		all = append(all, offer)
+	}
+	sortProServiceOffers(all, req.Msg.GetSort())
+
+	total := resp.GetPagination().GetTotalItems()
+	if total == 0 {
+		total = int64(len(all))
+	}
+	offset := int((page - 1) * pageSize)
+	pageItems := paginateOffers(all, offset, int(pageSize))
+	var totalPages int32
+	if pageSize > 0 {
+		totalPages = int32((total + int64(pageSize) - 1) / int64(pageSize))
+	}
+	return connect.NewResponse(&bookingv1.ListProsForServiceResponse{
+		Offers: pageItems,
+		Pagination: &commonv1.PaginationResponse{
+			Page:        page,
+			PageSize:    pageSize,
+			TotalItems:  total,
+			TotalPages:  totalPages,
+			HasNext:     page < totalPages,
+			HasPrevious: page > 1,
+		},
+	}), nil
+}
+
+// GetProStorefront returns the pro's public profile + active packages
+// (user-service) plus the booking-service rating summary + recent reviews.
+func (h *BookingHandler) GetProStorefront(ctx context.Context, req *connect.Request[bookingv1.GetProStorefrontRequest]) (*connect.Response[bookingv1.GetProStorefrontResponse], error) {
+	providerID := strings.TrimSpace(req.Msg.GetProviderId())
+	if providerID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("provider_id is required"))
+	}
+	resp, err := h.users.GetProviderStorefront(ctx, providerID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := &bookingv1.GetProStorefrontResponse{
+		Provider: resp.GetProvider(),
+		Packages: resp.GetPackages(),
+	}
+	if sum, sErr := h.ratingSummary(ctx, providerID); sErr == nil {
+		out.RatingSummary = sum
+	}
+	if id, pErr := uuid.Parse(providerID); pErr == nil && h.ratings != nil {
+		ratings, _, rErr := h.ratings.GetByRatedUserIDPaginated(ctx, id, 1, 10, true, models.RatingSortOrderNewest)
+		if rErr == nil {
+			for _, r := range ratings {
+				out.RecentReviews = append(out.RecentReviews, bookingRatingToProto(r))
+			}
+		}
+	}
+	return connect.NewResponse(out), nil
+}
+
+// ratingSummary maps the booking-service rating summary for a user into proto
+// (nil when ratings storage is unavailable or the id is invalid).
+func (h *BookingHandler) ratingSummary(ctx context.Context, userID string) (*bookingv1.UserRatingSummary, error) {
+	if h.ratings == nil {
+		return nil, nil
+	}
+	id, err := uuid.Parse(userID)
+	if err != nil {
+		return nil, err
+	}
+	s, err := h.ratings.GetUserRatingSummary(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if s == nil {
+		return nil, nil
+	}
+	return &bookingv1.UserRatingSummary{
+		UserId:       userID,
+		AvgRating:    float32(s.AvgRating),
+		TotalRatings: int32(s.TotalRatings),
+		TotalReviews: int32(s.TotalReviews),
+		Distribution: &bookingv1.RatingDistribution{
+			FiveStar:  int32(s.FiveStarCount),
+			FourStar:  int32(s.FourStarCount),
+			ThreeStar: int32(s.ThreeStarCount),
+			TwoStar:   int32(s.TwoStarCount),
+			OneStar:   int32(s.OneStarCount),
+		},
+	}, nil
+}
+
+func bookingRatingToProto(r *models.Rating) *bookingv1.Rating {
+	if r == nil {
+		return nil
+	}
+	out := &bookingv1.Rating{
+		Id:          r.ID.String(),
+		RaterId:     r.RaterID.String(),
+		RatedUserId: r.RatedUserID.String(),
+		RaterRole:   r.RaterRole,
+		Score:       int32(r.Score),
+		ReviewText:  r.ReviewText.String,
+		CreatedAt:   r.CreatedAt.UnixMilli(),
+	}
+	if r.BookingID.Valid {
+		out.BookingId = r.BookingID.UUID.String()
+	}
+	if r.Rater != nil {
+		out.Rater = &userv1.UserSummary{
+			Id:          r.Rater.UserID.String(),
+			Username:    r.Rater.Username,
+			DisplayName: r.Rater.DisplayName,
+			AvatarUrl:   r.Rater.AvatarURL,
+		}
+	}
+	return out
+}
+
+func normalizeProsPage(p *commonv1.PaginationRequest) (int32, int32) {
+	page := int32(1)
+	pageSize := int32(defaultProsPageSize)
+	if p != nil {
+		if p.GetPage() > 0 {
+			page = p.GetPage()
+		}
+		if p.GetPageSize() > 0 {
+			pageSize = p.GetPageSize()
+		}
+	}
+	if pageSize > maxProsPageSize {
+		pageSize = maxProsPageSize
+	}
+	return page, pageSize
+}
+
+func paginateOffers(offers []*bookingv1.ProServiceOffer, offset, limit int) []*bookingv1.ProServiceOffer {
+	if offset < 0 {
+		offset = 0
+	}
+	if offset >= len(offers) {
+		return nil
+	}
+	end := len(offers)
+	if limit > 0 && offset+limit < end {
+		end = offset + limit
+	}
+	return offers[offset:end]
+}
+
+func sortProServiceOffers(offers []*bookingv1.ProServiceOffer, s bookingv1.ProSort) {
+	switch s {
+	case bookingv1.ProSort_PRO_SORT_NEAREST:
+		sort.SliceStable(offers, func(i, j int) bool { return offers[i].GetDistanceKm() < offers[j].GetDistanceKm() })
+	case bookingv1.ProSort_PRO_SORT_TOP_RATED:
+		sort.SliceStable(offers, func(i, j int) bool { return offers[i].GetAvgRating() > offers[j].GetAvgRating() })
+	case bookingv1.ProSort_PRO_SORT_PRICE_LOW_HIGH:
+		sort.SliceStable(offers, func(i, j int) bool {
+			return offers[i].GetPackage().GetPriceMinor() < offers[j].GetPackage().GetPriceMinor()
+		})
+	default: // RECOMMENDED / UNSPECIFIED → most completed bookings first
+		sort.SliceStable(offers, func(i, j int) bool { return offers[i].GetCompletedBookings() > offers[j].GetCompletedBookings() })
+	}
+}
+
+// ---- Booking lifecycle (escrow-backed; no chat coupling) ------------------
+
+func bookingStatusToProto(s string) bookingv1.BookingStatus {
+	switch s {
+	case models.BookingStatusPendingPayment:
+		return bookingv1.BookingStatus_BOOKING_STATUS_PENDING_PAYMENT
+	case models.BookingStatusConfirmed:
+		return bookingv1.BookingStatus_BOOKING_STATUS_CONFIRMED
+	case models.BookingStatusProEnroute:
+		return bookingv1.BookingStatus_BOOKING_STATUS_PRO_ENROUTE
+	case models.BookingStatusInProgress:
+		return bookingv1.BookingStatus_BOOKING_STATUS_IN_PROGRESS
+	case models.BookingStatusCompleted:
+		return bookingv1.BookingStatus_BOOKING_STATUS_COMPLETED
+	case models.BookingStatusReleased:
+		return bookingv1.BookingStatus_BOOKING_STATUS_RELEASED
+	case models.BookingStatusCancelledByClient:
+		return bookingv1.BookingStatus_BOOKING_STATUS_CANCELLED_BY_CLIENT
+	case models.BookingStatusCancelledByPro:
+		return bookingv1.BookingStatus_BOOKING_STATUS_CANCELLED_BY_PRO
+	case models.BookingStatusNoShow:
+		return bookingv1.BookingStatus_BOOKING_STATUS_NO_SHOW
+	case models.BookingStatusDisputed:
+		return bookingv1.BookingStatus_BOOKING_STATUS_DISPUTED
+	case models.BookingStatusRefunded:
+		return bookingv1.BookingStatus_BOOKING_STATUS_REFUNDED
+	default:
+		return bookingv1.BookingStatus_BOOKING_STATUS_UNSPECIFIED
+	}
+}
+
+func bookingPaymentStateToProto(s string) bookingv1.BookingPaymentState {
+	switch s {
+	case models.BookingPaymentStatePending:
+		return bookingv1.BookingPaymentState_BOOKING_PAYMENT_STATE_PENDING
+	case models.BookingPaymentStateHeld:
+		return bookingv1.BookingPaymentState_BOOKING_PAYMENT_STATE_HELD
+	case models.BookingPaymentStateReleased:
+		return bookingv1.BookingPaymentState_BOOKING_PAYMENT_STATE_RELEASED
+	case models.BookingPaymentStateRefunded:
+		return bookingv1.BookingPaymentState_BOOKING_PAYMENT_STATE_REFUNDED
+	case models.BookingPaymentStateFailed:
+		return bookingv1.BookingPaymentState_BOOKING_PAYMENT_STATE_FAILED
+	default:
+		return bookingv1.BookingPaymentState_BOOKING_PAYMENT_STATE_UNSPECIFIED
+	}
+}
+
+// toProtoBooking maps a stored booking to proto. The completion code is shown
+// ONLY to the client (who reads it to the pro at "I'm finished") and only while
+// the visit is live — the pro's view never carries it.
+func toProtoBooking(b *models.Booking, viewerID uuid.UUID) *bookingv1.Booking {
+	pb := &bookingv1.Booking{
+		Id:                b.ID.String(),
+		ClientId:          b.ClientID.String(),
+		ProviderId:        b.ProviderID.String(),
+		CategoryId:        b.CategoryID,
+		SubcategoryId:     b.SubcategoryID,
+		PackageId:         b.PackageID,
+		ServiceTitle:      b.ServiceTitle,
+		Status:            bookingStatusToProto(b.Status),
+		BookingStyle:      bookingStyleFromDB(b.BookingStyle),
+		ScheduledStart:    b.ScheduledStart,
+		DurationMinutes:   b.DurationMinutes,
+		AddressLabel:      b.AddressLabel,
+		AddressLine:       b.AddressLine,
+		AddressLat:        b.AddressLat,
+		AddressLng:        b.AddressLng,
+		Currency:          b.Currency,
+		ServicePriceMinor: b.ServicePriceMinor,
+		AddonsTotalMinor:  b.AddonsTotalMinor,
+		VisitFeeMinor:     b.VisitFeeMinor,
+		DiscountMinor:     b.DiscountMinor,
+		CouponCode:        b.CouponCode,
+		TotalMinor:        b.TotalMinor,
+		PaymentState:      bookingPaymentStateToProto(b.PaymentState),
+		PaymentIntentId:   b.PaymentIntentID,
+		PayoutId:          b.PayoutID,
+		CreatedAt:         b.CreatedAt.UnixMilli(),
+		UpdatedAt:         b.UpdatedAt.UnixMilli(),
+	}
+	if viewerID == b.ClientID {
+		switch b.Status {
+		case models.BookingStatusConfirmed, models.BookingStatusProEnroute, models.BookingStatusInProgress:
+			pb.CompletionCode = b.CompletionCode
+		}
+	}
+	return pb
+}
+
+func clientBookingStatuses(f bookingv1.BookingListFilter) []string {
+	switch f {
+	case bookingv1.BookingListFilter_BOOKING_LIST_FILTER_UPCOMING:
+		return []string{
+			models.BookingStatusPendingPayment, models.BookingStatusConfirmed,
+			models.BookingStatusProEnroute, models.BookingStatusInProgress,
+		}
+	case bookingv1.BookingListFilter_BOOKING_LIST_FILTER_PAST:
+		return []string{
+			models.BookingStatusCompleted, models.BookingStatusReleased,
+			models.BookingStatusCancelledByClient, models.BookingStatusCancelledByPro,
+			models.BookingStatusNoShow, models.BookingStatusDisputed, models.BookingStatusRefunded,
+		}
+	default:
+		return nil
+	}
+}
+
+func jobStatuses(f bookingv1.JobListFilter) []string {
+	switch f {
+	case bookingv1.JobListFilter_JOB_LIST_FILTER_REQUESTS:
+		return []string{models.BookingStatusConfirmed}
+	case bookingv1.JobListFilter_JOB_LIST_FILTER_SCHEDULED:
+		return []string{models.BookingStatusConfirmed, models.BookingStatusProEnroute, models.BookingStatusInProgress}
+	case bookingv1.JobListFilter_JOB_LIST_FILTER_COMPLETED:
+		return []string{models.BookingStatusCompleted, models.BookingStatusReleased}
+	default:
+		return nil
+	}
+}
+
+func bookingError(err error) error {
+	switch {
+	case errors.Is(err, service.ErrBookingNotFound):
+		return connect.NewError(connect.CodeNotFound, err)
+	case errors.Is(err, service.ErrBookingForbidden):
+		return connect.NewError(connect.CodePermissionDenied, err)
+	case errors.Is(err, service.ErrBookingInvalidState), errors.Is(err, service.ErrRescheduleWindow):
+		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, service.ErrCompletionCodeInvalid):
+		return connect.NewError(connect.CodeInvalidArgument, err)
+	case errors.Is(err, service.ErrCompletionCodeCooldown):
+		return connect.NewError(connect.CodeResourceExhausted, err)
+	case errors.Is(err, service.ErrRatingExists):
+		return connect.NewError(connect.CodeAlreadyExists, err)
+	default:
+		return connect.NewError(connect.CodeInternal, err)
+	}
+}
+
+func bookingListPage(p *commonv1.PaginationRequest, total int) *commonv1.PaginationResponse {
+	page, pageSize := normalizeProsPage(p)
+	var totalPages int32
+	if pageSize > 0 {
+		totalPages = int32((int64(total) + int64(pageSize) - 1) / int64(pageSize))
+	}
+	return &commonv1.PaginationResponse{
+		Page:        page,
+		PageSize:    pageSize,
+		TotalItems:  int64(total),
+		TotalPages:  totalPages,
+		HasNext:     page < totalPages,
+		HasPrevious: page > 1,
+	}
+}
+
+// CreateBooking validates the pro+package (via user-service), prices the booking
+// and opens the full-amount escrow advance, returning the hosted-checkout handle.
+func (h *BookingHandler) CreateBooking(ctx context.Context, req *connect.Request[bookingv1.CreateBookingRequest]) (*connect.Response[bookingv1.CreateBookingResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	if uid == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	providerID := strings.TrimSpace(req.Msg.GetProviderId())
+	packageID := strings.TrimSpace(req.Msg.GetPackageId())
+	if providerID == "" || packageID == "" || req.Msg.GetScheduledStart() <= 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("provider_id, package_id and scheduled_start are required"))
+	}
+	providerUUID, err := uuid.Parse(providerID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid provider_id"))
+	}
+
+	storefront, err := h.users.GetProviderStorefront(ctx, providerID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if pp := storefront.GetProvider().GetProviderProfile(); pp == nil || !pp.GetAcceptingBookings() {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("provider is not accepting bookings"))
+	}
+	var pkg *userv1.ServicePackage
+	for _, p := range storefront.GetPackages() {
+		if p.GetId() == packageID && p.GetActive() {
+			pkg = p
+			break
+		}
+	}
+	if pkg == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("package not found or inactive for this provider"))
+	}
+
+	booking, checkoutHandle, err := h.bookings.Create(ctx, service.CreateBookingParams{
+		ClientID:          uid,
+		ProviderID:        providerUUID,
+		CategoryID:        pkg.GetCategoryId(),
+		SubcategoryID:     pkg.GetSubcategoryId(),
+		PackageID:         pkg.GetId(),
+		ServiceTitle:      pkg.GetTitle(),
+		ScheduledStart:    req.Msg.GetScheduledStart(),
+		DurationMinutes:   pkg.GetDurationMinutes(),
+		ServicePriceMinor: pkg.GetPriceMinor(),
+		AddressID:         strings.TrimSpace(req.Msg.GetAddressId()),
+	})
+	if err != nil {
+		return nil, bookingError(err)
+	}
+	return connect.NewResponse(&bookingv1.CreateBookingResponse{
+		Booking:         toProtoBooking(booking, uid),
+		CheckoutHandle:  checkoutHandle,
+		PaymentIntentId: booking.PaymentIntentID,
+	}), nil
+}
+
+func (h *BookingHandler) ConfirmBookingPayment(ctx context.Context, req *connect.Request[bookingv1.ConfirmBookingPaymentRequest]) (*connect.Response[bookingv1.ConfirmBookingPaymentResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	id, err := uuid.Parse(strings.TrimSpace(req.Msg.GetBookingId()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid booking_id"))
+	}
+	booking, err := h.bookings.ConfirmPayment(ctx, id, uid, req.Msg.GetCheckoutReturnToken())
+	if err != nil {
+		return nil, bookingError(err)
+	}
+	return connect.NewResponse(&bookingv1.ConfirmBookingPaymentResponse{Booking: toProtoBooking(booking, uid)}), nil
+}
+
+func (h *BookingHandler) GetBooking(ctx context.Context, req *connect.Request[bookingv1.GetBookingRequest]) (*connect.Response[bookingv1.GetBookingResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	id, err := uuid.Parse(strings.TrimSpace(req.Msg.GetBookingId()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid booking_id"))
+	}
+	booking, err := h.bookings.Get(ctx, id, uid)
+	if err != nil {
+		return nil, bookingError(err)
+	}
+	pb := toProtoBooking(booking, uid)
+	if sf, sErr := h.users.GetProviderStorefront(ctx, booking.ProviderID.String()); sErr == nil {
+		pb.Provider = sf.GetProvider()
+	}
+	return connect.NewResponse(&bookingv1.GetBookingResponse{Booking: pb}), nil
+}
+
+func (h *BookingHandler) ListMyBookings(ctx context.Context, req *connect.Request[bookingv1.ListMyBookingsRequest]) (*connect.Response[bookingv1.ListMyBookingsResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	if uid == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	page, pageSize := normalizeProsPage(req.Msg.GetPagination())
+	items, total, err := h.bookings.ListMine(ctx, uid, clientBookingStatuses(req.Msg.GetFilter()), int(pageSize), int((page-1)*pageSize))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*bookingv1.Booking, 0, len(items))
+	for _, b := range items {
+		out = append(out, toProtoBooking(b, uid))
+	}
+	return connect.NewResponse(&bookingv1.ListMyBookingsResponse{Bookings: out, Pagination: bookingListPage(req.Msg.GetPagination(), total)}), nil
+}
+
+func (h *BookingHandler) ListMyJobs(ctx context.Context, req *connect.Request[bookingv1.ListMyJobsRequest]) (*connect.Response[bookingv1.ListMyJobsResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	if uid == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	page, pageSize := normalizeProsPage(req.Msg.GetPagination())
+	items, total, err := h.bookings.ListJobs(ctx, uid, jobStatuses(req.Msg.GetFilter()), int(pageSize), int((page-1)*pageSize))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*bookingv1.Booking, 0, len(items))
+	for _, b := range items {
+		out = append(out, toProtoBooking(b, uid))
+	}
+	return connect.NewResponse(&bookingv1.ListMyJobsResponse{Jobs: out, Pagination: bookingListPage(req.Msg.GetPagination(), total)}), nil
+}
+
+func (h *BookingHandler) CancelBooking(ctx context.Context, req *connect.Request[bookingv1.CancelBookingRequest]) (*connect.Response[bookingv1.CancelBookingResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	id, err := uuid.Parse(strings.TrimSpace(req.Msg.GetBookingId()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid booking_id"))
+	}
+	booking, err := h.bookings.Cancel(ctx, id, uid, req.Msg.GetReason())
+	if err != nil {
+		return nil, bookingError(err)
+	}
+	return connect.NewResponse(&bookingv1.CancelBookingResponse{Booking: toProtoBooking(booking, uid)}), nil
+}
+
+func (h *BookingHandler) RescheduleBooking(ctx context.Context, req *connect.Request[bookingv1.RescheduleBookingRequest]) (*connect.Response[bookingv1.RescheduleBookingResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	id, err := uuid.Parse(strings.TrimSpace(req.Msg.GetBookingId()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid booking_id"))
+	}
+	if req.Msg.GetNewScheduledStart() <= 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("new_scheduled_start is required"))
+	}
+	booking, err := h.bookings.Reschedule(ctx, id, uid, req.Msg.GetNewScheduledStart())
+	if err != nil {
+		return nil, bookingError(err)
+	}
+	return connect.NewResponse(&bookingv1.RescheduleBookingResponse{Booking: toProtoBooking(booking, uid)}), nil
+}
+
+func (h *BookingHandler) StartBooking(ctx context.Context, req *connect.Request[bookingv1.StartBookingRequest]) (*connect.Response[bookingv1.StartBookingResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	id, err := uuid.Parse(strings.TrimSpace(req.Msg.GetBookingId()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid booking_id"))
+	}
+	booking, err := h.bookings.Start(ctx, id, uid, req.Msg.GetEnroute())
+	if err != nil {
+		return nil, bookingError(err)
+	}
+	return connect.NewResponse(&bookingv1.StartBookingResponse{Booking: toProtoBooking(booking, uid)}), nil
+}
+
+func (h *BookingHandler) ConfirmCompletion(ctx context.Context, req *connect.Request[bookingv1.ConfirmCompletionRequest]) (*connect.Response[bookingv1.ConfirmCompletionResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	id, err := uuid.Parse(strings.TrimSpace(req.Msg.GetBookingId()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid booking_id"))
+	}
+	booking, err := h.bookings.ConfirmCompletion(ctx, id, uid, strings.TrimSpace(req.Msg.GetCompletionCode()))
+	if err != nil {
+		return nil, bookingError(err)
+	}
+	return connect.NewResponse(&bookingv1.ConfirmCompletionResponse{Booking: toProtoBooking(booking, uid)}), nil
+}
+
+// SubmitRating records a rating against a completed booking. The caller must be
+// a participant (client or pro); the rating targets the other party. One rating
+// per rater per booking. Reuses the weighted-rating store (keyed by booking_id).
+func (h *BookingHandler) SubmitRating(ctx context.Context, req *connect.Request[bookingv1.SubmitRatingRequest]) (*connect.Response[bookingv1.SubmitRatingResponse], error) {
+	if h.bookings == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("ratings unavailable"))
+	}
+	uid := middleware.MustGetUserID(ctx)
+	bookingID, err := uuid.Parse(strings.TrimSpace(req.Msg.GetBookingId()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid booking_id"))
+	}
+	score := req.Msg.GetScore()
+	if score < 1 || score > 5 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("score must be 1..5"))
+	}
+	created, err := h.bookings.SubmitRating(ctx, bookingID, uid, int(score), strings.TrimSpace(req.Msg.GetReviewText()))
+	if err != nil {
+		return nil, bookingError(err)
+	}
+	return connect.NewResponse(&bookingv1.SubmitRatingResponse{Rating: bookingRatingToProto(created)}), nil
+}
+
+func (h *BookingHandler) GetProRatings(ctx context.Context, req *connect.Request[bookingv1.GetProRatingsRequest]) (*connect.Response[bookingv1.GetProRatingsResponse], error) {
+	if h.ratings == nil {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("ratings unavailable"))
+	}
+	providerID, err := uuid.Parse(strings.TrimSpace(req.Msg.GetProviderId()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid provider_id"))
+	}
+	page, pageSize := normalizeProsPage(req.Msg.GetPagination())
+	ratings, total, err := h.ratings.GetByRatedUserIDPaginated(ctx, providerID, int(page), int(pageSize), false, models.RatingSortOrderNewest)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := &bookingv1.GetProRatingsResponse{
+		Pagination: bookingListPage(req.Msg.GetPagination(), int(total)),
+	}
+	for _, r := range ratings {
+		out.Ratings = append(out.Ratings, bookingRatingToProto(r))
+	}
+	if sum, sErr := h.ratingSummary(ctx, req.Msg.GetProviderId()); sErr == nil {
+		out.Summary = sum
+	}
+	return connect.NewResponse(out), nil
+}
+
+func (h *BookingHandler) GetUserRatingSummary(ctx context.Context, req *connect.Request[bookingv1.GetUserRatingSummaryRequest]) (*connect.Response[bookingv1.GetUserRatingSummaryResponse], error) {
+	userID := strings.TrimSpace(req.Msg.GetUserId())
+	if _, err := uuid.Parse(userID); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid user_id"))
+	}
+	sum, err := h.ratingSummary(ctx, userID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if sum == nil {
+		sum = &bookingv1.UserRatingSummary{UserId: userID}
+	}
+	return connect.NewResponse(&bookingv1.GetUserRatingSummaryResponse{Summary: sum}), nil
+}

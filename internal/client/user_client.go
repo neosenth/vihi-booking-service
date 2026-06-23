@@ -10,6 +10,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 
+	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
 	userv1 "git.xsenth.com/neosenth/vihi-gen-go/user/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/user/v1/userv1connect"
 )
@@ -115,6 +116,36 @@ func (c *UserClient) BatchGetUsers(ctx context.Context, userIDs []uuid.UUID) (ma
 		result[id] = userToSummary(u)
 	}
 	return result, nil
+}
+
+// ListProvidersForService returns LIVE, booking-accepting providers offering an
+// active package for the subcategory (beauty-pivot catalog). Returns the raw
+// proto so the caller keeps the PublicUser + ServicePackage facets.
+func (c *UserClient) ListProvidersForService(ctx context.Context, subcategoryID string, lat, lng float64, radiusKm, page, pageSize int32) (*userv1.ListProvidersForServiceResponse, error) {
+	req := connect.NewRequest(&userv1.ListProvidersForServiceRequest{
+		SubcategoryId: subcategoryID,
+		Lat:           lat,
+		Lng:           lng,
+		RadiusKm:      radiusKm,
+		Pagination:    &commonv1.PaginationRequest{Page: page, PageSize: pageSize},
+	})
+	req.Header().Set(serviceNameHeader, serviceName)
+	resp, err := c.client.ListProvidersForService(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("user service ListProvidersForService: %w", err)
+	}
+	return resp.Msg, nil
+}
+
+// GetProviderStorefront returns a provider's public profile + active packages.
+func (c *UserClient) GetProviderStorefront(ctx context.Context, providerID string) (*userv1.GetProviderStorefrontResponse, error) {
+	req := connect.NewRequest(&userv1.GetProviderStorefrontRequest{ProviderId: providerID})
+	req.Header().Set(serviceNameHeader, serviceName)
+	resp, err := c.client.GetProviderStorefront(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("user service GetProviderStorefront: %w", err)
+	}
+	return resp.Msg, nil
 }
 
 func userToSummary(u *userv1.InternalUser) *UserSummary {
