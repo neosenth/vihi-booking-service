@@ -9,6 +9,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
 	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
+	"github.com/lib/pq"
 )
 
 const ratingSelectColumns = `
@@ -431,6 +432,8 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 					WHERE client_id = $1 AND status = 'completed'
 				) AS completed_gigs_as_client
 			FROM gigs
+			WHERE status = 'completed'
+			  AND (hired_user_id = $1 OR client_id = $1)
 		),
 		cancellation_agg AS (
 			SELECT COUNT(*) AS cancellation_count
@@ -462,6 +465,86 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 		return nil, fmt.Errorf("get user rating summary: %w", err)
 	}
 	return summary, nil
+}
+
+// GetUserRatingSummaries returns the weighted rating aggregates (avg, totals,
+// reviews, distribution) for many rated users in ONE query, keyed by user id.
+// Users with no ratings are absent from the map (callers treat that as empty).
+// It computes only the rating aggregates — not the gig/cancellation counts — as
+// it backs list views (e.g. ListProsForService) that need avg + review counts.
+func (r *RatingRepository) GetUserRatingSummaries(ctx context.Context, ids []uuid.UUID) (map[string]*models.UserRatingSummary, error) {
+	out := make(map[string]*models.UserRatingSummary, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	idStrs := make([]string, len(ids))
+	for i, id := range ids {
+		idStrs[i] = id.String()
+	}
+	query := `
+		WITH scored AS (
+			SELECT
+				ra.rated_user_id,
+				ra.id,
+				ra.score,
+				ra.review_text,
+				$2::numeric + (1 - $2::numeric) * LEAST(
+					1.0,
+					(
+						SELECT COUNT(*)
+						FROM gigs g
+						WHERE g.status = 'completed'
+						  AND (g.client_id = ra.rater_id OR g.hired_user_id = ra.rater_id)
+					)::numeric / $3::numeric
+				) AS weight
+			FROM ratings ra
+			WHERE ra.rated_user_id = ANY($1::uuid[])
+			  AND ra.deleted_at IS NULL
+		)
+		SELECT
+			rated_user_id AS user_id,
+			COALESCE(SUM(score * weight) / NULLIF(SUM(weight), 0), 0) AS avg_rating,
+			COUNT(*) AS total_ratings,
+			COUNT(*) FILTER (
+				WHERE NULLIF(BTRIM(COALESCE(review_text, '')), '') IS NOT NULL
+				   OR EXISTS (SELECT 1 FROM review_media rm WHERE rm.rating_id = scored.id)
+			) AS total_reviews,
+			COUNT(*) FILTER (WHERE score = 5) AS five_star_count,
+			COUNT(*) FILTER (WHERE score = 4) AS four_star_count,
+			COUNT(*) FILTER (WHERE score = 3) AS three_star_count,
+			COUNT(*) FILTER (WHERE score = 2) AS two_star_count,
+			COUNT(*) FILTER (WHERE score = 1) AS one_star_count
+		FROM scored
+		GROUP BY rated_user_id`
+
+	rows := []struct {
+		UserID         uuid.UUID `db:"user_id"`
+		AvgRating      float64   `db:"avg_rating"`
+		TotalRatings   int       `db:"total_ratings"`
+		TotalReviews   int       `db:"total_reviews"`
+		FiveStarCount  int       `db:"five_star_count"`
+		FourStarCount  int       `db:"four_star_count"`
+		ThreeStarCount int       `db:"three_star_count"`
+		TwoStarCount   int       `db:"two_star_count"`
+		OneStarCount   int       `db:"one_star_count"`
+	}{}
+	if err := r.db.SelectContext(ctx, &rows, query, pq.Array(idStrs), r.weightBase, r.weightFullAt); err != nil {
+		return nil, fmt.Errorf("get user rating summaries: %w", err)
+	}
+	for _, row := range rows {
+		out[row.UserID.String()] = &models.UserRatingSummary{
+			UserID:         row.UserID,
+			AvgRating:      row.AvgRating,
+			TotalRatings:   row.TotalRatings,
+			TotalReviews:   row.TotalReviews,
+			FiveStarCount:  row.FiveStarCount,
+			FourStarCount:  row.FourStarCount,
+			ThreeStarCount: row.ThreeStarCount,
+			TwoStarCount:   row.TwoStarCount,
+			OneStarCount:   row.OneStarCount,
+		}
+	}
+	return out, nil
 }
 
 func (r *RatingRepository) ReplaceMediaTx(

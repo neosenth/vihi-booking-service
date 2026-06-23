@@ -148,6 +148,18 @@ func (c *UserClient) GetProviderStorefront(ctx context.Context, providerID strin
 	return resp.Msg, nil
 }
 
+// CheckBookingAddress resolves a client's saved address and reports whether it
+// is serviceable, so CreateBooking can snapshot the address + enforce coverage.
+func (c *UserClient) CheckBookingAddress(ctx context.Context, userID, addressID string) (*userv1.CheckBookingAddressResponse, error) {
+	req := connect.NewRequest(&userv1.CheckBookingAddressRequest{UserId: userID, AddressId: addressID})
+	req.Header().Set(serviceNameHeader, serviceName)
+	resp, err := c.client.CheckBookingAddress(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("user service CheckBookingAddress: %w", err)
+	}
+	return resp.Msg, nil
+}
+
 func userToSummary(u *userv1.InternalUser) *UserSummary {
 	displayName := strings.TrimSpace(u.FirstName + " " + u.LastName)
 	if displayName == "" {

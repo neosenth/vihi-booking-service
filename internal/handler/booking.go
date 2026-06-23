@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -275,6 +276,7 @@ func unimplemented(name string) error {
 
 const (
 	prosFetchCap        = 200
+	prosFetchMaxPages   = 5 // safety bound on paging user-service to reach prosFetchCap
 	defaultProsPageSize = 20
 	maxProsPageSize     = 50
 )
@@ -290,12 +292,46 @@ func (h *BookingHandler) ListProsForService(ctx context.Context, req *connect.Re
 	}
 	page, pageSize := normalizeProsPage(req.Msg.GetPagination())
 
-	resp, err := h.users.ListProvidersForService(ctx, subcategoryID, req.Msg.GetLat(), req.Msg.GetLng(), req.Msg.GetRadiusKm(), 1, prosFetchCap)
-	if err != nil {
-		return nil, connect.NewError(connect.CodeInternal, err)
+	// Fetch up to prosFetchCap candidates so the global ProSort below is correct.
+	// user-service clamps page size to its own max, so page through until we reach
+	// the cap or run out of results.
+	var ios []*userv1.InternalProviderOffer
+	var total int64
+	for fetchPage := int32(1); int32(len(ios)) < prosFetchCap && fetchPage <= prosFetchMaxPages; fetchPage++ {
+		resp, err := h.users.ListProvidersForService(ctx, subcategoryID, req.Msg.GetLat(), req.Msg.GetLng(), req.Msg.GetRadiusKm(), fetchPage, prosFetchCap)
+		if err != nil {
+			return nil, connect.NewError(connect.CodeInternal, err)
+		}
+		if fetchPage == 1 {
+			total = resp.GetPagination().GetTotalItems()
+		}
+		ios = append(ios, resp.GetOffers()...)
+		if len(resp.GetOffers()) == 0 || !resp.GetPagination().GetHasNext() {
+			break
+		}
 	}
-	all := make([]*bookingv1.ProServiceOffer, 0, len(resp.GetOffers()))
-	for _, io := range resp.GetOffers() {
+	if int32(len(ios)) >= prosFetchCap {
+		log.Printf("[ListProsForService] candidate set hit fetch cap %d for subcategory=%s; global sort limited to top candidates", prosFetchCap, subcategoryID)
+	}
+
+	// Batch the rating summaries in ONE query instead of one per provider (N+1).
+	provIDs := make([]uuid.UUID, 0, len(ios))
+	for _, io := range ios {
+		if p := io.GetProvider(); p != nil {
+			if id, pErr := uuid.Parse(p.GetId()); pErr == nil {
+				provIDs = append(provIDs, id)
+			}
+		}
+	}
+	summaries := map[string]*models.UserRatingSummary{}
+	if h.ratings != nil && len(provIDs) > 0 {
+		if m, sErr := h.ratings.GetUserRatingSummaries(ctx, provIDs); sErr == nil {
+			summaries = m
+		}
+	}
+
+	all := make([]*bookingv1.ProServiceOffer, 0, len(ios))
+	for _, io := range ios {
 		provider := io.GetProvider()
 		offer := &bookingv1.ProServiceOffer{
 			Provider:   provider,
@@ -303,9 +339,9 @@ func (h *BookingHandler) ListProsForService(ctx context.Context, req *connect.Re
 			DistanceKm: io.GetDistanceKm(),
 		}
 		if provider != nil {
-			if sum, sErr := h.ratingSummary(ctx, provider.GetId()); sErr == nil && sum != nil {
-				offer.AvgRating = sum.GetAvgRating()
-				offer.TotalReviews = sum.GetTotalReviews()
+			if sum := summaries[provider.GetId()]; sum != nil {
+				offer.AvgRating = float32(sum.AvgRating)
+				offer.TotalReviews = int32(sum.TotalReviews)
 			}
 			offer.CompletedBookings = int32(provider.GetProviderProfile().GetCompletedBookingsCount())
 		}
@@ -313,7 +349,6 @@ func (h *BookingHandler) ListProsForService(ctx context.Context, req *connect.Re
 	}
 	sortProServiceOffers(all, req.Msg.GetSort())
 
-	total := resp.GetPagination().GetTotalItems()
 	if total == 0 {
 		total = int64(len(all))
 	}
@@ -661,6 +696,26 @@ func (h *BookingHandler) CreateBooking(ctx context.Context, req *connect.Request
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("package not found or inactive for this provider"))
 	}
 
+	// Enforce serviceability server-side: resolve the client's saved address and
+	// reject out-of-coverage bookings (locked decision #6); the resolved address
+	// also seeds the booking's address snapshot.
+	addressID := strings.TrimSpace(req.Msg.GetAddressId())
+	if addressID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("address_id is required"))
+	}
+	addrCheck, err := h.users.CheckBookingAddress(ctx, uid.String(), addressID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if !addrCheck.GetServiced() {
+		msg := addrCheck.GetMessage()
+		if msg == "" {
+			msg = "this address is outside our service area"
+		}
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(msg))
+	}
+	addr := addrCheck.GetAddress()
+
 	booking, checkoutHandle, err := h.bookings.Create(ctx, service.CreateBookingParams{
 		ClientID:          uid,
 		ProviderID:        providerUUID,
@@ -671,7 +726,11 @@ func (h *BookingHandler) CreateBooking(ctx context.Context, req *connect.Request
 		ScheduledStart:    req.Msg.GetScheduledStart(),
 		DurationMinutes:   pkg.GetDurationMinutes(),
 		ServicePriceMinor: pkg.GetPriceMinor(),
-		AddressID:         strings.TrimSpace(req.Msg.GetAddressId()),
+		AddressID:         addressID,
+		AddressLabel:      addr.GetLabel(),
+		AddressLine:       addr.GetLine1(),
+		AddressLat:        addr.GetLat(),
+		AddressLng:        addr.GetLng(),
 	})
 	if err != nil {
 		return nil, bookingError(err)

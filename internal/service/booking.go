@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
+	"math/big"
 	"time"
 
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
@@ -137,6 +139,10 @@ type CreateBookingParams struct {
 	DurationMinutes   int32
 	ServicePriceMinor int64
 	AddressID         string
+	AddressLabel      string
+	AddressLine       string
+	AddressLat        float64
+	AddressLng        float64
 }
 
 // Create inserts a PENDING_PAYMENT booking, then opens the escrow advance for
@@ -144,7 +150,7 @@ type CreateBookingParams struct {
 // fee are 0 until those catalogs exist (Phase 3).
 func (s *BookingService) Create(ctx context.Context, p CreateBookingParams) (*models.Booking, string, error) {
 	total := p.ServicePriceMinor
-	code, err := generateCompletionCode()
+	code, err := generateBookingCompletionCode()
 	if err != nil {
 		return nil, "", fmt.Errorf("generate completion code: %w", err)
 	}
@@ -160,6 +166,10 @@ func (s *BookingService) Create(ctx context.Context, p CreateBookingParams) (*mo
 		ScheduledStart:    p.ScheduledStart,
 		DurationMinutes:   p.DurationMinutes,
 		AddressID:         p.AddressID,
+		AddressLabel:      p.AddressLabel,
+		AddressLine:       p.AddressLine,
+		AddressLat:        p.AddressLat,
+		AddressLng:        p.AddressLng,
 		Currency:          s.currency,
 		ServicePriceMinor: p.ServicePriceMinor,
 		Addons:            models.JSONB("[]"),
@@ -345,25 +355,44 @@ func (s *BookingService) Cancel(ctx context.Context, bookingID, callerID uuid.UU
 	if !byClient && !byPro {
 		return nil, ErrBookingForbidden
 	}
+	// Recovery: a booking already cancelled but with escrow still HELD (a prior
+	// refund call failed mid-cancel) just re-attempts the idempotent refund.
+	if (b.Status == models.BookingStatusCancelledByClient || b.Status == models.BookingStatusCancelledByPro) &&
+		b.PaymentState == models.BookingPaymentStateHeld {
+		return s.refundCancelled(ctx, b, reason)
+	}
 	if isTerminalBookingStatus(b.Status) {
 		return nil, ErrBookingInvalidState
 	}
-	if b.PaymentState == models.BookingPaymentStateHeld {
-		if _, rErr := s.escrow.RefundPayment(ctx, client.RefundPaymentRequest{
-			IdempotencyKey: "booking:" + b.ID.String() + ":refund",
-			BookingID:      b.ID.String(),
-			Reason:         reason,
-		}); rErr != nil {
-			return nil, fmt.Errorf("refund escrow: %w", rErr)
-		}
-		b.PaymentState = models.BookingPaymentStateRefunded
-		b.EscrowStatus = "refunded"
-	}
+	// Flip the status under the optimistic-version CAS BEFORE any money call so
+	// a Cancel racing a ConfirmCompletion can never also issue a refund: whichever
+	// transition loses the CAS returns ErrBookingConcurrentUpdate before RefundPayment.
 	if byClient {
 		b.Status = models.BookingStatusCancelledByClient
 	} else {
 		b.Status = models.BookingStatusCancelledByPro
 	}
+	if err := s.store.Update(ctx, b); err != nil {
+		return nil, err
+	}
+	if b.PaymentState == models.BookingPaymentStateHeld {
+		return s.refundCancelled(ctx, b, reason)
+	}
+	return b, nil
+}
+
+// refundCancelled issues the idempotent escrow refund for an already-cancelled
+// booking and persists the refunded state. Safe to retry after a failed refund.
+func (s *BookingService) refundCancelled(ctx context.Context, b *models.Booking, reason string) (*models.Booking, error) {
+	if _, rErr := s.escrow.RefundPayment(ctx, client.RefundPaymentRequest{
+		IdempotencyKey: "booking:" + b.ID.String() + ":refund",
+		BookingID:      b.ID.String(),
+		Reason:         reason,
+	}); rErr != nil {
+		return nil, fmt.Errorf("refund escrow: %w", rErr)
+	}
+	b.PaymentState = models.BookingPaymentStateRefunded
+	b.EscrowStatus = "refunded"
 	if err := s.store.Update(ctx, b); err != nil {
 		return nil, err
 	}
@@ -387,6 +416,10 @@ func (s *BookingService) Reschedule(ctx context.Context, bookingID, callerID uui
 	if time.Now().After(cutoff) {
 		return nil, ErrRescheduleWindow
 	}
+	// The new slot must be in the future.
+	if time.UnixMilli(newStart).Before(time.Now()) {
+		return nil, ErrRescheduleWindow
+	}
 	b.ScheduledStart = newStart
 	if err := s.store.Update(ctx, b); err != nil {
 		return nil, err
@@ -407,13 +440,25 @@ func (s *BookingService) load(ctx context.Context, id uuid.UUID) (*models.Bookin
 
 func isTerminalBookingStatus(status string) bool {
 	switch status {
-	case models.BookingStatusReleased,
+	case models.BookingStatusCompleted,
+		models.BookingStatusReleased,
 		models.BookingStatusCancelledByClient,
 		models.BookingStatusCancelledByPro,
 		models.BookingStatusNoShow,
+		models.BookingStatusDisputed,
 		models.BookingStatusRefunded:
 		return true
 	default:
 		return false
 	}
+}
+
+// generateBookingCompletionCode returns a crypto-random 6-digit code. 6 digits
+// (1e6 space) keep brute-force infeasible under the 5-attempts-per-cooldown gate.
+func generateBookingCompletionCode() (string, error) {
+	n, err := cryptorand.Int(cryptorand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
 }
