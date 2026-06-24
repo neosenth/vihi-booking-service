@@ -39,6 +39,7 @@ type BookingStore interface {
 	Update(ctx context.Context, b *models.Booking) error
 	ListByClient(ctx context.Context, clientID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error)
 	ListByProvider(ctx context.Context, providerID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error)
+	ListInFlight(ctx context.Context, providerID, clientID uuid.NullUUID) ([]*models.Booking, error)
 }
 
 // BookingEscrow is the payment-saga surface (satisfied by *client.PaymentClient;
@@ -425,6 +426,103 @@ func (s *BookingService) Reschedule(ctx context.Context, bookingID, callerID uui
 		return nil, err
 	}
 	return b, nil
+}
+
+// DisputeResolution is the staff-chosen settlement direction for a disputed
+// booking (mirrors booking.v1.DisputeResolution).
+type DisputeResolution int
+
+const (
+	DisputeResolutionUnspecified DisputeResolution = iota
+	DisputeResolutionRefundClient
+	DisputeResolutionReleasePro
+)
+
+// ResolveDispute settles a booking's escrow per the staff decision and moves it
+// to a terminal resolved status: REFUND_CLIENT refunds held escrow to the client
+// (booking → REFUNDED); RELEASE_PRO releases held escrow to the provider
+// (booking → RELEASED). It is idempotent on already-settled bookings: if the
+// booking is already in the matching terminal state it is returned unchanged, so
+// a retried staff action never double-settles. The escrow calls are themselves
+// idempotency-keyed at the payment rail.
+func (s *BookingService) ResolveDispute(ctx context.Context, bookingID uuid.UUID, resolution DisputeResolution, note string) (*models.Booking, error) {
+	b, err := s.load(ctx, bookingID)
+	if err != nil {
+		return nil, err
+	}
+	switch resolution {
+	case DisputeResolutionRefundClient:
+		if b.Status == models.BookingStatusRefunded {
+			return b, nil
+		}
+		if _, rErr := s.escrow.RefundPayment(ctx, client.RefundPaymentRequest{
+			IdempotencyKey: "booking:" + b.ID.String() + ":dispute_refund",
+			BookingID:      b.ID.String(),
+			Reason:         disputeReason("refund_client", note),
+		}); rErr != nil {
+			return nil, fmt.Errorf("refund escrow: %w", rErr)
+		}
+		b.Status = models.BookingStatusRefunded
+		b.PaymentState = models.BookingPaymentStateRefunded
+		b.EscrowStatus = "refunded"
+	case DisputeResolutionReleasePro:
+		if b.Status == models.BookingStatusReleased {
+			return b, nil
+		}
+		res, rErr := s.escrow.ReleaseEscrow(ctx, client.ReleaseEscrowRequest{
+			IdempotencyKey:   "booking:" + b.ID.String() + ":dispute_release",
+			BookingID:        b.ID.String(),
+			PlatformFeeMinor: s.platformFee(b.TotalMinor),
+		})
+		if rErr != nil {
+			return nil, fmt.Errorf("release escrow: %w", rErr)
+		}
+		b.Status = models.BookingStatusReleased
+		b.PaymentState = models.BookingPaymentStateReleased
+		b.EscrowStatus = "released"
+		b.PayoutID = res.PayoutID
+	default:
+		return nil, ErrBookingInvalidState
+	}
+	if err := s.store.Update(ctx, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// CancelInFlightForStaff bulk-cancels every non-terminal booking (optionally
+// filtered to a provider and/or client), refunding held escrow on each, and
+// returns the count cancelled. Each booking is cancelled under the same
+// status-then-money discipline as the client/pro Cancel path; a booking that
+// fails to settle aborts the batch so the failure is visible (the already-flipped
+// rows stay cancelled-with-held and are recoverable by re-running the cancel).
+func (s *BookingService) CancelInFlightForStaff(ctx context.Context, reason string, providerID, clientID uuid.NullUUID) (int, error) {
+	inFlight, err := s.store.ListInFlight(ctx, providerID, clientID)
+	if err != nil {
+		return 0, err
+	}
+	cancelled := 0
+	for _, b := range inFlight {
+		b.Status = models.BookingStatusCancelledByPro
+		if err := s.store.Update(ctx, b); err != nil {
+			// Lost the CAS to a concurrent transition; skip — it is no longer in-flight.
+			continue
+		}
+		if b.PaymentState == models.BookingPaymentStateHeld {
+			if _, rErr := s.refundCancelled(ctx, b, reason); rErr != nil {
+				return cancelled, rErr
+			}
+		}
+		cancelled++
+	}
+	return cancelled, nil
+}
+
+func disputeReason(action, note string) string {
+	if note == "" {
+		return "dispute:" + action
+	}
+	return "dispute:" + action + ":" + note
 }
 
 func (s *BookingService) load(ctx context.Context, id uuid.UUID) (*models.Booking, error) {

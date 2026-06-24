@@ -7,11 +7,10 @@ import (
 	"github.com/google/uuid"
 )
 
-// Rating represents a post-gig rating (client ↔ pro)
+// Rating represents a post-booking rating (client ↔ pro)
 type Rating struct {
 	ID               uuid.UUID      `db:"id"`
-	GigID            uuid.NullUUID  `db:"gig_id"`     // null for booking ratings
-	BookingID        uuid.NullUUID  `db:"booking_id"` // null for legacy gig ratings
+	BookingID        uuid.NullUUID  `db:"booking_id"`
 	RaterID          uuid.UUID      `db:"rater_id"`
 	RatedUserID      uuid.UUID      `db:"rated_user_id"`
 	RaterRole        string         `db:"rater_role"` // "client" or "pro"

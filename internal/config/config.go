@@ -92,7 +92,6 @@ type NATSConfig struct {
 
 // NATSSubjects defines the NATS subjects to produce to
 type NATSSubjects struct {
-	GigEvents          string
 	LocalizationUpsert string
 	LocalizationDelete string
 	UserEvents         string
@@ -186,22 +185,9 @@ func Load() (*Config, error) {
 				"/booking.v1.BookingService/GetProAvailability":     true,
 			},
 			InternalEndpoints: map[string]bool{
-				"/gig.v1.InternalGigService/GetGigByContentId":           true,
-				"/gig.v1.InternalGigService/BatchGetGigsByContentIds":    true,
-				"/gig.v1.InternalGigService/BatchGetQuoteStatesByQuoter": true,
-				"/gig.v1.InternalGigService/ValidateGigPostReservation":  true,
-				"/gig.v1.InternalGigService/ListMyPostedGigs":            true, // feed-service GetGigPostedFeed
-				"/gig.v1.InternalGigService/ListCompletedGigsAsPro":      true, // feed-service GetGigDoneFeed
-				"/gig.v1.InternalGigService/ListMyOrders":                true,
-				"/gig.v1.InternalGigService/BatchGetGigsByGigIds":        true,
-				"/gig.v1.InternalGigService/CanArchiveContent":           true,
-				"/gig.v1.InternalGigService/CanBlockUsers":               true,
-				"/gig.v1.InternalGigService/ListGigsForReview":           true,
-				"/gig.v1.InternalGigService/GetGigForReview":             true,
-				"/gig.v1.InternalGigService/CancelGigForStaff":           true,
-				"/gig.v1.InternalGigService/GetGigStatsForStaff":         true,
-				"/gig.v1.InternalGigService/CancelInFlightGigsForStaff":  true,
-				"/gig.v1.InternalGigService/ResolveDisputeForStaff":      true,
+				// booking.v1.InternalBookingService — staff/admin escrow settlement.
+				"/booking.v1.InternalBookingService/ResolveBookingDispute":          true,
+				"/booking.v1.InternalBookingService/CancelInFlightBookingsForStaff": true,
 			},
 			EnableReflection: getEnvAsBoolOrDefault("SERVICE_ENABLE_REFLECTION", true),
 			MediaAuthSecret:  getEnvOrDefault("MEDIA_CDN_AUTH_SECRET", ""),
@@ -234,7 +220,6 @@ func Load() (*Config, error) {
 			AuthToken: getEnvOrDefault("NATS_AUTH_TOKEN", ""),
 			Durable:   getEnvOrDefault("NATS_DURABLE", "vihi-gig-service"),
 			Subjects: NATSSubjects{
-				GigEvents:          getEnvOrDefault("NATS_SUBJECT_GIG_EVENTS", "vihi.gig.events.v1"),
 				LocalizationUpsert: getEnvOrDefault("NATS_SUBJECT_LOCALIZATION_TEXT_UPSERT", "vihi.localization.text.upserted.v1"),
 				LocalizationDelete: getEnvOrDefault("NATS_SUBJECT_LOCALIZATION_TEXT_DELETE", "vihi.localization.text.deleted.v1"),
 				UserEvents:         getEnvOrDefault("NATS_SUBJECT_USER_EVENTS", "vihi.user.events.v1"),

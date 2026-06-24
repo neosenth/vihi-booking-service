@@ -14,7 +14,6 @@ import (
 
 const ratingSelectColumns = `
 	id,
-	gig_id,
 	booking_id,
 	rater_id,
 	rated_user_id,
@@ -70,7 +69,6 @@ func (r *RatingRepository) CreateTx(ctx context.Context, tx *sqlx.Tx, rating *mo
 func (r *RatingRepository) create(ctx context.Context, exec dbExecutor, rating *models.Rating) (*models.Rating, error) {
 	query := `
 		INSERT INTO ratings (
-			gig_id,
 			booking_id,
 			rater_id,
 			rated_user_id,
@@ -80,14 +78,13 @@ func (r *RatingRepository) create(ctx context.Context, exec dbExecutor, rating *
 			created_at,
 			updated_at
 		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
+		VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
 		RETURNING ` + ratingSelectColumns
 
 	created := &models.Rating{}
 	err := exec.QueryRowxContext(
 		ctx,
 		query,
-		rating.GigID,
 		rating.BookingID,
 		rating.RaterID,
 		rating.RatedUserID,
@@ -165,45 +162,6 @@ func (r *RatingRepository) GetByIDForUpdateTx(ctx context.Context, tx *sqlx.Tx, 
 	return rating, nil
 }
 
-func (r *RatingRepository) GetByGigAndRater(ctx context.Context, gigID, raterID uuid.UUID) (*models.Rating, error) {
-	query := `
-		SELECT ` + ratingSelectColumns + `
-		FROM ratings
-		WHERE gig_id = $1
-		  AND rater_id = $2
-		  AND deleted_at IS NULL`
-
-	rating := &models.Rating{}
-	if err := r.db.GetContext(ctx, rating, query, gigID, raterID); err != nil {
-		if err == sql.ErrNoRows {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("get rating by gig and rater: %w", err)
-	}
-	if err := r.hydrateMedia(ctx, []*models.Rating{rating}); err != nil {
-		return nil, err
-	}
-	return rating, nil
-}
-
-func (r *RatingRepository) ExistsByGigAndRater(ctx context.Context, gigID, raterID uuid.UUID) (bool, error) {
-	var exists bool
-	err := r.db.GetContext(
-		ctx,
-		&exists,
-		`SELECT EXISTS(
-			SELECT 1
-			FROM ratings
-			WHERE gig_id = $1
-			  AND rater_id = $2
-			  AND deleted_at IS NULL
-		)`,
-		gigID,
-		raterID,
-	)
-	return exists, err
-}
-
 // ExistsByBookingAndRater reports whether the rater has already rated the
 // booking (one rating per rater per booking).
 func (r *RatingRepository) ExistsByBookingAndRater(ctx context.Context, bookingID, raterID uuid.UUID) (bool, error) {
@@ -247,50 +205,6 @@ func (r *RatingRepository) SoftDeleteTx(
 		return false, fmt.Errorf("soft delete rating: %w", err)
 	}
 	return rowsAffected(result) > 0, nil
-}
-
-// GetByGigID returns all active ratings for a gig.
-func (r *RatingRepository) GetByGigID(ctx context.Context, gigID uuid.UUID) ([]*models.Rating, error) {
-	ratings, _, err := r.GetByGigIDPaginated(ctx, gigID, 1, 100)
-	return ratings, err
-}
-
-// GetByGigIDPaginated returns active ratings for a gig with paging.
-func (r *RatingRepository) GetByGigIDPaginated(
-	ctx context.Context,
-	gigID uuid.UUID,
-	page int,
-	pageSize int,
-) ([]*models.Rating, int64, error) {
-	page, pageSize = normalizePage(page, pageSize)
-	offset := (page - 1) * pageSize
-
-	var total int64
-	if err := r.db.GetContext(
-		ctx,
-		&total,
-		`SELECT COUNT(*) FROM ratings WHERE gig_id = $1 AND deleted_at IS NULL`,
-		gigID,
-	); err != nil {
-		return nil, 0, fmt.Errorf("count ratings by gig: %w", err)
-	}
-
-	query := `
-		SELECT ` + ratingSelectColumns + `
-		FROM ratings
-		WHERE gig_id = $1
-		  AND deleted_at IS NULL
-		ORDER BY created_at DESC, id DESC
-		LIMIT $2 OFFSET $3`
-
-	var ratings []*models.Rating
-	if err := r.db.SelectContext(ctx, &ratings, query, gigID, pageSize, offset); err != nil {
-		return nil, 0, fmt.Errorf("get ratings by gig: %w", err)
-	}
-	if err := r.hydrateMedia(ctx, ratings); err != nil {
-		return nil, 0, err
-	}
-	return ratings, total, nil
 }
 
 // GetByRatedUserIDPaginated returns active ratings received by a user with paging.
@@ -356,11 +270,11 @@ func (r *RatingRepository) GetByRatedUserIDPaginated(
 // RatingWeight mirrors, in Go, the rater-credibility weight applied by
 // GetUserRatingSummary's SQL:
 //
-//	weight = base + (1-base) * min(1, completedGigs/fullAt)
+//	weight = base + (1-base) * min(1, completedBookings/fullAt)
 //
 // It exists so the curve is unit-testable and documented in one place; the
 // production aggregate computes the same value in SQL for efficiency.
-func RatingWeight(base float64, fullAt, completedGigs int) float64 {
+func RatingWeight(base float64, fullAt, completedBookings int) float64 {
 	if base < 0 {
 		base = 0
 	}
@@ -370,19 +284,23 @@ func RatingWeight(base float64, fullAt, completedGigs int) float64 {
 	if fullAt < 1 {
 		fullAt = 1
 	}
-	if completedGigs < 0 {
-		completedGigs = 0
+	if completedBookings < 0 {
+		completedBookings = 0
 	}
-	ramp := float64(completedGigs) / float64(fullAt)
+	ramp := float64(completedBookings) / float64(fullAt)
 	if ramp > 1 {
 		ramp = 1
 	}
 	return base + (1-base)*ramp
 }
 
+// completedBookingStatuses is the SQL list literal of booking statuses that count
+// as a successfully-served booking for rater-credibility + completed-count math.
+const completedBookingStatuses = `('completed', 'released')`
+
 func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid.UUID) (*models.UserRatingSummary, error) {
 	// Rater-credibility weighting (T9): each rating's weight is
-	//   base + (1 - base) * LEAST(1, rater_completed_gigs / full_at)
+	//   base + (1 - base) * LEAST(1, rater_completed_bookings / full_at)
 	// so throwaway/sockpuppet ratings barely move the average while genuine,
 	// active raters count fully. Distribution and review counts stay raw.
 	query := `
@@ -395,9 +313,9 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 					1.0,
 					(
 						SELECT COUNT(*)
-						FROM gigs g
-						WHERE g.status = 'completed'
-						  AND (g.client_id = ra.rater_id OR g.hired_user_id = ra.rater_id)
+						FROM bookings b
+						WHERE b.status IN ` + completedBookingStatuses + `
+						  AND (b.client_id = ra.rater_id OR b.provider_id = ra.rater_id)
 					)::numeric / $3::numeric
 				) AS weight
 			FROM ratings ra
@@ -423,22 +341,17 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 				COUNT(*) FILTER (WHERE score = 1) AS one_star_count
 			FROM scored
 		),
-		gig_agg AS (
+		booking_agg AS (
 			SELECT
 				COUNT(*) FILTER (
-					WHERE hired_user_id = $1 AND client_id <> $1 AND status = 'completed'
+					WHERE provider_id = $1 AND status IN ` + completedBookingStatuses + `
 				) AS completed_gigs_as_pro,
 				COUNT(*) FILTER (
-					WHERE client_id = $1 AND status = 'completed'
+					WHERE client_id = $1 AND status IN ` + completedBookingStatuses + `
 				) AS completed_gigs_as_client
-			FROM gigs
-			WHERE status = 'completed'
-			  AND (hired_user_id = $1 OR client_id = $1)
-		),
-		cancellation_agg AS (
-			SELECT COUNT(*) AS cancellation_count
-			FROM cancellation_records
-			WHERE user_id = $1
+			FROM bookings
+			WHERE status IN ` + completedBookingStatuses + `
+			  AND (provider_id = $1 OR client_id = $1)
 		)
 		SELECT
 			$1::uuid AS user_id,
@@ -446,7 +359,7 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 			COALESCE(r.total_ratings, 0) AS total_ratings,
 			COALESCE(g.completed_gigs_as_pro, 0) AS completed_gigs_as_pro,
 			COALESCE(g.completed_gigs_as_client, 0) AS completed_gigs_as_client,
-			COALESCE(c.cancellation_count, 0) AS cancellation_count,
+			0 AS cancellation_count,
 			COALESCE(r.total_reviews, 0) AS total_reviews,
 			COALESCE(r.five_star_count, 0) AS five_star_count,
 			COALESCE(r.four_star_count, 0) AS four_star_count,
@@ -454,8 +367,7 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 			COALESCE(r.two_star_count, 0) AS two_star_count,
 			COALESCE(r.one_star_count, 0) AS one_star_count
 		FROM rating_agg r
-		CROSS JOIN gig_agg g
-		CROSS JOIN cancellation_agg c`
+		CROSS JOIN booking_agg g`
 
 	summary := &models.UserRatingSummary{}
 	if err := r.db.GetContext(ctx, summary, query, userID, r.weightBase, r.weightFullAt); err != nil {
@@ -492,9 +404,9 @@ func (r *RatingRepository) GetUserRatingSummaries(ctx context.Context, ids []uui
 					1.0,
 					(
 						SELECT COUNT(*)
-						FROM gigs g
-						WHERE g.status = 'completed'
-						  AND (g.client_id = ra.rater_id OR g.hired_user_id = ra.rater_id)
+						FROM bookings b
+						WHERE b.status IN ` + completedBookingStatuses + `
+						  AND (b.client_id = ra.rater_id OR b.provider_id = ra.rater_id)
 					)::numeric / $3::numeric
 				) AS weight
 			FROM ratings ra

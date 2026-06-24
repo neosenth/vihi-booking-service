@@ -143,3 +143,34 @@ func (r *BookingRepository) ListByClient(ctx context.Context, clientID uuid.UUID
 func (r *BookingRepository) ListByProvider(ctx context.Context, providerID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error) {
 	return r.listBy(ctx, "provider_id", providerID, statuses, limit, offset)
 }
+
+// inFlightBookingStatuses are the non-terminal statuses a staff bulk-cancel
+// targets (mirrors service.isTerminalBookingStatus's complement).
+var inFlightBookingStatuses = []string{
+	models.BookingStatusPendingPayment,
+	models.BookingStatusConfirmed,
+	models.BookingStatusProEnroute,
+	models.BookingStatusInProgress,
+}
+
+// ListInFlight returns every non-terminal booking, optionally filtered by
+// provider and/or client. It backs the staff bulk-cancel path; callers iterate
+// and cancel each under the normal version-CAS discipline.
+func (r *BookingRepository) ListInFlight(ctx context.Context, providerID, clientID uuid.NullUUID) ([]*models.Booking, error) {
+	where := "status = ANY($1)"
+	args := []interface{}{pq.Array(inFlightBookingStatuses)}
+	if providerID.Valid {
+		where += fmt.Sprintf(" AND provider_id = $%d", len(args)+1)
+		args = append(args, providerID.UUID)
+	}
+	if clientID.Valid {
+		where += fmt.Sprintf(" AND client_id = $%d", len(args)+1)
+		args = append(args, clientID.UUID)
+	}
+	q := `SELECT ` + bookingColumns + ` FROM bookings WHERE ` + where + ` ORDER BY created_at ASC`
+	var out []*models.Booking
+	if err := r.db.SelectContext(ctx, &out, q, args...); err != nil {
+		return nil, fmt.Errorf("list in-flight bookings: %w", err)
+	}
+	return out, nil
+}

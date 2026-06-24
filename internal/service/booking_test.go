@@ -76,6 +76,23 @@ func (f *fakeBookingStore) ListByProvider(_ context.Context, providerID uuid.UUI
 	return out, len(out), nil
 }
 
+func (f *fakeBookingStore) ListInFlight(_ context.Context, providerID, clientID uuid.NullUUID) ([]*models.Booking, error) {
+	var out []*models.Booking
+	for _, b := range f.byID {
+		if isTerminalBookingStatus(b.Status) {
+			continue
+		}
+		if providerID.Valid && b.ProviderID != providerID.UUID {
+			continue
+		}
+		if clientID.Valid && b.ClientID != clientID.UUID {
+			continue
+		}
+		out = append(out, cloneBooking(b))
+	}
+	return out, nil
+}
+
 type fakeBookingEscrow struct {
 	createKeys, confirmKeys, releaseKeys, refundKeys []string
 	confirmStatus                                    string

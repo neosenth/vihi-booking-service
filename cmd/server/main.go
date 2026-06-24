@@ -17,13 +17,10 @@ import (
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/accountdeletion"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/config"
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/consumer"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/handler"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-gig-service/internal/service"
-	natspkg "git.xsenth.com/neosenth/vihi-gig-service/pkg/nats"
-	s3storage "git.xsenth.com/neosenth/vihi-gig-service/pkg/s3"
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
 	"github.com/redis/go-redis/v9"
@@ -63,99 +60,29 @@ func main() {
 	log.Println("Connected to Redis")
 
 	// Initialize repositories
-	gigRepo := repository.NewGigRepository(db)
-	orderRepo := repository.NewOrderRepository(db)
-	workflowRepo := repository.NewWorkflowRepository(db)
-	workflowEventRepo := repository.NewWorkflowEventRepository(db)
-	outboxRepo := repository.NewWorkflowOutboxRepository(db)
-	quoteRepo := repository.NewQuoteRepository(db)
-	quotaRepo := repository.NewQuotaRepository(db)
 	ratingRepo := repository.NewRatingRepositoryWithWeighting(db, cfg.Gig.RatingWeightBase, cfg.Gig.RatingWeightFullAt)
-	cancellationRepo := repository.NewCancellationRepository(db)
+	catalogRepo := repository.NewCatalogRepository(db)
+	workingHoursRepo := repository.NewWorkingHoursRepository(db)
+	bookingRepo := repository.NewBookingRepository(db)
 
-	// Initialize user client (for phone lookup in quote quota)
+	// Initialize user client (provider storefront, serviceability, pro listing).
 	userClient := client.NewUserClient(cfg.UserService.BaseURL, 5*time.Second)
 	log.Printf("User service client initialized: %s", cfg.UserService.BaseURL)
 
-	// Initialize chat client (for conversation creation on quote accept)
-	chatClient := client.NewChatClient(cfg.ChatService.BaseURL, 5*time.Second)
-	log.Printf("Chat service client initialized: %s", cfg.ChatService.BaseURL)
-
-	contentClient := client.NewContentClient(cfg.ContentService.BaseURL, 5*time.Second)
-	log.Printf("Content service client initialized: %s", cfg.ContentService.BaseURL)
-
-	var verificationClient *client.VerificationClient
-	if cfg.VerificationService.EnforcementEnabled {
-		verificationClient = client.NewVerificationClient(
-			cfg.VerificationService.BaseURL,
-			cfg.VerificationService.Timeout,
-		)
-		log.Printf("Verification service client initialized: %s", cfg.VerificationService.BaseURL)
-	} else {
-		log.Println("Verification enforcement disabled")
-	}
-
-	localizationClient := client.NewLocalizationClient(cfg.LocalizationService.BaseURL, cfg.LocalizationService.Timeout)
-	log.Printf("Localization service client initialized: %s", cfg.LocalizationService.BaseURL)
-
-	// Initialize S3 client (for direct review-media uploads)
-	s3Client, err := s3storage.NewClient(s3storage.ClientConfig{
-		Endpoint:        cfg.S3.Endpoint,
-		Region:          cfg.S3.Region,
-		AccessKeyID:     cfg.S3.AccessKeyID,
-		SecretAccessKey: cfg.S3.SecretAccessKey,
-		MediaBucket:     cfg.S3.MediaBucket,
-		UsePathStyle:    cfg.S3.UsePathStyle,
-		UseSSL:          cfg.S3.UseSSL,
-		UploadExpiry:    cfg.S3.UploadExpiry,
-	})
-	if err != nil {
-		log.Fatalf("Failed to initialize S3 client: %v", err)
-	}
-
-	// Optional NATS producer for gig events (notifications)
-	var gigProducer *natspkg.Producer
-	if len(cfg.NATS.Servers) > 0 && cfg.NATS.Subjects.GigEvents != "" {
-		var err error
-		gigProducer, err = natspkg.NewProducer(cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.Subjects.GigEvents, cfg.NATS.Subjects.LocalizationUpsert)
-		if err != nil {
-			log.Fatalf("Failed to create gig events NATS producer: %v", err)
-		}
-		defer gigProducer.Close()
-		log.Printf("Gig events NATS producer initialized: subject=%s", cfg.NATS.Subjects.GigEvents)
-	} else {
-		log.Println("NATS not configured; gig event notifications disabled")
-	}
-
-	// Payment-service client (escrow rail; the workflow drives money via the
-	// payment outbox -> this client; events come back via the payment-events consumer).
+	// Payment-service client (escrow rail; bookings drive money directly with
+	// idempotency-key discipline — see internal/service/booking.go).
 	paymentClient := client.NewPaymentClient(cfg.PaymentService.BaseURL, cfg.PaymentService.Timeout)
 	log.Printf("Payment service client initialized: %s", cfg.PaymentService.BaseURL)
 
-	// Initialize service
-	gigService := service.NewGigService(
-		gigRepo,
-		orderRepo,
-		workflowRepo,
-		workflowEventRepo,
-		outboxRepo,
-		quoteRepo,
-		quotaRepo,
-		ratingRepo,
-		cancellationRepo,
-		userClient,
-		chatClient,
-		contentClient,
-		verificationClient,
-		paymentClient,
-		s3Client,
-		redisClient,
-		gigProducer,
-		cfg,
-	)
+	// Booking service (booking.v1).
+	bookingService := service.NewBookingService(bookingRepo, paymentClient, cfg.PaymentService.PlatformFeeBPS, cfg.PaymentService.Currency)
+	bookingService.SetRatingStore(ratingRepo)
+	bookingHandler := handler.NewBookingHandler(catalogRepo, workingHoursRepo, userClient, ratingRepo, bookingService)
+	internalBookingHandler := handler.NewInternalBookingHandler(bookingService)
+
+	// Account-deletion worker (PII purge on user account deletion).
 	deletionWorkerCtx, deletionWorkerCancel := context.WithCancel(context.Background())
 	defer deletionWorkerCancel()
-	gigService.StartWorkflowExpiryLoop(deletionWorkerCtx)
 	deletionWorker := accountdeletion.NewWorker(db, cfg.NATS.Servers, cfg.NATS.AuthToken, cfg.NATS.Subjects.UserEvents, cfg.NATS.Subjects.LocalizationDelete)
 	if err := deletionWorker.Start(deletionWorkerCtx); err != nil {
 		log.Printf("Account deletion worker disabled: %v", err)
@@ -164,64 +91,29 @@ func main() {
 		log.Println("Account deletion worker started")
 	}
 
-	// Payment-events consumer: applies payment-service InternalEvents (EscrowHeld
-	// advances awaiting_advance_payment -> awaiting_pro_start, etc.). Without this
-	// the escrow loop stalls after PAY_ADVANCE. Safe no-op when NATS is unconfigured.
-	paymentEventsConsumer := consumer.NewPaymentEventsConsumer(
-		gigService,
-		cfg.NATS.Servers,
-		cfg.NATS.AuthToken,
-		cfg.PaymentService.EventsSubject,
-		"", // default JetStream stream
-	)
-	if err := paymentEventsConsumer.Start(deletionWorkerCtx); err != nil {
-		log.Printf("Payment events consumer disabled: %v", err)
-	} else {
-		defer paymentEventsConsumer.Stop()
-		log.Println("Payment events consumer started")
-	}
-
-	// Initialize handlers
-	gigHandler := handler.NewGigHandler(gigService, localizationClient)
-	internalHandler := handler.NewInternalGigHandler(gigService)
-
-	// Booking service (booking.v1) — registered alongside gig.v1 during the
-	// incremental gig→booking migration. Increment A: catalog browse + scheduling.
-	catalogRepo := repository.NewCatalogRepository(db)
-	workingHoursRepo := repository.NewWorkingHoursRepository(db)
-	bookingRepo := repository.NewBookingRepository(db)
-	// Bookings reuse the payment client (+ idempotency-key discipline) directly,
-	// not the workflow-coupled transactional outbox; see internal/service/booking.go.
-	bookingService := service.NewBookingService(bookingRepo, paymentClient, cfg.PaymentService.PlatformFeeBPS, cfg.PaymentService.Currency)
-	bookingService.SetRatingStore(ratingRepo)
-	bookingHandler := handler.NewBookingHandler(catalogRepo, workingHoursRepo, userClient, ratingRepo, bookingService)
-
 	// Create interceptors
 	interceptors := connect.WithInterceptors(
 		middleware.NewAuthInterceptor(cfg),
 	)
 
 	// Register Connect-RPC handlers
-	gigPath, gigConnectHandler := handler.NewGigServiceHandler(gigHandler, interceptors)
-	internalPath, internalConnectHandler := handler.NewInternalGigServiceHandler(internalHandler, interceptors)
 	bookingPath, bookingConnectHandler := handler.NewBookingServiceHandler(bookingHandler, interceptors)
+	internalBookingPath, internalBookingConnectHandler := handler.NewInternalBookingServiceHandler(internalBookingHandler, interceptors)
 
 	// Create HTTP mux
 	mux := http.NewServeMux()
-	mux.Handle(gigPath, gigConnectHandler)
-	mux.Handle(internalPath, internalConnectHandler)
 	mux.Handle(bookingPath, bookingConnectHandler)
+	mux.Handle(internalBookingPath, internalBookingConnectHandler)
 
 	// gRPC reflection for gateway discovery
 	if cfg.Service.EnableReflection {
 		reflector := grpcreflect.NewStaticReflector(
-			handler.GigServiceName,
-			handler.InternalGigServiceName,
 			handler.BookingServiceName,
+			handler.InternalBookingServiceName,
 		)
 		mux.Handle(grpcreflect.NewHandlerV1(reflector))
 		mux.Handle(grpcreflect.NewHandlerV1Alpha(reflector))
-		log.Printf("gRPC reflection enabled for %s, %s & %s", handler.GigServiceName, handler.InternalGigServiceName, handler.BookingServiceName)
+		log.Printf("gRPC reflection enabled for %s & %s", handler.BookingServiceName, handler.InternalBookingServiceName)
 	}
 
 	// Health check endpoint
@@ -261,17 +153,12 @@ func main() {
 		}
 	}()
 
-	dispatcherCtx, dispatcherCancel := context.WithCancel(context.Background())
-	defer dispatcherCancel()
-	go gigService.StartWorkflowOutboxDispatcher(dispatcherCtx)
-
 	// Wait for interrupt signal
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
 	log.Println("Shutting down server...")
-	dispatcherCancel()
 
 	// Graceful shutdown with timeout
 	ctx, cancel = context.WithTimeout(context.Background(), 30*time.Second)

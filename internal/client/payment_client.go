@@ -39,8 +39,6 @@ func NewPaymentClient(baseURL string, timeout time.Duration) *PaymentClient {
 type CreateAdvanceIntentRequest struct {
 	IdempotencyKey     string
 	BookingID          string
-	GigID              string
-	WorkflowInstanceID string
 	PayerID            string
 	PayeeID            string
 	ServiceAmountMinor int64
@@ -65,8 +63,6 @@ func (c *PaymentClient) CreateAdvanceIntent(ctx context.Context, req CreateAdvan
 	connectReq := connect.NewRequest(&paymentv1.CreateAdvanceIntentRequest{
 		IdempotencyKey:     req.IdempotencyKey,
 		BookingId:          req.BookingID,
-		GigId:              req.GigID,
-		WorkflowInstanceId: req.WorkflowInstanceID,
 		PayerId:            req.PayerID,
 		PayeeId:            req.PayeeID,
 		ServiceAmountMinor: req.ServiceAmountMinor,

@@ -17,7 +17,6 @@ import (
 const (
 	eventTypePurgeRequested   = "vihi.user.account_deletion.purge_requested"
 	eventTypeCleanupCompleted = "vihi.user.account_deletion.cleanup_completed"
-	eventTypeTextDeleted      = "vihi.localization.text.deleted.v1"
 	serviceName               = "gig"
 	userEventsStream          = "USER_CHAT_EVENTS"
 )
@@ -163,96 +162,54 @@ func (w *Worker) handleMessage(ctx context.Context, js nats.JetStreamContext, ms
 	if err != nil {
 		return fmt.Errorf("parse deletion_job_id: %w", err)
 	}
-	clientGigIDs, err := w.cleanupGigs(ctx, userID)
-	if err != nil {
+	if err := w.cleanupBookings(ctx, userID); err != nil {
 		return err
-	}
-	for _, gigID := range clientGigIDs {
-		if err := publishLocalizationTextDeleted(ctx, js, w.localizationDeleteSubject, "gig", gigID.String(), "title"); err != nil {
-			return err
-		}
-		if err := publishLocalizationTextDeleted(ctx, js, w.localizationDeleteSubject, "gig", gigID.String(), "description"); err != nil {
-			return err
-		}
 	}
 	return publishCleanupCompleted(ctx, js, w.subject, userID, jobID)
 }
 
-func (w *Worker) cleanupGigs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+// cleanupBookings cancels the user's in-flight bookings, scrubs the address PII
+// snapshot from their booking rows, anonymizes their ratings/review media, and
+// removes a deleted provider's service packages. Catalog (service_categories)
+// is a shared, PII-free taxonomy and is left intact.
+func (w *Worker) cleanupBookings(ctx context.Context, userID uuid.UUID) error {
 	tx, err := w.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer tx.Rollback()
 
-	var clientGigIDs []uuid.UUID
-	if err := tx.SelectContext(ctx, &clientGigIDs, `SELECT id FROM gigs WHERE client_id = $1`, userID); err != nil {
-		return nil, err
-	}
-
+	// Cancel any non-terminal bookings the user participates in (money settlement
+	// is driven separately via the InternalBookingService staff path; this purge
+	// only severs PII + moves the row to a terminal state).
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE gig_orders
-		SET status = CASE WHEN client_id = $1 THEN 'cancelled_by_client' ELSE 'cancelled_by_pro' END,
-		    closed_at = COALESCE(closed_at, NOW()),
+		UPDATE bookings
+		SET status = CASE
+		        WHEN client_id = $1 THEN 'cancelled_by_client'
+		        ELSE 'cancelled_by_pro'
+		    END,
+		    version = version + 1,
 		    updated_at = NOW()
-		WHERE (client_id = $1 OR pro_id = $1)
-		  AND status = 'active'
+		WHERE (client_id = $1 OR provider_id = $1)
+		  AND status NOT IN (
+		      'completed', 'released', 'cancelled_by_client', 'cancelled_by_pro',
+		      'no_show', 'disputed', 'refunded'
+		  )
 	`, userID); err != nil {
-		return nil, err
+		return err
 	}
+	// Scrub the address snapshot PII from every booking the user is the client on.
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE gig_workflow_instances
-		SET state = CASE WHEN state IN ('completed', 'cancelled') THEN state ELSE 'cancelled' END,
-		    completion_summary = NULL,
-		    cancellation_requested_by = NULL,
-		    cancellation_reason = CASE WHEN state = 'completed' THEN cancellation_reason ELSE 'account_deleted' END,
-		    cancelled_at = CASE WHEN state = 'completed' THEN cancelled_at ELSE COALESCE(cancelled_at, NOW()) END,
-		    updated_at = NOW()
-		WHERE client_id = $1 OR pro_id = $1 OR cancellation_requested_by = $1
-	`, userID); err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE gigs
-		SET status = CASE WHEN status IN ('completed', 'expired') THEN status ELSE 'cancelled' END,
-		    title = 'Deleted account gig',
-		    description = NULL,
-		    title_locale = '',
-		    description_locale = '',
-		    location = NULL,
-		    location_lat = NULL,
-		    location_lng = NULL,
-		    location_name = NULL,
-		    estimated_duration = NULL,
-		    cancelled_at = CASE WHEN status = 'completed' THEN cancelled_at ELSE COALESCE(cancelled_at, NOW()) END,
+		UPDATE bookings
+		SET address_id = '',
+		    address_label = '',
+		    address_line = '',
+		    address_lat = 0,
+		    address_lng = 0,
 		    updated_at = NOW()
 		WHERE client_id = $1
 	`, userID); err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE gigs
-		SET status = CASE WHEN status IN ('completed', 'expired') THEN status ELSE 'cancelled' END,
-		    hired_quote_id = NULL,
-		    hired_user_id = NULL,
-		    accepted_price = NULL,
-		    cancelled_at = CASE WHEN status = 'completed' THEN cancelled_at ELSE COALESCE(cancelled_at, NOW()) END,
-		    updated_at = NOW()
-		WHERE hired_user_id = $1
-		  AND client_id <> $1
-	`, userID); err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE quotes
-		SET status = CASE WHEN status IN ('pending', 'accepted', 'hired') THEN 'withdrawn' ELSE status END,
-		    pitch = NULL,
-		    start_date = NULL,
-		    completion_date = NULL,
-		    updated_at = NOW()
-		WHERE quoter_id = $1
-	`, userID); err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		DELETE FROM review_media
@@ -260,19 +217,18 @@ func (w *Worker) cleanupGigs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID
 			SELECT id FROM ratings WHERE rater_id = $1 OR rated_user_id = $1 OR deleted_by = $1
 		)
 	`, userID); err != nil {
-		return nil, err
+		return err
 	}
 	statements := []string{
 		`DELETE FROM review_media_uploads WHERE owner_user_id = $1`,
 		`DELETE FROM rating_feedback_votes WHERE voter_id = $1`,
-		`DELETE FROM cancellation_records WHERE user_id = $1`,
 		// Pivot (celebrations): a deleted provider's service packages are
 		// removed; service_categories is a shared catalog (no PII), left intact.
 		`DELETE FROM service_packages WHERE provider_id = $1`,
 	}
 	for _, stmt := range statements {
 		if _, err := tx.ExecContext(ctx, stmt, userID); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -285,55 +241,9 @@ func (w *Worker) cleanupGigs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID
 		    updated_at = NOW()
 		WHERE rater_id = $1 OR rated_user_id = $1 OR deleted_by = $1
 	`, userID); err != nil {
-		return nil, err
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE gig_workflow_events
-		SET payload = '{}'::jsonb
-		WHERE actor_id = $1
-	`, userID); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
-	return clientGigIDs, nil
-}
-
-func publishLocalizationTextDeleted(ctx context.Context, js nats.JetStreamContext, subject, resourceType, resourceID, fieldName string) error {
-	if strings.TrimSpace(subject) == "" {
-		return nil
-	}
-	eventID := uuid.NewString()
-	key := resourceType + ":" + resourceID + ":" + fieldName
-	data, err := json.Marshal(map[string]string{
-		"resource_type": resourceType,
-		"resource_id":   resourceID,
-		"field_name":    fieldName,
-	})
-	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(cloudEvent{
-		SpecVersion: "1.0",
-		Type:        eventTypeTextDeleted,
-		Source:      "/services/gig-service",
-		ID:          eventID,
-		Time:        time.Now().UTC(),
-		Data:        data,
-	})
-	if err != nil {
-		return err
-	}
-	_, err = js.PublishMsg(&nats.Msg{
-		Subject: subject,
-		Data:    body,
-		Header: nats.Header{
-			"X-Message-Key": []string{key},
-			"Nats-Msg-Id":   []string{eventID},
-		},
-	}, nats.Context(ctx))
-	return err
+	return tx.Commit()
 }
 
 func publishCleanupCompleted(ctx context.Context, js nats.JetStreamContext, subject string, userID, jobID uuid.UUID) error {

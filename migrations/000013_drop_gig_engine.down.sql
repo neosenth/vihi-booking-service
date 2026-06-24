@@ -1,0 +1,3 @@
+-- No-op: the gig engine is permanently retired (no back-compat in the Lumé
+-- pivot). The dropped gig/quote/workflow/order tables and ratings.gig_id are not
+-- recreated on rollback; restore from a pre-000013 backup if ever needed.
