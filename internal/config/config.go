@@ -17,7 +17,7 @@ type Config struct {
 	Redis               RedisConfig
 	S3                  S3Config
 	NATS                NATSConfig
-	Gig                 GigConfig
+	Rating              RatingConfig
 	UserService         UserServiceConfig
 	ChatService         ChatServiceConfig
 	ContentService      ContentServiceConfig
@@ -97,30 +97,13 @@ type NATSSubjects struct {
 	UserEvents         string
 }
 
-// GigConfig holds gig-specific settings
-type GigConfig struct {
-	DefaultQuoteQuota      int
-	MaxGigsPerDay          int
-	GigPostReservationTTL  time.Duration
-	ReviewMaxTextLength    int
-	ReviewMaxPhotos        int
-	ReviewMaxVideos        int
-	ReviewRateLimitPerHour int
-	// AwaitingHireTTL expires accepted-but-never-hired quotes (0 disables).
-	AwaitingHireTTL time.Duration
-	// WorkflowExpiryInterval is how often the expiry sweep runs.
-	WorkflowExpiryInterval time.Duration
-	// StartReminderAfter nudges the pro when a hired gig sits without a
-	// start request (0 disables).
-	StartReminderAfter time.Duration
-	// StartCleanCancelGrace is how long after the pro starts the work the
-	// client may still cancel-and-reopen without penalty (one-sided start
-	// safeguard).
-	StartCleanCancelGrace time.Duration
-	// RatingWeightBase is the floor weight every rating gets regardless of the
-	// rater's history (0..1); RatingWeightFullAt is the completed-gig count at
-	// which a rater's rating reaches full weight. Together they down-weight
-	// throwaway/sockpuppet ratings without zeroing new accounts.
+// RatingConfig holds rater-credibility weighting settings.
+//
+// RatingWeightBase is the floor weight every rating gets regardless of the
+// rater's history (0..1); RatingWeightFullAt is the completed-booking count at
+// which a rater's rating reaches full weight. Together they down-weight
+// throwaway/sockpuppet ratings without zeroing new accounts.
+type RatingConfig struct {
 	RatingWeightBase   float64
 	RatingWeightFullAt int
 }
@@ -225,20 +208,9 @@ func Load() (*Config, error) {
 				UserEvents:         getEnvOrDefault("NATS_SUBJECT_USER_EVENTS", "vihi.user.events.v1"),
 			},
 		},
-		Gig: GigConfig{
-			DefaultQuoteQuota:      getEnvAsIntOrDefault("GIG_DEFAULT_QUOTE_QUOTA", 5),
-			MaxGigsPerDay:          getEnvAsIntOrDefault("GIG_MAX_GIGS_PER_DAY", 3),
-			GigPostReservationTTL:  getEnvAsDurationOrDefault("GIG_POST_RESERVATION_TTL", 15*time.Minute),
-			AwaitingHireTTL:        getEnvAsDurationOrDefault("GIG_AWAITING_HIRE_TTL", 7*24*time.Hour),
-			WorkflowExpiryInterval: getEnvAsDurationOrDefault("GIG_WORKFLOW_EXPIRY_INTERVAL", time.Hour),
-			StartReminderAfter:     getEnvAsDurationOrDefault("GIG_START_REMINDER_AFTER", 72*time.Hour),
-			StartCleanCancelGrace:  getEnvAsDurationOrDefault("GIG_START_CLEAN_CANCEL_GRACE", 6*time.Hour),
-			RatingWeightBase:       getEnvAsFloat64OrDefault("GIG_RATING_WEIGHT_BASE", 0.3),
-			RatingWeightFullAt:     getEnvAsIntOrDefault("GIG_RATING_WEIGHT_FULL_AT", 5),
-			ReviewMaxTextLength:    getEnvAsIntOrDefault("GIG_REVIEW_MAX_TEXT_LENGTH", 2000),
-			ReviewMaxPhotos:        getEnvAsIntOrDefault("GIG_REVIEW_MAX_PHOTOS", 6),
-			ReviewMaxVideos:        getEnvAsIntOrDefault("GIG_REVIEW_MAX_VIDEOS", 2),
-			ReviewRateLimitPerHour: getEnvAsIntOrDefault("GIG_REVIEW_RATE_LIMIT_PER_HOUR", 20),
+		Rating: RatingConfig{
+			RatingWeightBase:   getEnvAsFloat64OrDefault("RATING_WEIGHT_BASE", 0.3),
+			RatingWeightFullAt: getEnvAsIntOrDefault("RATING_WEIGHT_FULL_AT", 5),
 		},
 		UserService: UserServiceConfig{
 			BaseURL: getEnvOrDefault("USER_SERVICE_BASE_URL", "http://localhost:8001"),
@@ -296,27 +268,6 @@ func (c *Config) Validate() error {
 		if strings.TrimSpace(c.NATS.AuthToken) == "" {
 			return fmt.Errorf("NATS_AUTH_TOKEN is required when NATS_SERVERS is configured")
 		}
-	}
-	if c.Gig.DefaultQuoteQuota < 1 {
-		return fmt.Errorf("GIG_DEFAULT_QUOTE_QUOTA must be at least 1")
-	}
-	if c.Gig.MaxGigsPerDay < 1 {
-		return fmt.Errorf("GIG_MAX_GIGS_PER_DAY must be at least 1")
-	}
-	if c.Gig.GigPostReservationTTL < time.Minute {
-		return fmt.Errorf("GIG_POST_RESERVATION_TTL must be at least 1m")
-	}
-	if c.Gig.ReviewMaxTextLength < 1 {
-		return fmt.Errorf("GIG_REVIEW_MAX_TEXT_LENGTH must be at least 1")
-	}
-	if c.Gig.ReviewMaxPhotos < 0 {
-		return fmt.Errorf("GIG_REVIEW_MAX_PHOTOS cannot be negative")
-	}
-	if c.Gig.ReviewMaxVideos < 0 {
-		return fmt.Errorf("GIG_REVIEW_MAX_VIDEOS cannot be negative")
-	}
-	if c.Gig.ReviewRateLimitPerHour < 1 {
-		return fmt.Errorf("GIG_REVIEW_RATE_LIMIT_PER_HOUR must be at least 1")
 	}
 	if err := validateUpstreamBaseURL("USER_SERVICE_BASE_URL", c.UserService.BaseURL, c.Service.Environment); err != nil {
 		return err

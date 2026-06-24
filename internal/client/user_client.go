@@ -16,7 +16,7 @@ import (
 )
 
 const serviceNameHeader = "X-Service-Name"
-const serviceName = "gig-service"
+const serviceName = "booking-service"
 
 // UserSummary holds minimal user info resolved from user service.
 type UserSummary struct {

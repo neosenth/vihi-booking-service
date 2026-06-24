@@ -43,9 +43,9 @@ type BookingStore interface {
 }
 
 // BookingEscrow is the payment-saga surface (satisfied by *client.PaymentClient;
-// mocked in tests). Bookings reuse the same payment integration + idempotency-key
-// discipline as the gig flow, but call it directly (not via the workflow-coupled
-// transactional outbox) — see the booking-service notes.
+// mocked in tests). Bookings drive the payment integration with idempotency-key
+// discipline, calling it directly (not via a workflow-coupled transactional
+// outbox) — see the booking-service notes.
 type BookingEscrow interface {
 	CreateAdvanceIntent(ctx context.Context, req client.CreateAdvanceIntentRequest) (*client.CreateAdvanceIntentResult, error)
 	ConfirmEscrow(ctx context.Context, req client.ConfirmEscrowRequest) (*client.ConfirmEscrowResult, error)

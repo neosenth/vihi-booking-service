@@ -22,8 +22,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Service name + handler constructor for booking.v1 (registered alongside
-// gig.v1 during the incremental gig→booking migration).
+// Service name + handler constructor for booking.v1.
 const BookingServiceName = bookingv1connect.BookingServiceName
 
 var NewBookingServiceHandler = bookingv1connect.NewBookingServiceHandler

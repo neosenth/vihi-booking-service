@@ -14,11 +14,11 @@ import (
 
 const (
 	paymentServiceNameHeader = "X-Service-Name"
-	paymentServiceCallerName = "vihi-gig-service"
+	paymentServiceCallerName = "vihi-booking-service"
 )
 
-// PaymentClient wraps the InternalPaymentService for the gig->payment leg of the
-// escrow saga. It mirrors VerificationClient: a thin Connect client over
+// PaymentClient wraps the InternalPaymentService for the booking->payment leg of
+// the escrow saga. It mirrors VerificationClient: a thin Connect client over
 // SERVICE_URL_PAYMENT, tagging requests with X-Service-Name. All amounts are
 // minor units; refs are opaque; every mutating call carries an idempotency key.
 type PaymentClient struct {
@@ -35,7 +35,7 @@ func NewPaymentClient(baseURL string, timeout time.Duration) *PaymentClient {
 	}
 }
 
-// CreateAdvanceIntentRequest is the gig-side input to open an escrow advance.
+// CreateAdvanceIntentRequest is the booking-side input to open an escrow advance.
 type CreateAdvanceIntentRequest struct {
 	IdempotencyKey     string
 	BookingID          string
@@ -195,7 +195,7 @@ func (c *PaymentClient) RefundPayment(ctx context.Context, req RefundPaymentRequ
 }
 
 // internalPaymentStatusToString maps the rail's internal status enum to the
-// compact strings the gig side persists in escrow_status.
+// compact strings the booking side persists in escrow_status.
 func internalPaymentStatusToString(status paymentv1.InternalPaymentStatus) string {
 	switch status {
 	case paymentv1.InternalPaymentStatus_INTERNAL_PAYMENT_STATUS_CREATED,

@@ -17,7 +17,7 @@ import (
 const (
 	eventTypePurgeRequested   = "vihi.user.account_deletion.purge_requested"
 	eventTypeCleanupCompleted = "vihi.user.account_deletion.cleanup_completed"
-	serviceName               = "gig"
+	serviceName               = "booking"
 	userEventsStream          = "USER_CHAT_EVENTS"
 )
 
@@ -39,7 +39,7 @@ func NewWorker(db *sqlx.DB, servers []string, token, subject, localizationDelete
 		token:                     token,
 		subject:                   subject,
 		localizationDeleteSubject: localizationDeleteSubject,
-		durable:                   "vihi-gig-service-account-deletion",
+		durable:                   "vihi-booking-service-account-deletion",
 	}
 }
 
@@ -47,7 +47,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	if w == nil || w.db == nil || len(w.servers) == 0 || strings.TrimSpace(w.token) == "" || strings.TrimSpace(w.subject) == "" {
 		return nil
 	}
-	nc, err := nats.Connect(strings.Join(w.servers, ","), nats.Token(w.token), nats.Name("vihi-gig-service-account-deletion"))
+	nc, err := nats.Connect(strings.Join(w.servers, ","), nats.Token(w.token), nats.Name("vihi-booking-service-account-deletion"))
 	if err != nil {
 		return fmt.Errorf("connect nats: %w", err)
 	}
@@ -104,7 +104,7 @@ func (w *Worker) run(ctx context.Context, js nats.JetStreamContext) {
 			err := w.handleMessage(ctx, js, msg)
 			close(done)
 			if err != nil {
-				log.Printf("account deletion gig cleanup failed: %v", err)
+				log.Printf("account deletion booking cleanup failed: %v", err)
 				_ = msg.Nak()
 				continue
 			}
@@ -263,7 +263,7 @@ func publishCleanupCompleted(ctx context.Context, js nats.JetStreamContext, subj
 	body, err := json.Marshal(cloudEvent{
 		SpecVersion: "1.0",
 		Type:        eventTypeCleanupCompleted,
-		Source:      "/services/gig-service",
+		Source:      "/services/booking-service",
 		ID:          eventID,
 		Time:        time.Now().UTC(),
 		Data:        data,

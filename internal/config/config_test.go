@@ -2,7 +2,6 @@ package config
 
 import (
 	"testing"
-	"time"
 )
 
 func TestValidateRejectsLoopbackUpstreamInProduction(t *testing.T) {
@@ -14,20 +13,15 @@ func TestValidateRejectsLoopbackUpstreamInProduction(t *testing.T) {
 		},
 		Database: DatabaseConfig{
 			Host:     "db",
-			Database: "vihi_gig_db",
+			Database: "vihi_booking_db",
 		},
 		S3: S3Config{
 			AccessKeyID:     "key",
 			SecretAccessKey: "secret",
 		},
-		Gig: GigConfig{
-			DefaultQuoteQuota:      1,
-			MaxGigsPerDay:          1,
-			GigPostReservationTTL:  15 * time.Minute,
-			ReviewMaxTextLength:    1,
-			ReviewMaxPhotos:        0,
-			ReviewMaxVideos:        0,
-			ReviewRateLimitPerHour: 1,
+		Rating: RatingConfig{
+			RatingWeightBase:   0.3,
+			RatingWeightFullAt: 5,
 		},
 		UserService: UserServiceConfig{
 			BaseURL: "http://localhost:8001",
@@ -54,20 +48,15 @@ func TestValidateAllowsClusterUpstreamsInProduction(t *testing.T) {
 		},
 		Database: DatabaseConfig{
 			Host:     "db",
-			Database: "vihi_gig_db",
+			Database: "vihi_booking_db",
 		},
 		S3: S3Config{
 			AccessKeyID:     "key",
 			SecretAccessKey: "secret",
 		},
-		Gig: GigConfig{
-			DefaultQuoteQuota:      1,
-			MaxGigsPerDay:          1,
-			GigPostReservationTTL:  15 * time.Minute,
-			ReviewMaxTextLength:    1,
-			ReviewMaxPhotos:        0,
-			ReviewMaxVideos:        0,
-			ReviewRateLimitPerHour: 1,
+		Rating: RatingConfig{
+			RatingWeightBase:   0.3,
+			RatingWeightFullAt: 5,
 		},
 		UserService: UserServiceConfig{
 			BaseURL: "http://user-service:8001",

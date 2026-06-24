@@ -29,7 +29,7 @@ import (
 )
 
 func main() {
-	log.Println("Starting vihi-gig-service...")
+	log.Println("Starting vihi-booking-service...")
 
 	// Load configuration
 	cfg, err := config.Load()
@@ -60,7 +60,7 @@ func main() {
 	log.Println("Connected to Redis")
 
 	// Initialize repositories
-	ratingRepo := repository.NewRatingRepositoryWithWeighting(db, cfg.Gig.RatingWeightBase, cfg.Gig.RatingWeightFullAt)
+	ratingRepo := repository.NewRatingRepositoryWithWeighting(db, cfg.Rating.RatingWeightBase, cfg.Rating.RatingWeightFullAt)
 	catalogRepo := repository.NewCatalogRepository(db)
 	workingHoursRepo := repository.NewWorkingHoursRepository(db)
 	bookingRepo := repository.NewBookingRepository(db)

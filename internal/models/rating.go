@@ -108,18 +108,16 @@ type RatingDistribution struct {
 
 // UserRatingSummary holds aggregated rating data for a user
 type UserRatingSummary struct {
-	UserID                uuid.UUID `db:"user_id"`
-	AvgRating             float64   `db:"avg_rating"`
-	TotalRatings          int       `db:"total_ratings"`
-	CompletedGigsAsPro    int       `db:"completed_gigs_as_pro"`
-	CompletedGigsAsClient int       `db:"completed_gigs_as_client"`
-	CancellationCount     int       `db:"cancellation_count"`
-	TotalReviews          int       `db:"total_reviews"`
-	FiveStarCount         int       `db:"five_star_count"`
-	FourStarCount         int       `db:"four_star_count"`
-	ThreeStarCount        int       `db:"three_star_count"`
-	TwoStarCount          int       `db:"two_star_count"`
-	OneStarCount          int       `db:"one_star_count"`
+	UserID            uuid.UUID `db:"user_id"`
+	AvgRating         float64   `db:"avg_rating"`
+	TotalRatings      int       `db:"total_ratings"`
+	CancellationCount int       `db:"cancellation_count"`
+	TotalReviews      int       `db:"total_reviews"`
+	FiveStarCount     int       `db:"five_star_count"`
+	FourStarCount     int       `db:"four_star_count"`
+	ThreeStarCount    int       `db:"three_star_count"`
+	TwoStarCount      int       `db:"two_star_count"`
+	OneStarCount      int       `db:"one_star_count"`
 }
 
 func (s *UserRatingSummary) Distribution() *RatingDistribution {

@@ -32,13 +32,13 @@ const ratingSelectColumns = `
 type RatingRepository struct {
 	db *sqlx.DB
 	// weightBase is the floor weight (0..1) applied to every rating; weightFullAt
-	// is the rater completed-gig count at which a rating reaches full weight.
+	// is the rater completed-booking count at which a rating reaches full weight.
 	weightBase   float64
 	weightFullAt int
 }
 
 // NewRatingRepository creates a new rating repository with default rating
-// weighting (floor 0.3, full at 5 completed gigs).
+// weighting (floor 0.3, full at 5 completed bookings).
 func NewRatingRepository(db *sqlx.DB) *RatingRepository {
 	return NewRatingRepositoryWithWeighting(db, 0.3, 5)
 }
@@ -340,25 +340,11 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 				COUNT(*) FILTER (WHERE score = 2) AS two_star_count,
 				COUNT(*) FILTER (WHERE score = 1) AS one_star_count
 			FROM scored
-		),
-		booking_agg AS (
-			SELECT
-				COUNT(*) FILTER (
-					WHERE provider_id = $1 AND status IN ` + completedBookingStatuses + `
-				) AS completed_gigs_as_pro,
-				COUNT(*) FILTER (
-					WHERE client_id = $1 AND status IN ` + completedBookingStatuses + `
-				) AS completed_gigs_as_client
-			FROM bookings
-			WHERE status IN ` + completedBookingStatuses + `
-			  AND (provider_id = $1 OR client_id = $1)
 		)
 		SELECT
 			$1::uuid AS user_id,
 			COALESCE(r.avg_rating, 0) AS avg_rating,
 			COALESCE(r.total_ratings, 0) AS total_ratings,
-			COALESCE(g.completed_gigs_as_pro, 0) AS completed_gigs_as_pro,
-			COALESCE(g.completed_gigs_as_client, 0) AS completed_gigs_as_client,
 			0 AS cancellation_count,
 			COALESCE(r.total_reviews, 0) AS total_reviews,
 			COALESCE(r.five_star_count, 0) AS five_star_count,
@@ -366,8 +352,7 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 			COALESCE(r.three_star_count, 0) AS three_star_count,
 			COALESCE(r.two_star_count, 0) AS two_star_count,
 			COALESCE(r.one_star_count, 0) AS one_star_count
-		FROM rating_agg r
-		CROSS JOIN booking_agg g`
+		FROM rating_agg r`
 
 	summary := &models.UserRatingSummary{}
 	if err := r.db.GetContext(ctx, summary, query, userID, r.weightBase, r.weightFullAt); err != nil {
@@ -382,7 +367,7 @@ func (r *RatingRepository) GetUserRatingSummary(ctx context.Context, userID uuid
 // GetUserRatingSummaries returns the weighted rating aggregates (avg, totals,
 // reviews, distribution) for many rated users in ONE query, keyed by user id.
 // Users with no ratings are absent from the map (callers treat that as empty).
-// It computes only the rating aggregates — not the gig/cancellation counts — as
+// It computes only the rating aggregates — not the booking/cancellation counts — as
 // it backs list views (e.g. ListProsForService) that need avg + review counts.
 func (r *RatingRepository) GetUserRatingSummaries(ctx context.Context, ids []uuid.UUID) (map[string]*models.UserRatingSummary, error) {
 	out := make(map[string]*models.UserRatingSummary, len(ids))
