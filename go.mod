@@ -1,4 +1,4 @@
-module git.xsenth.com/neosenth/vihi-gig-service
+module git.xsenth.com/neosenth/vihi-booking-service
 
 go 1.25.1
 

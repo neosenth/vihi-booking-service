@@ -8,7 +8,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/google/uuid"
 
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/config"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/config"
 )
 
 // Context keys

@@ -14,11 +14,11 @@ import (
 	"git.xsenth.com/neosenth/vihi-gen-go/booking/v1/bookingv1connect"
 	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
 	userv1 "git.xsenth.com/neosenth/vihi-gen-go/user/v1"
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/middleware"
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/repository"
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/service"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/client"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/middleware"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/repository"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/service"
 	"github.com/google/uuid"
 )
 

@@ -169,12 +169,12 @@ type PaymentServiceConfig struct {
 func Load() (*Config, error) {
 	cfg := &Config{
 		Service: ServiceConfig{
-			Name:            getEnvOrDefault("SERVICE_NAME", "vihi-gig-service"),
+			Name:            getEnvOrDefault("SERVICE_NAME", "vihi-booking-service"),
 			Host:            getEnvOrDefault("SERVICE_HOST", "0.0.0.0"),
 			Port:            getEnvAsIntOrDefault("SERVICE_PORT", 8011),
 			Environment:     getEnvOrDefault("ENVIRONMENT", "development"),
 			LogLevel:        getEnvOrDefault("LOG_LEVEL", "info"),
-			ServiceName:     getEnvOrDefault("SERVICE_NAME", "gig-service"),
+			ServiceName:     getEnvOrDefault("SERVICE_NAME", "booking-service"),
 			PublicEndpoints: map[string]bool{
 				// Catalog browse + availability are unauthenticated (browse before login).
 				// Working-hours Get/Set stay protected (provider-only).
@@ -198,7 +198,7 @@ func Load() (*Config, error) {
 			Port:            getEnvAsIntOrDefault("DB_PORT", 5432),
 			User:            getEnvOrDefault("DB_USER", "vihi"),
 			Password:        getEnvOrDefault("DB_PASSWORD", "vihi"),
-			Database:        getEnvOrDefault("DB_NAME", "vihi_gig_db"),
+			Database:        getEnvOrDefault("DB_NAME", "vihi_booking_db"),
 			SSLMode:         getEnvOrDefault("DB_SSLMODE", "disable"),
 			MaxOpenConns:    getEnvAsIntOrDefault("DB_MAX_OPEN_CONNS", 25),
 			MaxIdleConns:    getEnvAsIntOrDefault("DB_MAX_IDLE_CONNS", 5),
@@ -218,7 +218,7 @@ func Load() (*Config, error) {
 		NATS: NATSConfig{
 			Servers:   getEnvAsSlice("NATS_SERVERS", []string{}, ","),
 			AuthToken: getEnvOrDefault("NATS_AUTH_TOKEN", ""),
-			Durable:   getEnvOrDefault("NATS_DURABLE", "vihi-gig-service"),
+			Durable:   getEnvOrDefault("NATS_DURABLE", "vihi-booking-service"),
 			Subjects: NATSSubjects{
 				LocalizationUpsert: getEnvOrDefault("NATS_SUBJECT_LOCALIZATION_TEXT_UPSERT", "vihi.localization.text.upserted.v1"),
 				LocalizationDelete: getEnvOrDefault("NATS_SUBJECT_LOCALIZATION_TEXT_DELETE", "vihi.localization.text.deleted.v1"),
@@ -417,7 +417,7 @@ func loadRedisConfig() RedisConfig {
 		SentinelPassword: getEnvOrDefault("REDIS_SENTINEL_PASSWORD", ""),
 		SentinelAddrs:    sentinelAddrs,
 		MasterName:       getEnvOrDefault("REDIS_MASTER_NAME", "mymaster"),
-		KeyPrefix:        getEnvOrDefault("REDIS_KEY_PREFIX", "gig-service"),
+		KeyPrefix:        getEnvOrDefault("REDIS_KEY_PREFIX", "booking-service"),
 		DB:               getEnvAsIntOrDefault("REDIS_DB", 0),
 		PoolSize:         getEnvAsIntOrDefault("REDIS_POOL_SIZE", 10),
 		MinIdleConns:     getEnvAsIntOrDefault("REDIS_MIN_IDLE_CONNS", 2),

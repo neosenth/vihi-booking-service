@@ -9,8 +9,8 @@ import (
 	"math/big"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/client"
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/client"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
 	"github.com/google/uuid"
 )
 

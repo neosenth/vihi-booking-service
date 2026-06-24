@@ -8,7 +8,7 @@ import (
 	"connectrpc.com/connect"
 	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/booking/v1/bookingv1connect"
-	"git.xsenth.com/neosenth/vihi-gig-service/internal/service"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/service"
 	"github.com/google/uuid"
 )
 
