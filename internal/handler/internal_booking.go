@@ -2,12 +2,15 @@ package handler
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 
 	"connectrpc.com/connect"
 	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
 	"git.xsenth.com/neosenth/vihi-gen-go/booking/v1/bookingv1connect"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/service"
 	"github.com/google/uuid"
 )
@@ -24,10 +27,11 @@ var NewInternalBookingServiceHandler = bookingv1connect.NewInternalBookingServic
 // BookingService (which owns the escrow-settlement + version-CAS discipline).
 type InternalBookingHandler struct {
 	bookings *service.BookingService
+	catalog  *repository.CatalogRepository
 }
 
-func NewInternalBookingHandler(bookings *service.BookingService) *InternalBookingHandler {
-	return &InternalBookingHandler{bookings: bookings}
+func NewInternalBookingHandler(bookings *service.BookingService, catalog *repository.CatalogRepository) *InternalBookingHandler {
+	return &InternalBookingHandler{bookings: bookings, catalog: catalog}
 }
 
 var _ bookingv1connect.InternalBookingServiceHandler = (*InternalBookingHandler)(nil)
@@ -81,6 +85,96 @@ func (h *InternalBookingHandler) CancelInFlightBookingsForStaff(ctx context.Cont
 	}
 	return connect.NewResponse(&bookingv1.CancelInFlightBookingsForStaffResponse{
 		CancelledCount: int32(count),
+	}), nil
+}
+
+// ---- Staff catalog writes (service_categories) ----------------------------
+
+// bookingStyleToDB maps the proto BookingStyle enum to its DB string value.
+// Unspecified stores an empty string (treated as the default style on read).
+func bookingStyleToDB(s bookingv1.BookingStyle) string {
+	switch s {
+	case bookingv1.BookingStyle_BOOKING_STYLE_INSTANT_SLOT:
+		return "INSTANT_SLOT"
+	default:
+		return ""
+	}
+}
+
+// categoryFromProto maps an inbound proto ServiceCategory to the repo model.
+func categoryFromProto(c *bookingv1.ServiceCategory) models.ServiceCategory {
+	out := models.ServiceCategory{
+		ID:           strings.TrimSpace(c.GetId()),
+		Name:         c.GetName(),
+		Slug:         c.GetSlug(),
+		Icon:         c.GetIcon(),
+		ImageURL:     c.GetImageUrl(),
+		Tagline:      c.GetTagline(),
+		SortOrder:    c.GetSortOrder(),
+		BookingStyle: bookingStyleToDB(c.GetBookingStyle()),
+		Active:       c.GetActive(),
+	}
+	if parent := strings.TrimSpace(c.GetParentId()); parent != "" {
+		out.ParentID = sql.NullString{String: parent, Valid: true}
+	}
+	return out
+}
+
+// StaffListServiceCategories returns the full taxonomy (active + inactive) for
+// staff catalog management.
+func (h *InternalBookingHandler) StaffListServiceCategories(ctx context.Context, _ *connect.Request[bookingv1.StaffListServiceCategoriesRequest]) (*connect.Response[bookingv1.StaffListServiceCategoriesResponse], error) {
+	cats, err := h.catalog.ListAll(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*bookingv1.ServiceCategory, 0, len(cats))
+	for _, c := range cats {
+		out = append(out, toProtoCategory(c))
+	}
+	return connect.NewResponse(&bookingv1.StaffListServiceCategoriesResponse{Categories: out}), nil
+}
+
+// StaffUpsertServiceCategory creates (empty id) or updates (set id) a service
+// category and returns the persisted row.
+func (h *InternalBookingHandler) StaffUpsertServiceCategory(ctx context.Context, req *connect.Request[bookingv1.StaffUpsertServiceCategoryRequest]) (*connect.Response[bookingv1.StaffUpsertServiceCategoryResponse], error) {
+	cat := req.Msg.GetCategory()
+	if cat == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("category is required"))
+	}
+	if strings.TrimSpace(cat.GetName()) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("category name is required"))
+	}
+	if strings.TrimSpace(cat.GetSlug()) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("category slug is required"))
+	}
+	saved, err := h.catalog.Upsert(ctx, categoryFromProto(cat))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("category not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&bookingv1.StaffUpsertServiceCategoryResponse{
+		Category: toProtoCategory(*saved),
+	}), nil
+}
+
+// StaffDeactivateServiceCategory soft-deletes a category (active=false) and
+// returns the updated row.
+func (h *InternalBookingHandler) StaffDeactivateServiceCategory(ctx context.Context, req *connect.Request[bookingv1.StaffDeactivateServiceCategoryRequest]) (*connect.Response[bookingv1.StaffDeactivateServiceCategoryResponse], error) {
+	id := strings.TrimSpace(req.Msg.GetCategoryId())
+	if id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("category_id is required"))
+	}
+	cat, err := h.catalog.Deactivate(ctx, id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("category not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&bookingv1.StaffDeactivateServiceCategoryResponse{
+		Category: toProtoCategory(*cat),
 	}), nil
 }
 

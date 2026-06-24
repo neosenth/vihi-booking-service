@@ -78,7 +78,7 @@ func main() {
 	bookingService := service.NewBookingService(bookingRepo, paymentClient, cfg.PaymentService.PlatformFeeBPS, cfg.PaymentService.Currency)
 	bookingService.SetRatingStore(ratingRepo)
 	bookingHandler := handler.NewBookingHandler(catalogRepo, workingHoursRepo, userClient, ratingRepo, bookingService)
-	internalBookingHandler := handler.NewInternalBookingHandler(bookingService)
+	internalBookingHandler := handler.NewInternalBookingHandler(bookingService, catalogRepo)
 
 	// Account-deletion worker (PII purge on user account deletion).
 	deletionWorkerCtx, deletionWorkerCancel := context.WithCancel(context.Background())

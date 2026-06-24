@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
+	"github.com/google/uuid"
 	"github.com/jmoiron/sqlx"
 )
 
@@ -56,6 +57,60 @@ func (r *CatalogRepository) ListByParent(ctx context.Context, parentID string) (
 		return nil, fmt.Errorf("list subcategories: %w", err)
 	}
 	return cats, nil
+}
+
+// catalogReturning mirrors catalogColumns but for RETURNING clauses (no AS on
+// the bare columns; UUID columns still cast to text so they scan into strings).
+const catalogReturning = `id::text AS id, parent_id::text AS parent_id, name, slug, icon, image_url, tagline, sort_order, booking_style, active`
+
+// Upsert creates (empty id) or updates (set id) a service category and returns
+// the persisted row. An empty ParentID is stored as NULL (top-level category).
+func (r *CatalogRepository) Upsert(ctx context.Context, c models.ServiceCategory) (*models.ServiceCategory, error) {
+	var parent interface{}
+	if c.ParentID.Valid && c.ParentID.String != "" {
+		parent = c.ParentID.String
+	}
+
+	var out models.ServiceCategory
+	if c.ID == "" {
+		id := uuid.NewString()
+		q := `INSERT INTO service_categories
+		      (id, parent_id, name, slug, icon, image_url, tagline, sort_order, booking_style, active)
+		      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		      RETURNING ` + catalogReturning
+		if err := r.db.GetContext(ctx, &out, q,
+			id, parent, c.Name, c.Slug, c.Icon, c.ImageURL, c.Tagline, c.SortOrder, c.BookingStyle, c.Active); err != nil {
+			return nil, fmt.Errorf("insert category: %w", err)
+		}
+		return &out, nil
+	}
+
+	q := `UPDATE service_categories SET
+	          parent_id = $2, name = $3, slug = $4, icon = $5, image_url = $6,
+	          tagline = $7, sort_order = $8, booking_style = $9, active = $10
+	      WHERE id = $1
+	      RETURNING ` + catalogReturning
+	if err := r.db.GetContext(ctx, &out, q,
+		c.ID, parent, c.Name, c.Slug, c.Icon, c.ImageURL, c.Tagline, c.SortOrder, c.BookingStyle, c.Active); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("update category %s: %w", c.ID, sql.ErrNoRows)
+		}
+		return nil, fmt.Errorf("update category %s: %w", c.ID, err)
+	}
+	return &out, nil
+}
+
+// Deactivate sets active=false on a category and returns the updated row.
+func (r *CatalogRepository) Deactivate(ctx context.Context, id string) (*models.ServiceCategory, error) {
+	var out models.ServiceCategory
+	q := `UPDATE service_categories SET active = false WHERE id = $1 RETURNING ` + catalogReturning
+	if err := r.db.GetContext(ctx, &out, q, id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("deactivate category %s: %w", id, sql.ErrNoRows)
+		}
+		return nil, fmt.Errorf("deactivate category %s: %w", id, err)
+	}
+	return &out, nil
 }
 
 // ---- Provider working hours -----------------------------------------------
