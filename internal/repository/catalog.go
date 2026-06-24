@@ -76,7 +76,7 @@ func (r *CatalogRepository) Upsert(ctx context.Context, c models.ServiceCategory
 		id := uuid.NewString()
 		q := `INSERT INTO service_categories
 		      (id, parent_id, name, slug, icon, image_url, tagline, sort_order, booking_style, active)
-		      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE(NULLIF($9, ''), 'INSTANT_SLOT'), $10)
 		      RETURNING ` + catalogReturning
 		if err := r.db.GetContext(ctx, &out, q,
 			id, parent, c.Name, c.Slug, c.Icon, c.ImageURL, c.Tagline, c.SortOrder, c.BookingStyle, c.Active); err != nil {
@@ -85,9 +85,17 @@ func (r *CatalogRepository) Upsert(ctx context.Context, c models.ServiceCategory
 		return &out, nil
 	}
 
+	// Preserve icon/image_url/tagline/booking_style when the caller sends them
+	// empty (the admin AdminServiceCategory shape doesn't carry them, so an
+	// admin edit must not wipe the curated visuals/booking style).
 	q := `UPDATE service_categories SET
-	          parent_id = $2, name = $3, slug = $4, icon = $5, image_url = $6,
-	          tagline = $7, sort_order = $8, booking_style = $9, active = $10
+	          parent_id = $2, name = $3, slug = $4,
+	          icon = COALESCE(NULLIF($5, ''), icon),
+	          image_url = COALESCE(NULLIF($6, ''), image_url),
+	          tagline = COALESCE(NULLIF($7, ''), tagline),
+	          sort_order = $8,
+	          booking_style = COALESCE(NULLIF($9, ''), booking_style),
+	          active = $10
 	      WHERE id = $1
 	      RETURNING ` + catalogReturning
 	if err := r.db.GetContext(ctx, &out, q,
