@@ -21,6 +21,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/service"
+	"git.xsenth.com/neosenth/vihi-booking-service/pkg/s3"
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
 	"github.com/redis/go-redis/v9"
@@ -64,6 +65,23 @@ func main() {
 	catalogRepo := repository.NewCatalogRepository(db)
 	workingHoursRepo := repository.NewWorkingHoursRepository(db)
 	bookingRepo := repository.NewBookingRepository(db)
+	bannerRepo := repository.NewHomeBannerRepository(db)
+
+	// S3/R2 client for curated catalog + banner image uploads (presigned PUT).
+	s3Client, err := s3.NewClient(s3.ClientConfig{
+		Endpoint:        cfg.S3.Endpoint,
+		Region:          cfg.S3.Region,
+		AccessKeyID:     cfg.S3.AccessKeyID,
+		SecretAccessKey: cfg.S3.SecretAccessKey,
+		MediaBucket:     cfg.S3.MediaBucket,
+		UsePathStyle:    cfg.S3.UsePathStyle,
+		UseSSL:          cfg.S3.UseSSL,
+		UploadExpiry:    cfg.S3.UploadExpiry,
+	})
+	if err != nil {
+		log.Fatalf("Failed to initialize S3 client: %v", err)
+	}
+	log.Printf("S3/R2 client initialized: bucket=%s", cfg.S3.MediaBucket)
 
 	// Initialize user client (provider storefront, serviceability, pro listing).
 	userClient := client.NewUserClient(cfg.UserService.BaseURL, 5*time.Second)
@@ -77,8 +95,8 @@ func main() {
 	// Booking service (booking.v1).
 	bookingService := service.NewBookingService(bookingRepo, paymentClient, cfg.PaymentService.PlatformFeeBPS, cfg.PaymentService.Currency)
 	bookingService.SetRatingStore(ratingRepo)
-	bookingHandler := handler.NewBookingHandler(catalogRepo, workingHoursRepo, userClient, ratingRepo, bookingService)
-	internalBookingHandler := handler.NewInternalBookingHandler(bookingService, catalogRepo)
+	bookingHandler := handler.NewBookingHandler(catalogRepo, workingHoursRepo, userClient, ratingRepo, bookingService, bannerRepo, cfg.Home.SearchHints, cfg.Home.DefaultCity)
+	internalBookingHandler := handler.NewInternalBookingHandler(bookingService, catalogRepo, bannerRepo, s3Client, cfg.Service.MediaCDNDomain)
 
 	// Account-deletion worker (PII purge on user account deletion).
 	deletionWorkerCtx, deletionWorkerCancel := context.WithCancel(context.Background())

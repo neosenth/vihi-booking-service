@@ -10,15 +10,15 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
-	"git.xsenth.com/neosenth/vihi-gen-go/booking/v1/bookingv1connect"
-	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
-	userv1 "git.xsenth.com/neosenth/vihi-gen-go/user/v1"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/service"
+	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
+	"git.xsenth.com/neosenth/vihi-gen-go/booking/v1/bookingv1connect"
+	commonv1 "git.xsenth.com/neosenth/vihi-gen-go/common/v1"
+	userv1 "git.xsenth.com/neosenth/vihi-gen-go/user/v1"
 	"github.com/google/uuid"
 )
 
@@ -46,11 +46,14 @@ var providerLocation = func() *time.Location {
 // BookingHandler implements booking.v1.BookingService. Increment A: catalog
 // browse + scheduling are live; lifecycle/pros/ratings are stubbed.
 type BookingHandler struct {
-	catalog  *repository.CatalogRepository
-	hours    *repository.WorkingHoursRepository
-	users    *client.UserClient
-	ratings  *repository.RatingRepository
-	bookings *service.BookingService
+	catalog     *repository.CatalogRepository
+	hours       *repository.WorkingHoursRepository
+	users       *client.UserClient
+	ratings     *repository.RatingRepository
+	bookings    *service.BookingService
+	banners     *repository.HomeBannerRepository
+	searchHints []string
+	defaultCity string
 }
 
 func NewBookingHandler(
@@ -59,8 +62,20 @@ func NewBookingHandler(
 	users *client.UserClient,
 	ratings *repository.RatingRepository,
 	bookings *service.BookingService,
+	banners *repository.HomeBannerRepository,
+	searchHints []string,
+	defaultCity string,
 ) *BookingHandler {
-	return &BookingHandler{catalog: catalog, hours: hours, users: users, ratings: ratings, bookings: bookings}
+	return &BookingHandler{
+		catalog:     catalog,
+		hours:       hours,
+		users:       users,
+		ratings:     ratings,
+		bookings:    bookings,
+		banners:     banners,
+		searchHints: searchHints,
+		defaultCity: defaultCity,
+	}
 }
 
 var _ bookingv1connect.BookingServiceHandler = (*BookingHandler)(nil)
@@ -130,6 +145,46 @@ func (h *BookingHandler) ListServicesInCategory(ctx context.Context, req *connec
 	return connect.NewResponse(&bookingv1.ListServicesInCategoryResponse{
 		Category:      toProtoCategory(*cat),
 		Subcategories: out,
+	}), nil
+}
+
+// ---- Home content ---------------------------------------------------------
+
+// toProtoHomeBanner maps a banner row to the public (client-facing) shape. The
+// curation-only fields (active + schedule) are intentionally dropped.
+func toProtoHomeBanner(b models.HomeBanner) *bookingv1.HomeBanner {
+	return &bookingv1.HomeBanner{
+		Id:          b.ID,
+		Placement:   b.Placement,
+		Title:       b.Title,
+		Subtitle:    b.Subtitle,
+		Badge:       b.Badge,
+		ImageUrl:    b.ImageURL,
+		CtaLabel:    b.CTALabel,
+		CtaDeeplink: b.CTADeeplink,
+		PriceHint:   b.PriceHint,
+		SortOrder:   b.SortOrder,
+	}
+}
+
+// ListHomeBanners returns the active, in-window home banners plus the dynamic
+// home config (search hints + fallback city) so the app hydrates the whole
+// dynamic home surface in one round trip. Unauthenticated (browse before login).
+func (h *BookingHandler) ListHomeBanners(ctx context.Context, _ *connect.Request[bookingv1.ListHomeBannersRequest]) (*connect.Response[bookingv1.ListHomeBannersResponse], error) {
+	rows, err := h.banners.ListActive(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*bookingv1.HomeBanner, 0, len(rows))
+	for _, b := range rows {
+		out = append(out, toProtoHomeBanner(b))
+	}
+	return connect.NewResponse(&bookingv1.ListHomeBannersResponse{
+		Banners: out,
+		Config: &bookingv1.HomeConfig{
+			SearchHints: h.searchHints,
+			DefaultCity: h.defaultCity,
+		},
 	}), nil
 }
 

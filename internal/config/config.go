@@ -24,6 +24,14 @@ type Config struct {
 	VerificationService VerificationServiceConfig
 	LocalizationService LocalizationServiceConfig
 	PaymentService      PaymentServiceConfig
+	Home                HomeConfig
+}
+
+// HomeConfig holds the dynamic, non-banner home-screen content served alongside
+// the banners (so the whole dynamic home surface hydrates in one round trip).
+type HomeConfig struct {
+	SearchHints []string // rotating example queries for the search field
+	DefaultCity string   // header fallback when no device/serviceable city
 }
 
 // ServiceConfig holds server settings
@@ -152,12 +160,12 @@ type PaymentServiceConfig struct {
 func Load() (*Config, error) {
 	cfg := &Config{
 		Service: ServiceConfig{
-			Name:            getEnvOrDefault("SERVICE_NAME", "vihi-booking-service"),
-			Host:            getEnvOrDefault("SERVICE_HOST", "0.0.0.0"),
-			Port:            getEnvAsIntOrDefault("SERVICE_PORT", 8011),
-			Environment:     getEnvOrDefault("ENVIRONMENT", "development"),
-			LogLevel:        getEnvOrDefault("LOG_LEVEL", "info"),
-			ServiceName:     getEnvOrDefault("SERVICE_NAME", "booking-service"),
+			Name:        getEnvOrDefault("SERVICE_NAME", "vihi-booking-service"),
+			Host:        getEnvOrDefault("SERVICE_HOST", "0.0.0.0"),
+			Port:        getEnvAsIntOrDefault("SERVICE_PORT", 8011),
+			Environment: getEnvOrDefault("ENVIRONMENT", "development"),
+			LogLevel:    getEnvOrDefault("LOG_LEVEL", "info"),
+			ServiceName: getEnvOrDefault("SERVICE_NAME", "booking-service"),
 			PublicEndpoints: map[string]bool{
 				// Catalog browse + availability are unauthenticated (browse before login).
 				// Working-hours Get/Set stay protected (provider-only).
@@ -166,11 +174,22 @@ func Load() (*Config, error) {
 				"/booking.v1.BookingService/ListProsForService":     true,
 				"/booking.v1.BookingService/GetProStorefront":       true,
 				"/booking.v1.BookingService/GetProAvailability":     true,
+				"/booking.v1.BookingService/ListHomeBanners":        true,
 			},
 			InternalEndpoints: map[string]bool{
 				// booking.v1.InternalBookingService — staff/admin escrow settlement.
 				"/booking.v1.InternalBookingService/ResolveBookingDispute":          true,
 				"/booking.v1.InternalBookingService/CancelInFlightBookingsForStaff": true,
+				// Staff curated-catalog management (admin-service, X-Service-Name only).
+				"/booking.v1.InternalBookingService/StaffListServiceCategories":     true,
+				"/booking.v1.InternalBookingService/StaffUpsertServiceCategory":     true,
+				"/booking.v1.InternalBookingService/StaffDeactivateServiceCategory": true,
+				// Staff home-banner CMS + curated image upload (admin-service).
+				"/booking.v1.InternalBookingService/StaffListHomeBanners":            true,
+				"/booking.v1.InternalBookingService/StaffUpsertHomeBanner":           true,
+				"/booking.v1.InternalBookingService/StaffDeactivateHomeBanner":       true,
+				"/booking.v1.InternalBookingService/StaffInitiateCatalogMediaUpload": true,
+				"/booking.v1.InternalBookingService/StaffConfirmCatalogMediaUpload":  true,
 			},
 			EnableReflection: getEnvAsBoolOrDefault("SERVICE_ENABLE_REFLECTION", true),
 			MediaAuthSecret:  getEnvOrDefault("MEDIA_CDN_AUTH_SECRET", ""),
@@ -237,6 +256,10 @@ func Load() (*Config, error) {
 			AdvanceBPS:     int64(getEnvAsIntOrDefault("PAYMENT_ADVANCE_BPS", 10000)),
 			Currency:       getEnvOrDefault("PAYMENT_CURRENCY", "INR"),
 			EventsSubject:  getEnvOrDefault("NATS_SUBJECT_PAYMENT_EVENTS", "vihi.payment.events"),
+		},
+		Home: HomeConfig{
+			SearchHints: getEnvAsSlice("HOME_SEARCH_HINTS", []string{"hair botox", "bridal", "facial", "massage"}, ","),
+			DefaultCity: getEnvOrDefault("HOME_DEFAULT_CITY", "Bengaluru"),
 		},
 	}
 

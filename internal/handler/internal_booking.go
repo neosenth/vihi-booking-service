@@ -4,14 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"connectrpc.com/connect"
-	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
-	"git.xsenth.com/neosenth/vihi-gen-go/booking/v1/bookingv1connect"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/service"
+	"git.xsenth.com/neosenth/vihi-booking-service/pkg/s3"
+	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
+	"git.xsenth.com/neosenth/vihi-gen-go/booking/v1/bookingv1connect"
 	"github.com/google/uuid"
 )
 
@@ -26,12 +29,27 @@ var NewInternalBookingServiceHandler = bookingv1connect.NewInternalBookingServic
 // InternalBookingHandler implements booking.v1.InternalBookingService over the
 // BookingService (which owns the escrow-settlement + version-CAS discipline).
 type InternalBookingHandler struct {
-	bookings *service.BookingService
-	catalog  *repository.CatalogRepository
+	bookings       *service.BookingService
+	catalog        *repository.CatalogRepository
+	banners        *repository.HomeBannerRepository
+	s3             *s3.Client
+	mediaCDNDomain string
 }
 
-func NewInternalBookingHandler(bookings *service.BookingService, catalog *repository.CatalogRepository) *InternalBookingHandler {
-	return &InternalBookingHandler{bookings: bookings, catalog: catalog}
+func NewInternalBookingHandler(
+	bookings *service.BookingService,
+	catalog *repository.CatalogRepository,
+	banners *repository.HomeBannerRepository,
+	s3Client *s3.Client,
+	mediaCDNDomain string,
+) *InternalBookingHandler {
+	return &InternalBookingHandler{
+		bookings:       bookings,
+		catalog:        catalog,
+		banners:        banners,
+		s3:             s3Client,
+		mediaCDNDomain: mediaCDNDomain,
+	}
 }
 
 var _ bookingv1connect.InternalBookingServiceHandler = (*InternalBookingHandler)(nil)
@@ -175,6 +193,168 @@ func (h *InternalBookingHandler) StaffDeactivateServiceCategory(ctx context.Cont
 	}
 	return connect.NewResponse(&bookingv1.StaffDeactivateServiceCategoryResponse{
 		Category: toProtoCategory(*cat),
+	}), nil
+}
+
+// ---- Staff home-banner management (home_banners) --------------------------
+
+// toProtoStaffBanner maps a banner row to the staff shape (public banner +
+// curation-only active/schedule fields).
+func toProtoStaffBanner(b models.HomeBanner) *bookingv1.StaffHomeBanner {
+	out := &bookingv1.StaffHomeBanner{
+		Banner: toProtoHomeBanner(b),
+		Active: b.Active,
+	}
+	if b.StartsAt != nil {
+		out.StartsAt = b.StartsAt.Unix()
+	}
+	if b.EndsAt != nil {
+		out.EndsAt = b.EndsAt.Unix()
+	}
+	return out
+}
+
+// staffBannerFromProto maps an inbound staff banner to the repo model. unix=0
+// means "no bound" (NULL).
+func staffBannerFromProto(sb *bookingv1.StaffHomeBanner) models.HomeBanner {
+	b := sb.GetBanner()
+	out := models.HomeBanner{
+		ID:          strings.TrimSpace(b.GetId()),
+		Placement:   strings.ToUpper(strings.TrimSpace(b.GetPlacement())),
+		Title:       b.GetTitle(),
+		Subtitle:    b.GetSubtitle(),
+		Badge:       b.GetBadge(),
+		ImageURL:    b.GetImageUrl(),
+		CTALabel:    b.GetCtaLabel(),
+		CTADeeplink: b.GetCtaDeeplink(),
+		PriceHint:   b.GetPriceHint(),
+		SortOrder:   b.GetSortOrder(),
+		Active:      sb.GetActive(),
+	}
+	if ts := sb.GetStartsAt(); ts > 0 {
+		t := time.Unix(ts, 0).UTC()
+		out.StartsAt = &t
+	}
+	if ts := sb.GetEndsAt(); ts > 0 {
+		t := time.Unix(ts, 0).UTC()
+		out.EndsAt = &t
+	}
+	return out
+}
+
+// StaffListHomeBanners returns every banner (active + inactive) for staff CMS.
+func (h *InternalBookingHandler) StaffListHomeBanners(ctx context.Context, _ *connect.Request[bookingv1.StaffListHomeBannersRequest]) (*connect.Response[bookingv1.StaffListHomeBannersResponse], error) {
+	rows, err := h.banners.ListAll(ctx)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*bookingv1.StaffHomeBanner, 0, len(rows))
+	for _, b := range rows {
+		out = append(out, toProtoStaffBanner(b))
+	}
+	return connect.NewResponse(&bookingv1.StaffListHomeBannersResponse{Banners: out}), nil
+}
+
+// StaffUpsertHomeBanner creates (empty id) or updates (set id) a banner.
+func (h *InternalBookingHandler) StaffUpsertHomeBanner(ctx context.Context, req *connect.Request[bookingv1.StaffUpsertHomeBannerRequest]) (*connect.Response[bookingv1.StaffUpsertHomeBannerResponse], error) {
+	sb := req.Msg.GetBanner()
+	if sb == nil || sb.GetBanner() == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("banner is required"))
+	}
+	if strings.TrimSpace(sb.GetBanner().GetPlacement()) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("placement is required"))
+	}
+	saved, err := h.banners.Upsert(ctx, staffBannerFromProto(sb))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("banner not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&bookingv1.StaffUpsertHomeBannerResponse{
+		Banner: toProtoStaffBanner(*saved),
+	}), nil
+}
+
+// StaffDeactivateHomeBanner soft-deletes a banner (active=false).
+func (h *InternalBookingHandler) StaffDeactivateHomeBanner(ctx context.Context, req *connect.Request[bookingv1.StaffDeactivateHomeBannerRequest]) (*connect.Response[bookingv1.StaffDeactivateHomeBannerResponse], error) {
+	id := strings.TrimSpace(req.Msg.GetBannerId())
+	if id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("banner_id is required"))
+	}
+	b, err := h.banners.Deactivate(ctx, id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("banner not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&bookingv1.StaffDeactivateHomeBannerResponse{
+		Banner: toProtoStaffBanner(*b),
+	}), nil
+}
+
+// ---- Staff catalog/banner image upload (presigned PUT to R2) ---------------
+
+// allowedCatalogImageTypes gates curated image uploads to web-friendly formats.
+var allowedCatalogImageTypes = map[string]bool{
+	"image/jpeg": true,
+	"image/png":  true,
+	"image/webp": true,
+}
+
+const maxCatalogImageBytes = 8 << 20 // 8 MiB
+
+// buildCDNURL turns a stored object key into its public CDN URL (no token; the
+// client appends its own media token / proxies via admin-service /cdn).
+func (h *InternalBookingHandler) buildCDNURL(key string) string {
+	return fmt.Sprintf("https://%s/%s", strings.TrimSuffix(h.mediaCDNDomain, "/"), strings.TrimPrefix(key, "/"))
+}
+
+// StaffInitiateCatalogMediaUpload mints a presigned PUT URL for a curated
+// catalog/banner image.
+func (h *InternalBookingHandler) StaffInitiateCatalogMediaUpload(ctx context.Context, req *connect.Request[bookingv1.StaffInitiateCatalogMediaUploadRequest]) (*connect.Response[bookingv1.StaffInitiateCatalogMediaUploadResponse], error) {
+	if h.s3 == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("media upload not configured"))
+	}
+	ct := strings.ToLower(strings.TrimSpace(req.Msg.GetContentType()))
+	if !allowedCatalogImageTypes[ct] {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("content_type must be image/jpeg, image/png, or image/webp"))
+	}
+	if sz := req.Msg.GetFileSize(); sz > maxCatalogImageBytes {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("file exceeds %d bytes", maxCatalogImageBytes))
+	}
+	purpose := strings.ToLower(strings.TrimSpace(req.Msg.GetPurpose()))
+	res, err := h.s3.GenerateCatalogMediaUploadURL(ctx, purpose, req.Msg.GetFilename(), ct)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	return connect.NewResponse(&bookingv1.StaffInitiateCatalogMediaUploadResponse{
+		UploadUrl: res.UploadURL,
+		Headers:   res.Headers,
+		UploadId:  res.S3Key, // the object key; echoed back to Confirm
+		ExpiresAt: res.ExpiresAt.Unix(),
+	}), nil
+}
+
+// StaffConfirmCatalogMediaUpload verifies the object landed in R2 and returns
+// the CDN URL to persist on the category/banner.
+func (h *InternalBookingHandler) StaffConfirmCatalogMediaUpload(ctx context.Context, req *connect.Request[bookingv1.StaffConfirmCatalogMediaUploadRequest]) (*connect.Response[bookingv1.StaffConfirmCatalogMediaUploadResponse], error) {
+	if h.s3 == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("media upload not configured"))
+	}
+	key := strings.TrimSpace(req.Msg.GetUploadId())
+	if key == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("upload_id is required"))
+	}
+	if !strings.HasPrefix(key, "catalog/categories/") && !strings.HasPrefix(key, "catalog/banners/") {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("upload_id is not a catalog media key"))
+	}
+	if _, err := h.s3.HeadObject(ctx, h.s3.GetMediaBucket(), key); err != nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("uploaded object not found"))
+	}
+	return connect.NewResponse(&bookingv1.StaffConfirmCatalogMediaUploadResponse{
+		ImageUrl: h.buildCDNURL(key),
 	}), nil
 }
 

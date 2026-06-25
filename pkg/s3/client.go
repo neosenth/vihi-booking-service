@@ -137,6 +137,60 @@ func (c *Client) GenerateReviewMediaUploadURL(
 	}, nil
 }
 
+// GenerateCatalogMediaUploadURL mints a presigned PUT URL for a curated catalog
+// or banner image. `purpose` selects the key prefix ("category" | "banner"); the
+// returned UploadID is the object key the caller echoes back to confirm.
+func (c *Client) GenerateCatalogMediaUploadURL(
+	ctx context.Context,
+	purpose string,
+	filename string,
+	contentType string,
+) (*PresignedUploadResult, error) {
+	var prefix string
+	switch strings.ToLower(strings.TrimSpace(purpose)) {
+	case "category":
+		prefix = "catalog/categories"
+	case "banner":
+		prefix = "catalog/banners"
+	default:
+		return nil, fmt.Errorf("invalid purpose %q (want category|banner)", purpose)
+	}
+
+	uploadID := uuid.New().String()
+	ext := deriveExtension(filename, contentType)
+	now := time.Now().UTC()
+	s3Key := fmt.Sprintf("%s/%d_%s%s", prefix, now.Unix(), uploadID, ext)
+
+	presignReq, err := c.presignClient.PresignPutObject(
+		ctx,
+		&awss3.PutObjectInput{
+			Bucket:      aws.String(c.mediaBucket),
+			Key:         aws.String(s3Key),
+			ContentType: aws.String(contentType),
+		},
+		awss3.WithPresignExpires(c.uploadExpiry),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("generate presigned url: %w", err)
+	}
+
+	headers := map[string]string{"Content-Type": contentType}
+	for key, vals := range presignReq.SignedHeader {
+		if len(vals) > 0 {
+			headers[key] = vals[0]
+		}
+	}
+
+	return &PresignedUploadResult{
+		UploadURL: presignReq.URL,
+		Headers:   headers,
+		ExpiresAt: time.Now().Add(c.uploadExpiry),
+		S3Key:     s3Key,
+		S3Bucket:  c.mediaBucket,
+		UploadID:  uploadID,
+	}, nil
+}
+
 func (c *Client) HeadObject(ctx context.Context, bucket, key string) (*awss3.HeadObjectOutput, error) {
 	return c.s3Client.HeadObject(ctx, &awss3.HeadObjectInput{
 		Bucket: aws.String(bucket),
