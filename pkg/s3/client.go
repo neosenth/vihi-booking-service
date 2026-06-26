@@ -152,8 +152,10 @@ func (c *Client) GenerateCatalogMediaUploadURL(
 		prefix = "catalog/categories"
 	case "banner":
 		prefix = "catalog/banners"
+	case "city":
+		prefix = "catalog/cities"
 	default:
-		return nil, fmt.Errorf("invalid purpose %q (want category|banner)", purpose)
+		return nil, fmt.Errorf("invalid purpose %q (want category|banner|city)", purpose)
 	}
 
 	uploadID := uuid.New().String()

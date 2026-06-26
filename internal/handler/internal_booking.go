@@ -474,7 +474,7 @@ func (h *InternalBookingHandler) StaffConfirmCatalogMediaUpload(ctx context.Cont
 	if key == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("upload_id is required"))
 	}
-	if !strings.HasPrefix(key, "catalog/categories/") && !strings.HasPrefix(key, "catalog/banners/") {
+	if !strings.HasPrefix(key, "catalog/categories/") && !strings.HasPrefix(key, "catalog/banners/") && !strings.HasPrefix(key, "catalog/cities/") {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("upload_id is not a catalog media key"))
 	}
 	if _, err := h.s3.HeadObject(ctx, h.s3.GetMediaBucket(), key); err != nil {
