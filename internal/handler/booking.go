@@ -46,18 +46,20 @@ var providerLocation = func() *time.Location {
 // BookingHandler implements booking.v1.BookingService. Increment A: catalog
 // browse + scheduling are live; lifecycle/pros/ratings are stubbed.
 type BookingHandler struct {
-	catalog     *repository.CatalogRepository
-	hours       *repository.WorkingHoursRepository
-	users       *client.UserClient
-	ratings     *repository.RatingRepository
-	bookings    *service.BookingService
-	banners     *repository.HomeBannerRepository
-	searchHints []string
-	defaultCity string
+	catalog      *repository.CatalogRepository
+	catalogItems *repository.CatalogItemRepository
+	hours        *repository.WorkingHoursRepository
+	users        *client.UserClient
+	ratings      *repository.RatingRepository
+	bookings     *service.BookingService
+	banners      *repository.HomeBannerRepository
+	searchHints  []string
+	defaultCity  string
 }
 
 func NewBookingHandler(
 	catalog *repository.CatalogRepository,
+	catalogItems *repository.CatalogItemRepository,
 	hours *repository.WorkingHoursRepository,
 	users *client.UserClient,
 	ratings *repository.RatingRepository,
@@ -67,14 +69,15 @@ func NewBookingHandler(
 	defaultCity string,
 ) *BookingHandler {
 	return &BookingHandler{
-		catalog:     catalog,
-		hours:       hours,
-		users:       users,
-		ratings:     ratings,
-		bookings:    bookings,
-		banners:     banners,
-		searchHints: searchHints,
-		defaultCity: defaultCity,
+		catalog:      catalog,
+		catalogItems: catalogItems,
+		hours:        hours,
+		users:        users,
+		ratings:      ratings,
+		bookings:     bookings,
+		banners:      banners,
+		searchHints:  searchHints,
+		defaultCity:  defaultCity,
 	}
 }
 
@@ -146,6 +149,84 @@ func (h *BookingHandler) ListServicesInCategory(ctx context.Context, req *connec
 		Category:      toProtoCategory(*cat),
 		Subcategories: out,
 	}), nil
+}
+
+func toProtoCatalogItem(it models.CatalogItem) *bookingv1.CatalogItem {
+	members := make([]*bookingv1.CatalogComboMember, 0, len(it.Members))
+	for _, m := range it.Members {
+		members = append(members, &bookingv1.CatalogComboMember{
+			MemberSubcategoryId: m.MemberSubcategoryID,
+			SortOrder:           m.SortOrder,
+		})
+	}
+	return &bookingv1.CatalogItem{
+		Id:                     it.ID,
+		SubcategoryId:          it.SubcategoryID,
+		Kind:                   it.Kind,
+		Name:                   it.Name,
+		Description:            it.Description,
+		DefaultDurationMinutes: it.DefaultDurationMinutes,
+		SuggestedPriceMinor:    it.SuggestedPriceMinor,
+		MinPriceMinor:          it.MinPriceMinor,
+		MaxPriceMinor:          it.MaxPriceMinor,
+		CompareAtMinor:         it.CompareAtMinor,
+		Perks:                  append([]string(nil), it.Perks...),
+		ImageUrl:               it.ImageURL,
+		SortOrder:              it.SortOrder,
+		Active:                 it.Active,
+		Members:                members,
+	}
+}
+
+// catalogItemFromProto maps the wire item to the storage model (combo members
+// included; the repo only persists them for kind="combo").
+func catalogItemFromProto(in *bookingv1.CatalogItem) models.CatalogItem {
+	members := make([]models.CatalogComboMember, 0, len(in.GetMembers()))
+	for _, m := range in.GetMembers() {
+		members = append(members, models.CatalogComboMember{
+			MemberSubcategoryID: strings.TrimSpace(m.GetMemberSubcategoryId()),
+			SortOrder:           m.GetSortOrder(),
+		})
+	}
+	kind := strings.TrimSpace(in.GetKind())
+	if kind == "" {
+		kind = "service"
+	}
+	return models.CatalogItem{
+		ID:                     strings.TrimSpace(in.GetId()),
+		SubcategoryID:          strings.TrimSpace(in.GetSubcategoryId()),
+		Kind:                   kind,
+		Name:                   strings.TrimSpace(in.GetName()),
+		Description:            in.GetDescription(),
+		DefaultDurationMinutes: in.GetDefaultDurationMinutes(),
+		SuggestedPriceMinor:    in.GetSuggestedPriceMinor(),
+		MinPriceMinor:          in.GetMinPriceMinor(),
+		MaxPriceMinor:          in.GetMaxPriceMinor(),
+		CompareAtMinor:         in.GetCompareAtMinor(),
+		Perks:                  in.GetPerks(),
+		ImageURL:               strings.TrimSpace(in.GetImageUrl()),
+		SortOrder:              in.GetSortOrder(),
+		Active:                 in.GetActive(),
+		Members:                members,
+	}
+}
+
+// ListCatalogItems returns the active standardized package-types + combos under a
+// subcategory (public browse + provider attach).
+func (h *BookingHandler) ListCatalogItems(ctx context.Context, req *connect.Request[bookingv1.ListCatalogItemsRequest]) (*connect.Response[bookingv1.ListCatalogItemsResponse], error) {
+	subID := strings.TrimSpace(req.Msg.GetSubcategoryId())
+	if subID == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("subcategory_id is required"))
+	}
+	items, err := h.catalogItems.ListActiveBySubcategory(ctx, subID)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*bookingv1.CatalogItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, toProtoCatalogItem(it))
+	}
+	return connect.NewResponse(&bookingv1.ListCatalogItemsResponse{Items: out}), nil
 }
 
 // ---- Home content ---------------------------------------------------------

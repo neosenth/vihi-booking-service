@@ -31,6 +31,7 @@ var NewInternalBookingServiceHandler = bookingv1connect.NewInternalBookingServic
 type InternalBookingHandler struct {
 	bookings       *service.BookingService
 	catalog        *repository.CatalogRepository
+	catalogItems   *repository.CatalogItemRepository
 	banners        *repository.HomeBannerRepository
 	s3             *s3.Client
 	mediaCDNDomain string
@@ -39,6 +40,7 @@ type InternalBookingHandler struct {
 func NewInternalBookingHandler(
 	bookings *service.BookingService,
 	catalog *repository.CatalogRepository,
+	catalogItems *repository.CatalogItemRepository,
 	banners *repository.HomeBannerRepository,
 	s3Client *s3.Client,
 	mediaCDNDomain string,
@@ -46,6 +48,7 @@ func NewInternalBookingHandler(
 	return &InternalBookingHandler{
 		bookings:       bookings,
 		catalog:        catalog,
+		catalogItems:   catalogItems,
 		banners:        banners,
 		s3:             s3Client,
 		mediaCDNDomain: mediaCDNDomain,
@@ -194,6 +197,84 @@ func (h *InternalBookingHandler) StaffDeactivateServiceCategory(ctx context.Cont
 	return connect.NewResponse(&bookingv1.StaffDeactivateServiceCategoryResponse{
 		Category: toProtoCategory(*cat),
 	}), nil
+}
+
+// ---- Staff catalog-item management (catalog_items + combos) ----------------
+
+// StaffListCatalogItems lists every item (active + inactive), optionally scoped
+// to a subcategory (empty = all).
+func (h *InternalBookingHandler) StaffListCatalogItems(ctx context.Context, req *connect.Request[bookingv1.StaffListCatalogItemsRequest]) (*connect.Response[bookingv1.StaffListCatalogItemsResponse], error) {
+	items, err := h.catalogItems.ListAll(ctx, strings.TrimSpace(req.Msg.GetSubcategoryId()))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*bookingv1.CatalogItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, toProtoCatalogItem(it))
+	}
+	return connect.NewResponse(&bookingv1.StaffListCatalogItemsResponse{Items: out}), nil
+}
+
+// StaffUpsertCatalogItem creates (empty id) or updates (set id) a catalog item.
+func (h *InternalBookingHandler) StaffUpsertCatalogItem(ctx context.Context, req *connect.Request[bookingv1.StaffUpsertCatalogItemRequest]) (*connect.Response[bookingv1.StaffUpsertCatalogItemResponse], error) {
+	in := req.Msg.GetItem()
+	if in == nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("item is required"))
+	}
+	if strings.TrimSpace(in.GetName()) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("item name is required"))
+	}
+	if strings.TrimSpace(in.GetSubcategoryId()) == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("subcategory_id is required"))
+	}
+	kind := strings.TrimSpace(in.GetKind())
+	if kind != "" && kind != "service" && kind != "combo" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New(`kind must be "service" or "combo"`))
+	}
+	if in.GetMinPriceMinor() < 0 || in.GetMaxPriceMinor() < 0 {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("price caps must be non-negative"))
+	}
+	if in.GetMaxPriceMinor() > 0 && in.GetMinPriceMinor() > in.GetMaxPriceMinor() {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("min_price_minor cannot exceed max_price_minor"))
+	}
+	saved, err := h.catalogItems.Upsert(ctx, catalogItemFromProto(in))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("catalog item not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&bookingv1.StaffUpsertCatalogItemResponse{Item: toProtoCatalogItem(*saved)}), nil
+}
+
+// StaffDeactivateCatalogItem soft-deletes an item (active=false).
+func (h *InternalBookingHandler) StaffDeactivateCatalogItem(ctx context.Context, req *connect.Request[bookingv1.StaffDeactivateCatalogItemRequest]) (*connect.Response[bookingv1.StaffDeactivateCatalogItemResponse], error) {
+	id := strings.TrimSpace(req.Msg.GetId())
+	if id == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("id is required"))
+	}
+	item, err := h.catalogItems.Deactivate(ctx, id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, connect.NewError(connect.CodeNotFound, errors.New("catalog item not found"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	return connect.NewResponse(&bookingv1.StaffDeactivateCatalogItemResponse{Item: toProtoCatalogItem(*item)}), nil
+}
+
+// GetCatalogItems resolves items by id (active + inactive) for cross-service
+// price-cap validation (user-service calls this on provider package upsert).
+func (h *InternalBookingHandler) GetCatalogItems(ctx context.Context, req *connect.Request[bookingv1.GetCatalogItemsRequest]) (*connect.Response[bookingv1.GetCatalogItemsResponse], error) {
+	items, err := h.catalogItems.GetByIDs(ctx, req.Msg.GetIds())
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	out := make([]*bookingv1.CatalogItem, 0, len(items))
+	for _, it := range items {
+		out = append(out, toProtoCatalogItem(it))
+	}
+	return connect.NewResponse(&bookingv1.GetCatalogItemsResponse{Items: out}), nil
 }
 
 // ---- Staff home-banner management (home_banners) --------------------------

@@ -63,6 +63,7 @@ func main() {
 	// Initialize repositories
 	ratingRepo := repository.NewRatingRepositoryWithWeighting(db, cfg.Rating.RatingWeightBase, cfg.Rating.RatingWeightFullAt)
 	catalogRepo := repository.NewCatalogRepository(db)
+	catalogItemRepo := repository.NewCatalogItemRepository(db)
 	workingHoursRepo := repository.NewWorkingHoursRepository(db)
 	bookingRepo := repository.NewBookingRepository(db)
 	bannerRepo := repository.NewHomeBannerRepository(db)
@@ -95,8 +96,8 @@ func main() {
 	// Booking service (booking.v1).
 	bookingService := service.NewBookingService(bookingRepo, paymentClient, cfg.PaymentService.PlatformFeeBPS, cfg.PaymentService.Currency)
 	bookingService.SetRatingStore(ratingRepo)
-	bookingHandler := handler.NewBookingHandler(catalogRepo, workingHoursRepo, userClient, ratingRepo, bookingService, bannerRepo, cfg.Home.SearchHints, cfg.Home.DefaultCity)
-	internalBookingHandler := handler.NewInternalBookingHandler(bookingService, catalogRepo, bannerRepo, s3Client, cfg.Service.MediaCDNDomain)
+	bookingHandler := handler.NewBookingHandler(catalogRepo, catalogItemRepo, workingHoursRepo, userClient, ratingRepo, bookingService, bannerRepo, cfg.Home.SearchHints, cfg.Home.DefaultCity)
+	internalBookingHandler := handler.NewInternalBookingHandler(bookingService, catalogRepo, catalogItemRepo, bannerRepo, s3Client, cfg.Service.MediaCDNDomain)
 
 	// Account-deletion worker (PII purge on user account deletion).
 	deletionWorkerCtx, deletionWorkerCancel := context.WithCancel(context.Background())

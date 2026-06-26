@@ -171,6 +171,7 @@ func Load() (*Config, error) {
 				// Working-hours Get/Set stay protected (provider-only).
 				"/booking.v1.BookingService/ListServiceCategories":  true,
 				"/booking.v1.BookingService/ListServicesInCategory": true,
+				"/booking.v1.BookingService/ListCatalogItems":       true,
 				"/booking.v1.BookingService/ListProsForService":     true,
 				"/booking.v1.BookingService/GetProStorefront":       true,
 				"/booking.v1.BookingService/GetProAvailability":     true,
@@ -184,6 +185,11 @@ func Load() (*Config, error) {
 				"/booking.v1.InternalBookingService/StaffListServiceCategories":     true,
 				"/booking.v1.InternalBookingService/StaffUpsertServiceCategory":     true,
 				"/booking.v1.InternalBookingService/StaffDeactivateServiceCategory": true,
+				// Staff standardized-catalog (package-types + combos) + caps lookup.
+				"/booking.v1.InternalBookingService/StaffListCatalogItems":      true,
+				"/booking.v1.InternalBookingService/StaffUpsertCatalogItem":     true,
+				"/booking.v1.InternalBookingService/StaffDeactivateCatalogItem": true,
+				"/booking.v1.InternalBookingService/GetCatalogItems":            true,
 				// Staff home-banner CMS + curated image upload (admin-service).
 				"/booking.v1.InternalBookingService/StaffListHomeBanners":            true,
 				"/booking.v1.InternalBookingService/StaffUpsertHomeBanner":           true,
