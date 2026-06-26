@@ -52,6 +52,7 @@ type BookingHandler struct {
 	users        *client.UserClient
 	ratings      *repository.RatingRepository
 	bookings     *service.BookingService
+	bookingRepo  *repository.BookingRepository
 	banners      *repository.HomeBannerRepository
 	searchHints  []string
 	defaultCity  string
@@ -64,6 +65,7 @@ func NewBookingHandler(
 	users *client.UserClient,
 	ratings *repository.RatingRepository,
 	bookings *service.BookingService,
+	bookingRepo *repository.BookingRepository,
 	banners *repository.HomeBannerRepository,
 	searchHints []string,
 	defaultCity string,
@@ -75,6 +77,7 @@ func NewBookingHandler(
 		users:        users,
 		ratings:      ratings,
 		bookings:     bookings,
+		bookingRepo:  bookingRepo,
 		banners:      banners,
 		searchHints:  searchHints,
 		defaultCity:  defaultCity,
@@ -375,9 +378,32 @@ func (h *BookingHandler) GetProAvailability(ctx context.Context, req *connect.Re
 		byWeekday[d.GetWeekday()] = d
 	}
 
-	// TODO(phase2-C): resolve real ServicePackage.duration_minutes (from
-	// user-service) and subtract already-booked slots once bookings exist.
+	// Resolve the real service duration from the requested package (owned by
+	// user-service); fall back to the default if unknown. TODO(buffer): once a
+	// per-service/provider buffer field exists, pad busy intervals + the slot
+	// end by it — deferred per product decision.
 	durationMin := int32(defaultDurationMin)
+	if pkgID := strings.TrimSpace(req.Msg.GetPackageId()); pkgID != "" {
+		if sf, sErr := h.users.GetProviderStorefront(ctx, providerID); sErr == nil {
+			for _, p := range sf.GetPackages() {
+				if p.GetId() == pkgID && p.GetDurationMinutes() > 0 {
+					durationMin = p.GetDurationMinutes()
+					break
+				}
+			}
+		}
+	}
+
+	// Subtract already-booked time: any candidate slot that overlaps an active
+	// booking is dropped so booked times disappear from availability.
+	var busy []models.BusyInterval
+	if providerUUID, pErr := uuid.Parse(providerID); pErr == nil && h.bookingRepo != nil {
+		windowFrom := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, providerLocation).UnixMilli()
+		windowTo := time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, providerLocation).AddDate(0, 0, 1).UnixMilli()
+		if intervals, bErr := h.bookingRepo.ListBusyIntervals(ctx, providerUUID, windowFrom, windowTo); bErr == nil {
+			busy = intervals
+		}
+	}
 
 	var out []*bookingv1.DayAvailability
 	for d := from; !d.After(to); d = d.AddDate(0, 0, 1) {
@@ -392,15 +418,30 @@ func (h *BookingHandler) GetProAvailability(ctx context.Context, req *connect.Re
 			for m := wd.GetOpenMinute(); m+durationMin <= wd.GetCloseMinute(); m += slotGranularityMin {
 				start := midnight.Add(time.Duration(m) * time.Minute)
 				end := start.Add(time.Duration(durationMin) * time.Minute)
+				startMs, endMs := start.UnixMilli(), end.UnixMilli()
+				if overlapsBusy(startMs, endMs, busy) {
+					continue
+				}
 				day.Slots = append(day.Slots, &bookingv1.TimeSlot{
-					Start: start.UnixMilli(),
-					End:   end.UnixMilli(),
+					Start: startMs,
+					End:   endMs,
 				})
 			}
 		}
 		out = append(out, day)
 	}
 	return connect.NewResponse(&bookingv1.GetProAvailabilityResponse{Days: out}), nil
+}
+
+// overlapsBusy reports whether the half-open [startMs, endMs) candidate slot
+// intersects any busy interval.
+func overlapsBusy(startMs, endMs int64, busy []models.BusyInterval) bool {
+	for _, b := range busy {
+		if startMs < b.EndMs && b.StartMs < endMs {
+			return true
+		}
+	}
+	return false
 }
 
 // ---- Stubs: filled in later Phase-2 increments ----------------------------

@@ -22,6 +22,23 @@ const (
 	BookingStatusRefunded          = "refunded"
 )
 
+// ActiveBookingStatuses are the statuses that occupy a provider's calendar
+// (i.e. block a slot from being offered again). A booking awaiting payment
+// still holds its slot; terminal/cancelled/refunded statuses free it.
+var ActiveBookingStatuses = []string{
+	BookingStatusPendingPayment,
+	BookingStatusConfirmed,
+	BookingStatusProEnroute,
+	BookingStatusInProgress,
+}
+
+// BusyInterval is a half-open [StartMs, EndMs) window (epoch millis) that a
+// provider is occupied — used to subtract booked time from availability.
+type BusyInterval struct {
+	StartMs int64 `db:"start_ms"`
+	EndMs   int64 `db:"end_ms"`
+}
+
 // Booking payment-state values (mirror of payment-service; mapped to
 // booking.v1.BookingPaymentState).
 const (

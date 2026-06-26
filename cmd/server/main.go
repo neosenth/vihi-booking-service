@@ -96,7 +96,7 @@ func main() {
 	// Booking service (booking.v1).
 	bookingService := service.NewBookingService(bookingRepo, paymentClient, cfg.PaymentService.PlatformFeeBPS, cfg.PaymentService.Currency)
 	bookingService.SetRatingStore(ratingRepo)
-	bookingHandler := handler.NewBookingHandler(catalogRepo, catalogItemRepo, workingHoursRepo, userClient, ratingRepo, bookingService, bannerRepo, cfg.Home.SearchHints, cfg.Home.DefaultCity)
+	bookingHandler := handler.NewBookingHandler(catalogRepo, catalogItemRepo, workingHoursRepo, userClient, ratingRepo, bookingService, bookingRepo, bannerRepo, cfg.Home.SearchHints, cfg.Home.DefaultCity)
 	internalBookingHandler := handler.NewInternalBookingHandler(bookingService, catalogRepo, catalogItemRepo, bannerRepo, ratingRepo, bookingRepo, s3Client, cfg.Service.MediaCDNDomain)
 
 	// Account-deletion worker (PII purge on user account deletion).

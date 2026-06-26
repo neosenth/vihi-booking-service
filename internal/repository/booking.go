@@ -137,6 +137,24 @@ func (r *BookingRepository) CountCompletedByProviders(ctx context.Context, provi
 	return out, nil
 }
 
+// ListBusyIntervals returns the active bookings overlapping [fromMs, toMs) for
+// a provider as half-open [start, end) windows (epoch millis). End is derived
+// from duration_minutes. Used to subtract booked time from availability.
+func (r *BookingRepository) ListBusyIntervals(ctx context.Context, providerID uuid.UUID, fromMs, toMs int64) ([]models.BusyInterval, error) {
+	var rows []models.BusyInterval
+	q := `SELECT scheduled_start AS start_ms,
+	             scheduled_start + duration_minutes::bigint * 60000 AS end_ms
+	      FROM bookings
+	      WHERE provider_id = $1
+	        AND status = ANY($2)
+	        AND scheduled_start < $3
+	        AND scheduled_start + duration_minutes::bigint * 60000 > $4`
+	if err := r.db.SelectContext(ctx, &rows, q, providerID, pq.Array(models.ActiveBookingStatuses), toMs, fromMs); err != nil {
+		return nil, fmt.Errorf("list busy intervals: %w", err)
+	}
+	return rows, nil
+}
+
 func (r *BookingRepository) listBy(ctx context.Context, column string, ownerID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error) {
 	where := column + " = $1"
 	args := []interface{}{ownerID}
