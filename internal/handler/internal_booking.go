@@ -33,6 +33,8 @@ type InternalBookingHandler struct {
 	catalog        *repository.CatalogRepository
 	catalogItems   *repository.CatalogItemRepository
 	banners        *repository.HomeBannerRepository
+	ratings        *repository.RatingRepository
+	bookingRepo    *repository.BookingRepository
 	s3             *s3.Client
 	mediaCDNDomain string
 }
@@ -42,6 +44,8 @@ func NewInternalBookingHandler(
 	catalog *repository.CatalogRepository,
 	catalogItems *repository.CatalogItemRepository,
 	banners *repository.HomeBannerRepository,
+	ratings *repository.RatingRepository,
+	bookingRepo *repository.BookingRepository,
 	s3Client *s3.Client,
 	mediaCDNDomain string,
 ) *InternalBookingHandler {
@@ -50,6 +54,8 @@ func NewInternalBookingHandler(
 		catalog:        catalog,
 		catalogItems:   catalogItems,
 		banners:        banners,
+		ratings:        ratings,
+		bookingRepo:    bookingRepo,
 		s3:             s3Client,
 		mediaCDNDomain: mediaCDNDomain,
 	}
@@ -275,6 +281,46 @@ func (h *InternalBookingHandler) GetCatalogItems(ctx context.Context, req *conne
 		out = append(out, toProtoCatalogItem(it))
 	}
 	return connect.NewResponse(&bookingv1.GetCatalogItemsResponse{Items: out}), nil
+}
+
+// GetProviderStats returns authoritative rating + completed-booking stats for a
+// set of providers (admin console truth-in-data). Batched: one rating-summary
+// query + one completed-count query, merged by provider id.
+func (h *InternalBookingHandler) GetProviderStats(ctx context.Context, req *connect.Request[bookingv1.GetProviderStatsRequest]) (*connect.Response[bookingv1.GetProviderStatsResponse], error) {
+	rawIDs := req.Msg.GetProviderIds()
+	ids := make([]uuid.UUID, 0, len(rawIDs))
+	idStrs := make([]string, 0, len(rawIDs))
+	for _, s := range rawIDs {
+		id, err := uuid.Parse(strings.TrimSpace(s))
+		if err != nil {
+			continue // skip malformed ids rather than failing the whole batch
+		}
+		ids = append(ids, id)
+		idStrs = append(idStrs, id.String())
+	}
+	if len(ids) == 0 {
+		return connect.NewResponse(&bookingv1.GetProviderStatsResponse{}), nil
+	}
+
+	summaries, err := h.ratings.GetUserRatingSummaries(ctx, ids)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	completed, err := h.bookingRepo.CountCompletedByProviders(ctx, idStrs)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+
+	stats := make([]*bookingv1.ProviderStats, 0, len(idStrs))
+	for _, id := range idStrs {
+		ps := &bookingv1.ProviderStats{ProviderId: id, CompletedBookings: completed[id]}
+		if s := summaries[id]; s != nil {
+			ps.AvgRating = float32(s.AvgRating)
+			ps.TotalReviews = int32(s.TotalReviews)
+		}
+		stats = append(stats, ps)
+	}
+	return connect.NewResponse(&bookingv1.GetProviderStatsResponse{Stats: stats}), nil
 }
 
 // ---- Staff home-banner management (home_banners) --------------------------

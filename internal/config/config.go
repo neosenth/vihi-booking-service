@@ -190,6 +190,7 @@ func Load() (*Config, error) {
 				"/booking.v1.InternalBookingService/StaffUpsertCatalogItem":     true,
 				"/booking.v1.InternalBookingService/StaffDeactivateCatalogItem": true,
 				"/booking.v1.InternalBookingService/GetCatalogItems":            true,
+				"/booking.v1.InternalBookingService/GetProviderStats":           true,
 				// Staff home-banner CMS + curated image upload (admin-service).
 				"/booking.v1.InternalBookingService/StaffListHomeBanners":            true,
 				"/booking.v1.InternalBookingService/StaffUpsertHomeBanner":           true,

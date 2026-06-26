@@ -111,6 +111,32 @@ func (r *BookingRepository) Update(ctx context.Context, b *models.Booking) error
 	return nil
 }
 
+// CountCompletedByProviders returns the number of served bookings
+// (status IN completed/released) per provider id — the admin console's
+// authoritative completed-booking count. Providers with none are absent.
+func (r *BookingRepository) CountCompletedByProviders(ctx context.Context, providerIDs []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(providerIDs))
+	if len(providerIDs) == 0 {
+		return out, nil
+	}
+	type countRow struct {
+		ProviderID string `db:"provider_id"`
+		N          int64  `db:"n"`
+	}
+	var rows []countRow
+	q := `SELECT provider_id::text AS provider_id, COUNT(*) AS n
+	      FROM bookings
+	      WHERE provider_id = ANY($1) AND status IN ('` + models.BookingStatusCompleted + `','` + models.BookingStatusReleased + `')
+	      GROUP BY provider_id`
+	if err := r.db.SelectContext(ctx, &rows, q, pq.Array(providerIDs)); err != nil {
+		return nil, fmt.Errorf("count completed by providers: %w", err)
+	}
+	for _, rr := range rows {
+		out[rr.ProviderID] = rr.N
+	}
+	return out, nil
+}
+
 func (r *BookingRepository) listBy(ctx context.Context, column string, ownerID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error) {
 	where := column + " = $1"
 	args := []interface{}{ownerID}
