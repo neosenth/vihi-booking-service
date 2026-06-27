@@ -137,6 +137,24 @@ func (c *UserClient) ListProvidersForService(ctx context.Context, subcategoryID 
 	return resp.Msg, nil
 }
 
+// ListNearbyProviders returns LIVE, booking-accepting providers near a point
+// (service-agnostic) for the Home "Top pros near you" rail. Returns the raw
+// proto so the caller keeps the PublicUser facet + service-name hints.
+func (c *UserClient) ListNearbyProviders(ctx context.Context, lat, lng float64, radiusKm, limit int32) (*userv1.ListNearbyProvidersResponse, error) {
+	req := connect.NewRequest(&userv1.ListNearbyProvidersRequest{
+		Lat:      lat,
+		Lng:      lng,
+		RadiusKm: radiusKm,
+		Limit:    limit,
+	})
+	req.Header().Set(serviceNameHeader, serviceName)
+	resp, err := c.client.ListNearbyProviders(ctx, req)
+	if err != nil {
+		return nil, fmt.Errorf("user service ListNearbyProviders: %w", err)
+	}
+	return resp.Msg, nil
+}
+
 // GetProviderStorefront returns a provider's public profile + active packages.
 func (c *UserClient) GetProviderStorefront(ctx context.Context, providerID string) (*userv1.GetProviderStorefrontResponse, error) {
 	req := connect.NewRequest(&userv1.GetProviderStorefrontRequest{ProviderId: providerID})

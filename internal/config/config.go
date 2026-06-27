@@ -185,6 +185,7 @@ func Load() (*Config, error) {
 				"/booking.v1.BookingService/GetProStorefront":       true,
 				"/booking.v1.BookingService/GetProAvailability":     true,
 				"/booking.v1.BookingService/ListHomeBanners":        true,
+				"/booking.v1.BookingService/ListTopPros":            true,
 			},
 			InternalEndpoints: map[string]bool{
 				// booking.v1.InternalBookingService — staff/admin escrow settlement.

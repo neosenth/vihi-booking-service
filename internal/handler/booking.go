@@ -32,6 +32,9 @@ const (
 	defaultCloseMinute = 1140 // 19:00
 	slotGranularityMin = 30
 	defaultDurationMin = 60 // TODO(phase2-C): replace with the chosen ServicePackage.duration_minutes
+
+	topProsDefaultLimit = 10 // Home "Top pros near you" rail size
+	topProsMaxLimit     = 30
 )
 
 // providerLocation is the assumed provider-local timezone for slot math until
@@ -547,6 +550,119 @@ func (h *BookingHandler) ListProsForService(ctx context.Context, req *connect.Re
 	}), nil
 }
 
+// ListTopPros powers the Home "Top pros near you" rail. It blends user-service
+// geo/services (ListNearbyProviders) with booking-owned ratings (GetUserRatingSummaries)
+// + authoritative completed jobs (CountCompletedByProviders), resolves subcategory
+// ids to display names, and ranks by rating then jobs.
+func (h *BookingHandler) ListTopPros(ctx context.Context, req *connect.Request[bookingv1.ListTopProsRequest]) (*connect.Response[bookingv1.ListTopProsResponse], error) {
+	limit := req.Msg.GetLimit()
+	if limit <= 0 || limit > topProsMaxLimit {
+		limit = topProsDefaultLimit
+	}
+	// Over-fetch so the rating/jobs re-rank below picks the genuine best, not just
+	// the nearest. user-service already applied the radius/city coverage filter.
+	fetch := limit * 3
+	if fetch > topProsMaxLimit*3 {
+		fetch = topProsMaxLimit * 3
+	}
+	resp, err := h.users.ListNearbyProviders(ctx, req.Msg.GetLat(), req.Msg.GetLng(), req.Msg.GetRadiusKm(), fetch)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	nearby := resp.GetProviders()
+	if len(nearby) == 0 {
+		return connect.NewResponse(&bookingv1.ListTopProsResponse{}), nil
+	}
+
+	provIDs := make([]uuid.UUID, 0, len(nearby))
+	provIDStrings := make([]string, 0, len(nearby))
+	for _, n := range nearby {
+		if p := n.GetProvider(); p != nil {
+			provIDStrings = append(provIDStrings, p.GetId())
+			if id, pErr := uuid.Parse(p.GetId()); pErr == nil {
+				provIDs = append(provIDs, id)
+			}
+		}
+	}
+
+	// Ratings (avg + reviews) — booking-owned.
+	summaries := map[string]*models.UserRatingSummary{}
+	if h.ratings != nil && len(provIDs) > 0 {
+		if m, sErr := h.ratings.GetUserRatingSummaries(ctx, provIDs); sErr == nil {
+			summaries = m
+		}
+	}
+	// Authoritative completed-job counts — booking-owned.
+	completed := map[string]int64{}
+	if h.bookingRepo != nil && len(provIDStrings) > 0 {
+		if m, cErr := h.bookingRepo.CountCompletedByProviders(ctx, provIDStrings); cErr == nil {
+			completed = m
+		}
+	}
+	// subcategory_id → display name (booking owns the taxonomy).
+	nameByID := map[string]string{}
+	if cats, cErr := h.catalog.ListAll(ctx); cErr == nil {
+		for _, c := range cats {
+			nameByID[c.ID] = c.Name
+		}
+	}
+
+	cards := make([]*bookingv1.HomeProCard, 0, len(nearby))
+	for _, n := range nearby {
+		provider := n.GetProvider()
+		if provider == nil {
+			continue
+		}
+		card := &bookingv1.HomeProCard{
+			Provider:    provider,
+			DistanceKm:  n.GetDistanceKm(),
+			TopServices: resolveTopServices(n, nameByID),
+		}
+		if sum := summaries[provider.GetId()]; sum != nil {
+			card.AvgRating = float32(sum.AvgRating)
+			card.TotalReviews = int32(sum.TotalReviews)
+		}
+		if c, ok := completed[provider.GetId()]; ok {
+			card.CompletedJobs = int32(c)
+		} else {
+			// Fall back to the denormalized profile counter when there are no
+			// booking-service rows yet (e.g. freshly seeded pros).
+			card.CompletedJobs = int32(provider.GetProviderProfile().GetCompletedBookingsCount())
+		}
+		cards = append(cards, card)
+	}
+
+	// Rank: highest rating, then most jobs, then nearest. Take the top `limit`.
+	sort.SliceStable(cards, func(i, j int) bool {
+		if cards[i].GetAvgRating() != cards[j].GetAvgRating() {
+			return cards[i].GetAvgRating() > cards[j].GetAvgRating()
+		}
+		if cards[i].GetCompletedJobs() != cards[j].GetCompletedJobs() {
+			return cards[i].GetCompletedJobs() > cards[j].GetCompletedJobs()
+		}
+		return cards[i].GetDistanceKm() < cards[j].GetDistanceKm()
+	})
+	if int32(len(cards)) > limit {
+		cards = cards[:limit]
+	}
+	return connect.NewResponse(&bookingv1.ListTopProsResponse{Pros: cards}), nil
+}
+
+// resolveTopServices prefers booking-owned subcategory display names, falling
+// back to the provider's package titles when an id can't be resolved.
+func resolveTopServices(n *userv1.NearbyProvider, nameByID map[string]string) []string {
+	out := make([]string, 0, len(n.GetTopSubcategoryIds()))
+	for _, id := range n.GetTopSubcategoryIds() {
+		if name := strings.TrimSpace(nameByID[id]); name != "" {
+			out = append(out, name)
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	return n.GetTopServiceNames()
+}
+
 // GetProStorefront returns the pro's public profile + active packages
 // (user-service) plus the booking-service rating summary + recent reviews.
 func (h *BookingHandler) GetProStorefront(ctx context.Context, req *connect.Request[bookingv1.GetProStorefrontRequest]) (*connect.Response[bookingv1.GetProStorefrontResponse], error) {
@@ -966,7 +1082,48 @@ func (h *BookingHandler) ListMyBookings(ctx context.Context, req *connect.Reques
 	for _, b := range items {
 		out = append(out, toProtoBooking(b, uid))
 	}
+	// Hydrate each booking's provider (name/avatar/verified) so the client's
+	// bookings list shows the real pro, not a "Your pro" placeholder. Mirrors
+	// GetBooking, deduped per distinct provider; best-effort (a failed lookup
+	// leaves provider nil and the app falls back gracefully).
+	h.hydrateBookingProviders(ctx, out)
 	return connect.NewResponse(&bookingv1.ListMyBookingsResponse{Bookings: out, Pagination: bookingListPage(req.Msg.GetPagination(), total)}), nil
+}
+
+// hydrateBookingProviders fills in `Provider` (PublicUser: name/avatar/verified)
+// on each booking via the user-service storefront, deduped per distinct provider
+// so a list with N bookings across M pros costs M cross-calls, not N. Best-effort
+// per provider: a failed lookup is cached as nil and left unset (the client falls
+// back to a generic label) rather than failing the whole list.
+func (h *BookingHandler) hydrateBookingProviders(ctx context.Context, bookings []*bookingv1.Booking) {
+	hydrateProvidersWith(bookings, func(providerID string) *userv1.PublicUser {
+		if sf, err := h.users.GetProviderStorefront(ctx, providerID); err == nil {
+			return sf.GetProvider()
+		}
+		return nil
+	})
+}
+
+// hydrateProvidersWith is the pure dedup/assign core of hydrateBookingProviders,
+// split out so the caching behaviour is unit-testable without a live user client.
+// `fetch` is invoked at most once per distinct provider id (nil results are
+// cached too, so a failed lookup is not retried within the batch).
+func hydrateProvidersWith(bookings []*bookingv1.Booking, fetch func(providerID string) *userv1.PublicUser) {
+	cache := make(map[string]*userv1.PublicUser)
+	for _, pb := range bookings {
+		pid := strings.TrimSpace(pb.GetProviderId())
+		if pid == "" {
+			continue
+		}
+		prov, seen := cache[pid]
+		if !seen {
+			prov = fetch(pid)
+			cache[pid] = prov
+		}
+		if prov != nil {
+			pb.Provider = prov
+		}
+	}
 }
 
 func (h *BookingHandler) ListMyJobs(ctx context.Context, req *connect.Request[bookingv1.ListMyJobsRequest]) (*connect.Response[bookingv1.ListMyJobsResponse], error) {
