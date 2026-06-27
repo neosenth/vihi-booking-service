@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
@@ -14,6 +16,9 @@ import (
 
 type fakeBookingStore struct {
 	byID map[uuid.UUID]*models.Booking
+	// slotTakenErr, when set, makes CreateWithSlotGuard fail (simulates a slot
+	// collision without a real database).
+	slotTakenErr error
 }
 
 func newFakeBookingStore() *fakeBookingStore {
@@ -31,6 +36,15 @@ func (f *fakeBookingStore) Create(_ context.Context, b *models.Booking) (*models
 	}
 	f.byID[b.ID] = cloneBooking(b)
 	return cloneBooking(b), nil
+}
+
+// CreateWithSlotGuard returns slotTakenErr when set (to simulate a collision),
+// otherwise behaves like Create — the overlap guard itself is repository-level.
+func (f *fakeBookingStore) CreateWithSlotGuard(ctx context.Context, b *models.Booking) (*models.Booking, error) {
+	if f.slotTakenErr != nil {
+		return nil, f.slotTakenErr
+	}
+	return f.Create(ctx, b)
 }
 
 func (f *fakeBookingStore) GetByID(_ context.Context, id uuid.UUID) (*models.Booking, error) {
@@ -172,6 +186,48 @@ func TestBookingConfirmPayment_HeldConfirms(t *testing.T) {
 	wantKey := "booking:" + b.ID.String() + ":confirm"
 	if len(esc.confirmKeys) != 1 || esc.confirmKeys[0] != wantKey {
 		t.Fatalf("confirm keys = %v, want [%s]", esc.confirmKeys, wantKey)
+	}
+}
+
+func TestBookingCreate_PropagatesSlotTaken(t *testing.T) {
+	store := newFakeBookingStore()
+	store.slotTakenErr = errors.New("slot is no longer available")
+	esc := &fakeBookingEscrow{}
+	svc := NewBookingService(store, esc, 1000, "INR")
+
+	_, _, err := svc.Create(context.Background(), CreateBookingParams{
+		ClientID: uuid.New(), ProviderID: uuid.New(), PackageID: "p",
+		ServicePriceMinor: 100000, ScheduledStart: 1, DurationMinutes: 60,
+	})
+	if !errors.Is(err, store.slotTakenErr) {
+		t.Fatalf("Create err = %v, want slot-taken", err)
+	}
+	// A rejected slot must not open an escrow advance.
+	if len(esc.createKeys) != 0 {
+		t.Fatalf("escrow opened on a taken slot: %v", esc.createKeys)
+	}
+}
+
+func TestBookingConfirmPayment_RejectsExpiredHold(t *testing.T) {
+	store := newFakeBookingStore()
+	esc := &fakeBookingEscrow{}
+	svc := NewBookingService(store, esc, 1000, "INR")
+	clientID, proID := uuid.New(), uuid.New()
+	seed := &models.Booking{
+		ClientID: clientID, ProviderID: proID, Status: models.BookingStatusPendingPayment,
+		PaymentState: models.BookingPaymentStatePending, PaymentIntentID: "pi_x",
+		TotalMinor: 100000, Currency: "INR", Version: 1,
+		HoldExpiresAt: sql.NullTime{Time: time.Now().Add(-time.Minute), Valid: true},
+	}
+	if _, err := store.Create(context.Background(), seed); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := svc.ConfirmPayment(context.Background(), seed.ID, clientID, "tok"); !errors.Is(err, ErrBookingInvalidState) {
+		t.Fatalf("ConfirmPayment on expired hold = %v, want invalid-state", err)
+	}
+	// An expired hold must not capture escrow.
+	if len(esc.confirmKeys) != 0 {
+		t.Fatalf("escrow confirmed on an expired hold: %v", esc.confirmKeys)
 	}
 }
 

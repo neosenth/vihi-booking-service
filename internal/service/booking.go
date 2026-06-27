@@ -35,6 +35,7 @@ const (
 // repository.BookingRepository; mocked in tests).
 type BookingStore interface {
 	Create(ctx context.Context, b *models.Booking) (*models.Booking, error)
+	CreateWithSlotGuard(ctx context.Context, b *models.Booking) (*models.Booking, error)
 	GetByID(ctx context.Context, id uuid.UUID) (*models.Booking, error)
 	Update(ctx context.Context, b *models.Booking) error
 	ListByClient(ctx context.Context, clientID uuid.UUID, statuses []string, limit, offset int) ([]*models.Booking, int, error)
@@ -66,18 +67,31 @@ type BookingService struct {
 	ratings  RatingStore
 	feeBPS   int64
 	currency string
+	holdTTL  time.Duration
 }
+
+// defaultHoldTTL bounds how long a checkout reserves its slot before the hold
+// is treated as abandoned. Overridable via SetHoldTTL (BOOKING_HOLD_TTL).
+const defaultHoldTTL = 10 * time.Minute
 
 func NewBookingService(store BookingStore, escrow BookingEscrow, feeBPS int64, currency string) *BookingService {
 	if currency == "" {
 		currency = "INR"
 	}
-	return &BookingService{store: store, escrow: escrow, feeBPS: feeBPS, currency: currency}
+	return &BookingService{store: store, escrow: escrow, feeBPS: feeBPS, currency: currency, holdTTL: defaultHoldTTL}
 }
 
 // SetRatingStore wires the rating store used by SubmitRating (kept off the
 // constructor so existing call sites are unaffected).
 func (s *BookingService) SetRatingStore(rs RatingStore) { s.ratings = rs }
+
+// SetHoldTTL overrides how long a checkout hold survives before it is swept.
+// A non-positive duration leaves the default in place.
+func (s *BookingService) SetHoldTTL(d time.Duration) {
+	if d > 0 {
+		s.holdTTL = d
+	}
+}
 
 // SubmitRating records the caller's rating of the other party on a COMPLETED or
 // RELEASED booking. Errors map to Connect codes in the handler. One rating per
@@ -177,9 +191,13 @@ func (s *BookingService) Create(ctx context.Context, p CreateBookingParams) (*mo
 		TotalMinor:        total,
 		PaymentState:      models.BookingPaymentStatePending,
 		CompletionCode:    code,
-		Version:           1,
+		// Reserve the slot through checkout; an unpaid hold past this is swept.
+		HoldExpiresAt: sql.NullTime{Time: time.Now().Add(s.holdTTL), Valid: true},
+		Version:       1,
 	}
-	created, err := s.store.Create(ctx, b)
+	// Guarded insert: rejects the slot if it now overlaps an active booking or a
+	// live hold for this provider (ErrSlotTaken → AlreadyExists at the handler).
+	created, err := s.store.CreateWithSlotGuard(ctx, b)
 	if err != nil {
 		return nil, "", err
 	}
@@ -220,6 +238,11 @@ func (s *BookingService) ConfirmPayment(ctx context.Context, bookingID, callerID
 	if b.Status != models.BookingStatusPendingPayment {
 		return nil, ErrBookingInvalidState
 	}
+	// The slot hold must still be live; an expired hold means the slot was
+	// released (and may have been swept or re-taken), so payment cannot confirm.
+	if b.HoldExpiresAt.Valid && !b.HoldExpiresAt.Time.After(time.Now()) {
+		return nil, ErrBookingInvalidState
+	}
 	res, err := s.escrow.ConfirmEscrow(ctx, client.ConfirmEscrowRequest{
 		IdempotencyKey:      "booking:" + b.ID.String() + ":confirm",
 		PaymentID:           b.PaymentIntentID,
@@ -232,6 +255,7 @@ func (s *BookingService) ConfirmPayment(ctx context.Context, bookingID, callerID
 	if res.Status == "held" {
 		b.Status = models.BookingStatusConfirmed
 		b.PaymentState = models.BookingPaymentStateHeld
+		b.HoldExpiresAt = sql.NullTime{} // confirmed: the slot is booked, not held
 	} else {
 		b.PaymentState = models.BookingPaymentStateFailed
 	}

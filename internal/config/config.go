@@ -25,6 +25,15 @@ type Config struct {
 	LocalizationService LocalizationServiceConfig
 	PaymentService      PaymentServiceConfig
 	Home                HomeConfig
+	Booking             BookingConfig
+}
+
+// BookingConfig tunes slot holds: how long a checkout reservation survives
+// before it is treated as abandoned, and how often the sweeper purges expired
+// holds.
+type BookingConfig struct {
+	HoldTTL       time.Duration
+	SweepInterval time.Duration
 }
 
 // HomeConfig holds the dynamic, non-banner home-screen content served alongside
@@ -267,6 +276,10 @@ func Load() (*Config, error) {
 		Home: HomeConfig{
 			SearchHints: getEnvAsSlice("HOME_SEARCH_HINTS", []string{"hair botox", "bridal", "facial", "massage"}, ","),
 			DefaultCity: getEnvOrDefault("HOME_DEFAULT_CITY", "Bengaluru"),
+		},
+		Booking: BookingConfig{
+			HoldTTL:       getEnvAsDurationOrDefault("BOOKING_HOLD_TTL", 10*time.Minute),
+			SweepInterval: getEnvAsDurationOrDefault("BOOKING_HOLD_SWEEP_INTERVAL", time.Minute),
 		},
 	}
 

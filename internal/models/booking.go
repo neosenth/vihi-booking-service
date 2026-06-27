@@ -90,6 +90,11 @@ type Booking struct {
 	CompletionCodeAttempts     int32        `db:"completion_code_attempts"`
 	CompletionCodeCooldownUntil sql.NullTime `db:"completion_code_cooldown_until"`
 
+	// HoldExpiresAt bounds a pending_payment slot reservation: while set and in
+	// the future the slot is held for this client; once the payment confirms it
+	// is cleared (NULL). Expired holds are ignored for availability and swept.
+	HoldExpiresAt sql.NullTime `db:"hold_expires_at"`
+
 	Version   int32     `db:"version"`
 	CreatedAt time.Time `db:"created_at"`
 	UpdatedAt time.Time `db:"updated_at"`

@@ -18,6 +18,7 @@ import (
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/client"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/config"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/handler"
+	"git.xsenth.com/neosenth/vihi-booking-service/internal/holds"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/middleware"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/repository"
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/service"
@@ -96,6 +97,7 @@ func main() {
 	// Booking service (booking.v1).
 	bookingService := service.NewBookingService(bookingRepo, paymentClient, cfg.PaymentService.PlatformFeeBPS, cfg.PaymentService.Currency)
 	bookingService.SetRatingStore(ratingRepo)
+	bookingService.SetHoldTTL(cfg.Booking.HoldTTL)
 	bookingHandler := handler.NewBookingHandler(catalogRepo, catalogItemRepo, workingHoursRepo, userClient, ratingRepo, bookingService, bookingRepo, bannerRepo, cfg.Home.SearchHints, cfg.Home.DefaultCity)
 	internalBookingHandler := handler.NewInternalBookingHandler(bookingService, catalogRepo, catalogItemRepo, bannerRepo, ratingRepo, bookingRepo, s3Client, cfg.Service.MediaCDNDomain)
 
@@ -109,6 +111,14 @@ func main() {
 		defer deletionWorker.Stop()
 		log.Println("Account deletion worker started")
 	}
+
+	// Slot-hold sweeper: releases abandoned checkout holds so their slots free up.
+	holdSweeperCtx, holdSweeperCancel := context.WithCancel(context.Background())
+	defer holdSweeperCancel()
+	holdSweeper := holds.NewSweeper(bookingRepo, cfg.Booking.SweepInterval)
+	holdSweeper.Start(holdSweeperCtx)
+	defer holdSweeper.Stop()
+	log.Println("Slot-hold sweeper started")
 
 	// Create interceptors
 	interceptors := connect.WithInterceptors(

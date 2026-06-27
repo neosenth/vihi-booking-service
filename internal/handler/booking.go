@@ -810,6 +810,8 @@ func bookingError(err error) error {
 		return connect.NewError(connect.CodePermissionDenied, err)
 	case errors.Is(err, service.ErrBookingInvalidState), errors.Is(err, service.ErrRescheduleWindow):
 		return connect.NewError(connect.CodeFailedPrecondition, err)
+	case errors.Is(err, repository.ErrSlotTaken):
+		return connect.NewError(connect.CodeAlreadyExists, err)
 	case errors.Is(err, service.ErrCompletionCodeInvalid):
 		return connect.NewError(connect.CodeInvalidArgument, err)
 	case errors.Is(err, service.ErrCompletionCodeCooldown):

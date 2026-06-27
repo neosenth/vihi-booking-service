@@ -16,6 +16,10 @@ import (
 // loses the race (the row changed since it was read).
 var ErrBookingConcurrentUpdate = errors.New("booking changed concurrently; retry")
 
+// ErrSlotTaken is returned by CreateWithSlotGuard when the requested slot
+// overlaps an active booking or a live hold — the slot is no longer available.
+var ErrSlotTaken = errors.New("slot is no longer available")
+
 const bookingColumns = `id, client_id, provider_id, category_id, subcategory_id, package_id,
 	service_title, status, booking_style, scheduled_start, duration_minutes,
 	address_id, address_label, address_line, address_lat, address_lng,
@@ -23,7 +27,7 @@ const bookingColumns = `id, client_id, provider_id, category_id, subcategory_id,
 	discount_minor, coupon_code, total_minor,
 	payment_state, payment_intent_id, payout_id, escrow_status,
 	completion_code, completion_code_attempts, completion_code_cooldown_until,
-	version, created_at, updated_at`
+	hold_expires_at, version, created_at, updated_at`
 
 type BookingRepository struct {
 	db *sqlx.DB
@@ -70,6 +74,102 @@ func (r *BookingRepository) Create(ctx context.Context, b *models.Booking) (*mod
 	return r.GetByID(ctx, b.ID)
 }
 
+// CreateWithSlotGuard inserts a booking only if its [start, end) slot does not
+// overlap an active booking or a live hold for the same provider. It serializes
+// concurrent checkouts per-provider with a transaction-scoped advisory lock so
+// two clients cannot both grab the same slot between the check and the insert.
+// Returns ErrSlotTaken on collision.
+func (r *BookingRepository) CreateWithSlotGuard(ctx context.Context, b *models.Booking) (*models.Booking, error) {
+	if b == nil {
+		return nil, fmt.Errorf("booking is required")
+	}
+	if b.ID == uuid.Nil {
+		b.ID = uuid.New()
+	}
+	if b.Version == 0 {
+		b.Version = 1
+	}
+	if len(b.Addons) == 0 {
+		b.Addons = models.JSONB("[]")
+	}
+	endMs := b.ScheduledStart + int64(b.DurationMinutes)*60000
+
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin slot-guard tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Serialize concurrent checkouts for this provider so the overlap check and
+	// the insert are atomic with respect to each other.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1)::int8)`, b.ProviderID.String()); err != nil {
+		return nil, fmt.Errorf("acquire provider slot lock: %w", err)
+	}
+
+	// A slot is taken if an overlapping booking is hard-active (confirmed /
+	// en-route / in-progress) or a still-live pending_payment hold.
+	var overlaps int
+	if err := tx.GetContext(ctx, &overlaps, `
+		SELECT COUNT(*) FROM bookings
+		WHERE provider_id = $1
+		  AND scheduled_start < $2
+		  AND scheduled_start + duration_minutes::bigint * 60000 > $3
+		  AND status = ANY($4)
+		  AND (status <> '`+models.BookingStatusPendingPayment+`' OR hold_expires_at IS NULL OR hold_expires_at > NOW())`,
+		b.ProviderID, endMs, b.ScheduledStart, pq.Array(models.ActiveBookingStatuses),
+	); err != nil {
+		return nil, fmt.Errorf("check slot overlap: %w", err)
+	}
+	if overlaps > 0 {
+		return nil, ErrSlotTaken
+	}
+
+	const q = `
+		INSERT INTO bookings (
+			id, client_id, provider_id, category_id, subcategory_id, package_id,
+			service_title, status, booking_style, scheduled_start, duration_minutes,
+			address_id, address_label, address_line, address_lat, address_lng,
+			currency, service_price_minor, addons, addons_total_minor, visit_fee_minor,
+			discount_minor, coupon_code, total_minor,
+			payment_state, payment_intent_id, payout_id, escrow_status,
+			completion_code, completion_code_attempts, completion_code_cooldown_until,
+			hold_expires_at, version
+		) VALUES (
+			:id, :client_id, :provider_id, :category_id, :subcategory_id, :package_id,
+			:service_title, :status, :booking_style, :scheduled_start, :duration_minutes,
+			:address_id, :address_label, :address_line, :address_lat, :address_lng,
+			:currency, :service_price_minor, :addons, :addons_total_minor, :visit_fee_minor,
+			:discount_minor, :coupon_code, :total_minor,
+			:payment_state, :payment_intent_id, :payout_id, :escrow_status,
+			:completion_code, :completion_code_attempts, :completion_code_cooldown_until,
+			:hold_expires_at, :version
+		)`
+	if _, err := tx.NamedExecContext(ctx, q, b); err != nil {
+		return nil, fmt.Errorf("insert guarded booking: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit slot-guard tx: %w", err)
+	}
+	return r.GetByID(ctx, b.ID)
+}
+
+// SweepExpiredHolds hard-deletes pending_payment bookings whose hold expired
+// (abandoned checkouts). Nothing is captured in escrow for an unconfirmed
+// intent, so deleting the row is safe today; a real PSP would void the intent
+// first. Returns the number of holds released.
+func (r *BookingRepository) SweepExpiredHolds(ctx context.Context) (int64, error) {
+	res, err := r.db.ExecContext(ctx, `
+		DELETE FROM bookings
+		WHERE status = $1 AND hold_expires_at IS NOT NULL AND hold_expires_at < NOW()`,
+		models.BookingStatusPendingPayment,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("sweep expired holds: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 func (r *BookingRepository) GetByID(ctx context.Context, id uuid.UUID) (*models.Booking, error) {
 	var b models.Booking
 	err := r.db.GetContext(ctx, &b, `SELECT `+bookingColumns+` FROM bookings WHERE id = $1`, id)
@@ -93,12 +193,12 @@ func (r *BookingRepository) Update(ctx context.Context, b *models.Booking) error
 			status = $1, scheduled_start = $2, duration_minutes = $3,
 			payment_state = $4, payment_intent_id = $5, payout_id = $6, escrow_status = $7,
 			completion_code = $8, completion_code_attempts = $9, completion_code_cooldown_until = $10,
-			total_minor = $11, version = version + 1, updated_at = NOW()
-		WHERE id = $12 AND version = $13`,
+			total_minor = $11, hold_expires_at = $12, version = version + 1, updated_at = NOW()
+		WHERE id = $13 AND version = $14`,
 		b.Status, b.ScheduledStart, b.DurationMinutes,
 		b.PaymentState, b.PaymentIntentID, b.PayoutID, b.EscrowStatus,
 		b.CompletionCode, b.CompletionCodeAttempts, b.CompletionCodeCooldownUntil,
-		b.TotalMinor, b.ID, b.Version,
+		b.TotalMinor, b.HoldExpiresAt, b.ID, b.Version,
 	)
 	if err != nil {
 		return fmt.Errorf("update booking: %w", err)
@@ -147,6 +247,7 @@ func (r *BookingRepository) ListBusyIntervals(ctx context.Context, providerID uu
 	      FROM bookings
 	      WHERE provider_id = $1
 	        AND status = ANY($2)
+	        AND (status <> '` + models.BookingStatusPendingPayment + `' OR hold_expires_at IS NULL OR hold_expires_at > NOW())
 	        AND scheduled_start < $3
 	        AND scheduled_start + duration_minutes::bigint * 60000 > $4`
 	if err := r.db.SelectContext(ctx, &rows, q, providerID, pq.Array(models.ActiveBookingStatuses), toMs, fromMs); err != nil {
