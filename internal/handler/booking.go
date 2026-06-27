@@ -881,7 +881,9 @@ func (h *BookingHandler) CreateBooking(ctx context.Context, req *connect.Request
 	if addressID == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("address_id is required"))
 	}
-	addrCheck, err := h.users.CheckBookingAddress(ctx, uid.String(), addressID)
+	// Pass providerID so the check ALSO enforces this provider's own service
+	// radius (hard per-provider gate), not just the city served-area.
+	addrCheck, err := h.users.CheckBookingAddress(ctx, uid.String(), addressID, providerID)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
