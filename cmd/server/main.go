@@ -67,6 +67,7 @@ func main() {
 	catalogItemRepo := repository.NewCatalogItemRepository(db)
 	workingHoursRepo := repository.NewWorkingHoursRepository(db)
 	bookingRepo := repository.NewBookingRepository(db)
+	cartRepo := repository.NewCartRepository(db)
 	bannerRepo := repository.NewHomeBannerRepository(db)
 
 	// S3/R2 client for curated catalog + banner image uploads (presigned PUT).
@@ -98,7 +99,7 @@ func main() {
 	bookingService := service.NewBookingService(bookingRepo, paymentClient, cfg.PaymentService.PlatformFeeBPS, cfg.PaymentService.Currency)
 	bookingService.SetRatingStore(ratingRepo)
 	bookingService.SetHoldTTL(cfg.Booking.HoldTTL)
-	bookingHandler := handler.NewBookingHandler(catalogRepo, catalogItemRepo, workingHoursRepo, userClient, ratingRepo, bookingService, bookingRepo, bannerRepo, cfg.Home.SearchHints, cfg.Home.DefaultCity)
+	bookingHandler := handler.NewBookingHandler(catalogRepo, catalogItemRepo, workingHoursRepo, userClient, ratingRepo, bookingService, bookingRepo, cartRepo, bannerRepo, cfg.Home.SearchHints, cfg.Home.DefaultCity)
 	internalBookingHandler := handler.NewInternalBookingHandler(bookingService, catalogRepo, catalogItemRepo, bannerRepo, ratingRepo, bookingRepo, s3Client, cfg.Service.MediaCDNDomain)
 
 	// Account-deletion worker (PII purge on user account deletion).

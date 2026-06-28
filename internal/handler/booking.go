@@ -56,6 +56,7 @@ type BookingHandler struct {
 	ratings      *repository.RatingRepository
 	bookings     *service.BookingService
 	bookingRepo  *repository.BookingRepository
+	cart         *repository.CartRepository
 	banners      *repository.HomeBannerRepository
 	searchHints  []string
 	defaultCity  string
@@ -69,6 +70,7 @@ func NewBookingHandler(
 	ratings *repository.RatingRepository,
 	bookings *service.BookingService,
 	bookingRepo *repository.BookingRepository,
+	cart *repository.CartRepository,
 	banners *repository.HomeBannerRepository,
 	searchHints []string,
 	defaultCity string,
@@ -81,6 +83,7 @@ func NewBookingHandler(
 		ratings:      ratings,
 		bookings:     bookings,
 		bookingRepo:  bookingRepo,
+		cart:         cart,
 		banners:      banners,
 		searchHints:  searchHints,
 		defaultCity:  defaultCity,
