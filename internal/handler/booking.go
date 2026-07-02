@@ -1068,6 +1068,7 @@ func (h *BookingHandler) GetBooking(ctx context.Context, req *connect.Request[bo
 	if sf, sErr := h.users.GetProviderStorefront(ctx, booking.ProviderID.String()); sErr == nil {
 		pb.Provider = sf.GetProvider()
 	}
+	h.hydrateJobClients(ctx, uid, []*bookingv1.Booking{pb})
 	return connect.NewResponse(&bookingv1.GetBookingResponse{Booking: pb}), nil
 }
 
@@ -1143,7 +1144,89 @@ func (h *BookingHandler) ListMyJobs(ctx context.Context, req *connect.Request[bo
 	for _, b := range items {
 		out = append(out, toProtoBooking(b, uid))
 	}
+	// The pro's job list shows WHO the client is: hydrate name/avatar (and the
+	// phone, on active jobs only) the same batched best-effort way the client's
+	// bookings list hydrates providers.
+	h.hydrateJobClients(ctx, uid, out)
 	return connect.NewResponse(&bookingv1.ListMyJobsResponse{Jobs: out, Pagination: bookingListPage(req.Msg.GetPagination(), total)}), nil
+}
+
+// hydrateJobClients fills Client (UserSummary) on bookings whose PROVIDER is
+// the viewer, via one batched user-service lookup, and sets ClientPhone only
+// while the job is active (confirmed / en-route / in-progress) — the pro needs
+// to reach the client on the way, not retain their number afterwards.
+// Best-effort: a failed batch leaves the fallback labels in place.
+func (h *BookingHandler) hydrateJobClients(ctx context.Context, viewerID uuid.UUID, bookings []*bookingv1.Booking) {
+	hydrateJobClientsWith(viewerID, bookings, func(ids []uuid.UUID) map[uuid.UUID]*client.UserSummary {
+		users, err := h.users.BatchGetUsers(ctx, ids)
+		if err != nil {
+			log.Printf("hydrateJobClients: batch get users: %v", err)
+			return nil
+		}
+		return users
+	})
+}
+
+// clientPhoneStatuses are the booking states in which the provider may see the
+// client's phone number (mirrors the completion-code visibility window).
+func clientPhoneVisible(s bookingv1.BookingStatus) bool {
+	switch s {
+	case bookingv1.BookingStatus_BOOKING_STATUS_CONFIRMED,
+		bookingv1.BookingStatus_BOOKING_STATUS_PRO_ENROUTE,
+		bookingv1.BookingStatus_BOOKING_STATUS_IN_PROGRESS:
+		return true
+	default:
+		return false
+	}
+}
+
+// hydrateJobClientsWith is the pure core of hydrateJobClients, split out so the
+// viewer/status gating is unit-testable without a live user client. `fetch` is
+// called once with the distinct client ids of the viewer's own jobs (never for
+// bookings where the viewer is not the provider).
+func hydrateJobClientsWith(viewerID uuid.UUID, bookings []*bookingv1.Booking, fetch func([]uuid.UUID) map[uuid.UUID]*client.UserSummary) {
+	var ids []uuid.UUID
+	seen := make(map[uuid.UUID]bool)
+	for _, pb := range bookings {
+		if pb.GetProviderId() != viewerID.String() {
+			continue
+		}
+		cid, err := uuid.Parse(pb.GetClientId())
+		if err != nil || seen[cid] {
+			continue
+		}
+		seen[cid] = true
+		ids = append(ids, cid)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	users := fetch(ids)
+	if users == nil {
+		return
+	}
+	for _, pb := range bookings {
+		if pb.GetProviderId() != viewerID.String() {
+			continue
+		}
+		cid, err := uuid.Parse(pb.GetClientId())
+		if err != nil {
+			continue
+		}
+		u := users[cid]
+		if u == nil {
+			continue
+		}
+		pb.Client = &userv1.UserSummary{
+			Id:          u.ID.String(),
+			Username:    u.Username,
+			DisplayName: u.DisplayName,
+			AvatarUrl:   u.AvatarURL,
+		}
+		if clientPhoneVisible(pb.GetStatus()) {
+			pb.ClientPhone = u.Phone
+		}
+	}
 }
 
 func (h *BookingHandler) CancelBooking(ctx context.Context, req *connect.Request[bookingv1.CancelBookingRequest]) (*connect.Response[bookingv1.CancelBookingResponse], error) {
@@ -1185,7 +1268,9 @@ func (h *BookingHandler) StartBooking(ctx context.Context, req *connect.Request[
 	if err != nil {
 		return nil, bookingError(err)
 	}
-	return connect.NewResponse(&bookingv1.StartBookingResponse{Booking: toProtoBooking(booking, uid)}), nil
+	pb := toProtoBooking(booking, uid)
+	h.hydrateJobClients(ctx, uid, []*bookingv1.Booking{pb})
+	return connect.NewResponse(&bookingv1.StartBookingResponse{Booking: pb}), nil
 }
 
 func (h *BookingHandler) ConfirmCompletion(ctx context.Context, req *connect.Request[bookingv1.ConfirmCompletionRequest]) (*connect.Response[bookingv1.ConfirmCompletionResponse], error) {
@@ -1198,7 +1283,9 @@ func (h *BookingHandler) ConfirmCompletion(ctx context.Context, req *connect.Req
 	if err != nil {
 		return nil, bookingError(err)
 	}
-	return connect.NewResponse(&bookingv1.ConfirmCompletionResponse{Booking: toProtoBooking(booking, uid)}), nil
+	pb := toProtoBooking(booking, uid)
+	h.hydrateJobClients(ctx, uid, []*bookingv1.Booking{pb})
+	return connect.NewResponse(&bookingv1.ConfirmCompletionResponse{Booking: pb}), nil
 }
 
 // SubmitRating records a rating against a completed booking. The caller must be
@@ -1262,4 +1349,116 @@ func (h *BookingHandler) GetUserRatingSummary(ctx context.Context, req *connect.
 		sum = &bookingv1.UserRatingSummary{UserId: userID}
 	}
 	return connect.NewResponse(&bookingv1.GetUserRatingSummaryResponse{Summary: sum}), nil
+}
+
+// ---- Earnings (pro Earnings tab) -------------------------------------------
+
+// GetMyEarnings returns the signed-in pro's presentation-only earnings
+// aggregate: today / rolling-week / month-to-date totals, a 7-day chart series
+// and a paginated per-job transaction list — all derived from this service's
+// served bookings (service_price_minor = the pro's net). Actual payout truth
+// stays in payment.v1. Non-providers simply get zeros.
+func (h *BookingHandler) GetMyEarnings(ctx context.Context, req *connect.Request[bookingv1.GetMyEarningsRequest]) (*connect.Response[bookingv1.GetMyEarningsResponse], error) {
+	uid := middleware.MustGetUserID(ctx)
+	if uid == uuid.Nil {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("authentication required"))
+	}
+	now := time.Now().In(providerLocation)
+	daily, err := h.bookingRepo.EarningsDaily(ctx, uid, providerLocation.String(), earningsSince(now))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	resp := buildEarningsAggregates(daily, now)
+
+	page, pageSize := normalizeProsPage(req.Msg.GetTransactionsPagination())
+	rows, total, err := h.bookingRepo.ListEarningsTransactions(ctx, uid, int(pageSize), int((page-1)*pageSize))
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	// One batched lookup hydrates the client display fields; best-effort — a
+	// failure leaves the names blank and the app falls back to the service title.
+	var clientIDs []uuid.UUID
+	seen := make(map[uuid.UUID]bool)
+	for _, r := range rows {
+		if !seen[r.ClientID] {
+			seen[r.ClientID] = true
+			clientIDs = append(clientIDs, r.ClientID)
+		}
+	}
+	var users map[uuid.UUID]*client.UserSummary
+	if len(clientIDs) > 0 {
+		if users, err = h.users.BatchGetUsers(ctx, clientIDs); err != nil {
+			log.Printf("GetMyEarnings: batch get users: %v", err)
+			users = nil
+		}
+	}
+	for _, r := range rows {
+		tx := &bookingv1.EarningsTransaction{
+			BookingId:    r.ID.String(),
+			ServiceTitle: r.ServiceTitle,
+			AmountMinor:  r.ServicePriceMinor,
+		}
+		if r.CompletedAt.Valid {
+			tx.CompletedAt = r.CompletedAt.Time.UnixMilli()
+		}
+		if u := users[r.ClientID]; u != nil {
+			tx.ClientDisplayName = u.DisplayName
+			tx.ClientAvatarUrl = u.AvatarURL
+		}
+		if r.Currency != "" {
+			resp.Currency = r.Currency
+		}
+		resp.Transactions = append(resp.Transactions, tx)
+	}
+	resp.TransactionsPagination = bookingListPage(req.Msg.GetTransactionsPagination(), total)
+	return connect.NewResponse(resp), nil
+}
+
+// earningsSince is the query lower bound covering both windows the aggregate
+// needs: the rolling 7-day week and the calendar month-to-date.
+func earningsSince(now time.Time) time.Time {
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	weekStart := today.AddDate(0, 0, -6)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	if weekStart.Before(monthStart) {
+		return weekStart
+	}
+	return monthStart
+}
+
+// buildEarningsAggregates folds per-day rows into the GetMyEarnings totals and
+// the 7-entry week series (oldest first, today last). Pure — unit-tested
+// without a database. Days absent from `daily` render as zero bars.
+func buildEarningsAggregates(daily []repository.EarningsDayRow, now time.Time) *bookingv1.GetMyEarningsResponse {
+	byDay := make(map[string]repository.EarningsDayRow, len(daily))
+	for _, d := range daily {
+		byDay[d.Day] = d
+	}
+	const dayFmt = "2006-01-02"
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	weekStart := today.AddDate(0, 0, -6)
+	resp := &bookingv1.GetMyEarningsResponse{Currency: "INR"}
+	for i := 0; i < 7; i++ {
+		key := weekStart.AddDate(0, 0, i).Format(dayFmt)
+		row := byDay[key]
+		resp.WeekSeries = append(resp.WeekSeries, &bookingv1.EarningsDay{
+			Date: key, TotalMinor: row.TotalMinor, Jobs: row.Jobs,
+		})
+		resp.WeekMinor += row.TotalMinor
+		resp.JobsWeek += row.Jobs
+	}
+	todayRow := byDay[today.Format(dayFmt)]
+	resp.TodayMinor = todayRow.TotalMinor
+	resp.JobsToday = todayRow.Jobs
+	monthPrefix := now.Format("2006-01")
+	for key, row := range byDay {
+		if strings.HasPrefix(key, monthPrefix) {
+			resp.MonthMinor += row.TotalMinor
+			resp.JobsMonth += row.Jobs
+		}
+	}
+	if resp.JobsMonth > 0 {
+		resp.AvgPerJobMinor = resp.MonthMinor / int64(resp.JobsMonth)
+	}
+	return resp
 }

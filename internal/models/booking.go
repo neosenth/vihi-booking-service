@@ -95,6 +95,10 @@ type Booking struct {
 	// is cleared (NULL). Expired holds are ignored for availability and swept.
 	HoldExpiresAt sql.NullTime `db:"hold_expires_at"`
 
+	// CompletedAt is the moment the completion code was accepted (or a dispute
+	// released escrow to the pro). Drives the provider earnings aggregates.
+	CompletedAt sql.NullTime `db:"completed_at"`
+
 	Version   int32     `db:"version"`
 	CreatedAt time.Time `db:"created_at"`
 	UpdatedAt time.Time `db:"updated_at"`

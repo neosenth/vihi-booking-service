@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
 	"github.com/google/uuid"
@@ -27,7 +28,7 @@ const bookingColumns = `id, client_id, provider_id, category_id, subcategory_id,
 	discount_minor, coupon_code, total_minor,
 	payment_state, payment_intent_id, payout_id, escrow_status,
 	completion_code, completion_code_attempts, completion_code_cooldown_until,
-	hold_expires_at, version, created_at, updated_at`
+	hold_expires_at, completed_at, version, created_at, updated_at`
 
 type BookingRepository struct {
 	db *sqlx.DB
@@ -193,12 +194,12 @@ func (r *BookingRepository) Update(ctx context.Context, b *models.Booking) error
 			status = $1, scheduled_start = $2, duration_minutes = $3,
 			payment_state = $4, payment_intent_id = $5, payout_id = $6, escrow_status = $7,
 			completion_code = $8, completion_code_attempts = $9, completion_code_cooldown_until = $10,
-			total_minor = $11, hold_expires_at = $12, version = version + 1, updated_at = NOW()
-		WHERE id = $13 AND version = $14`,
+			total_minor = $11, hold_expires_at = $12, completed_at = $13, version = version + 1, updated_at = NOW()
+		WHERE id = $14 AND version = $15`,
 		b.Status, b.ScheduledStart, b.DurationMinutes,
 		b.PaymentState, b.PaymentIntentID, b.PayoutID, b.EscrowStatus,
 		b.CompletionCode, b.CompletionCodeAttempts, b.CompletionCodeCooldownUntil,
-		b.TotalMinor, b.HoldExpiresAt, b.ID, b.Version,
+		b.TotalMinor, b.HoldExpiresAt, b.CompletedAt, b.ID, b.Version,
 	)
 	if err != nil {
 		return fmt.Errorf("update booking: %w", err)
@@ -235,6 +236,61 @@ func (r *BookingRepository) CountCompletedByProviders(ctx context.Context, provi
 		out[rr.ProviderID] = rr.N
 	}
 	return out, nil
+}
+
+// EarningsDayRow is one provider-local day's served-booking earnings.
+type EarningsDayRow struct {
+	Day        string `db:"day"` // "YYYY-MM-DD" in the requested timezone
+	TotalMinor int64  `db:"total_minor"`
+	Jobs       int32  `db:"jobs"`
+}
+
+// EarningsDaily groups a provider's served bookings (completed/released) by
+// provider-local calendar day since `since` — one query serves the today /
+// week / month aggregates and the 7-day chart series.
+func (r *BookingRepository) EarningsDaily(ctx context.Context, providerID uuid.UUID, tz string, since time.Time) ([]EarningsDayRow, error) {
+	var rows []EarningsDayRow
+	q := `SELECT to_char(completed_at AT TIME ZONE $2, 'YYYY-MM-DD') AS day,
+	             COALESCE(SUM(service_price_minor), 0) AS total_minor,
+	             COUNT(*) AS jobs
+	      FROM bookings
+	      WHERE provider_id = $1 AND completed_at >= $3
+	        AND status IN ('` + models.BookingStatusCompleted + `','` + models.BookingStatusReleased + `')
+	      GROUP BY day`
+	if err := r.db.SelectContext(ctx, &rows, q, providerID, tz, since); err != nil {
+		return nil, fmt.Errorf("earnings daily: %w", err)
+	}
+	return rows, nil
+}
+
+// EarningsTransactionRow is one served booking for the earnings transactions
+// list (client display fields are hydrated by the handler).
+type EarningsTransactionRow struct {
+	ID                uuid.UUID    `db:"id"`
+	ServiceTitle      string       `db:"service_title"`
+	ClientID          uuid.UUID    `db:"client_id"`
+	ServicePriceMinor int64        `db:"service_price_minor"`
+	Currency          string       `db:"currency"`
+	CompletedAt       sql.NullTime `db:"completed_at"`
+}
+
+// ListEarningsTransactions pages a provider's served bookings newest-first,
+// returning the page plus the total count.
+func (r *BookingRepository) ListEarningsTransactions(ctx context.Context, providerID uuid.UUID, limit, offset int) ([]EarningsTransactionRow, int, error) {
+	const served = `provider_id = $1 AND status IN ('` + models.BookingStatusCompleted + `','` + models.BookingStatusReleased + `')`
+	var total int
+	if err := r.db.GetContext(ctx, &total, `SELECT COUNT(*) FROM bookings WHERE `+served, providerID); err != nil {
+		return nil, 0, fmt.Errorf("count earnings transactions: %w", err)
+	}
+	var rows []EarningsTransactionRow
+	q := `SELECT id, service_title, client_id, service_price_minor, currency, completed_at
+	      FROM bookings WHERE ` + served + `
+	      ORDER BY completed_at DESC NULLS LAST, created_at DESC
+	      LIMIT $2 OFFSET $3`
+	if err := r.db.SelectContext(ctx, &rows, q, providerID, limit, offset); err != nil {
+		return nil, 0, fmt.Errorf("list earnings transactions: %w", err)
+	}
+	return rows, total, nil
 }
 
 // ListBusyIntervals returns the active bookings overlapping [fromMs, toMs) for

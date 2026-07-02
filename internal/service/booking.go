@@ -342,6 +342,7 @@ func (s *BookingService) ConfirmCompletion(ctx context.Context, bookingID, calle
 			return nil, ErrCompletionCodeInvalid
 		}
 		b.Status = models.BookingStatusCompleted
+		b.CompletedAt = sql.NullTime{Time: time.Now(), Valid: true}
 		b.CompletionCodeCooldownUntil = sql.NullTime{}
 		if uErr := s.store.Update(ctx, b); uErr != nil {
 			return nil, uErr
@@ -505,6 +506,10 @@ func (s *BookingService) ResolveDispute(ctx context.Context, bookingID uuid.UUID
 		b.PaymentState = models.BookingPaymentStateReleased
 		b.EscrowStatus = "released"
 		b.PayoutID = res.PayoutID
+		if !b.CompletedAt.Valid {
+			// Disputed bookings can be released without ever passing COMPLETED.
+			b.CompletedAt = sql.NullTime{Time: time.Now(), Valid: true}
+		}
 	default:
 		return nil, ErrBookingInvalidState
 	}
