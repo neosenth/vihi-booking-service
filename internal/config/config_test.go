@@ -9,7 +9,7 @@ func TestValidateRejectsLoopbackUpstreamInProduction(t *testing.T) {
 		Service: ServiceConfig{
 			Environment:     "production",
 			MediaAuthSecret: "secret",
-			MediaCDNDomain:  "media.dev.vihi.neosenth.com",
+			MediaCDNDomain:  "media.vihi.now",
 		},
 		Database: DatabaseConfig{
 			Host:     "db",
@@ -44,7 +44,7 @@ func TestValidateAllowsClusterUpstreamsInProduction(t *testing.T) {
 		Service: ServiceConfig{
 			Environment:     "production",
 			MediaAuthSecret: "secret",
-			MediaCDNDomain:  "media.dev.vihi.neosenth.com",
+			MediaCDNDomain:  "media.vihi.now",
 		},
 		Database: DatabaseConfig{
 			Host:     "db",
