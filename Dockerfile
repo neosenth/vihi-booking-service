@@ -45,13 +45,6 @@ COPY --from=builder /app/bin/vihi-booking-service .
 # Copy migrations (for running migrations)
 COPY --from=builder /app/migrations ./migrations
 
-# Payment rail migrations (own database vihi_payment_db) + the init-container
-# script that applies them. The booking set runs via the shared gitops
-# /scripts/migrate.sh against /app/migrations; the payment set runs via
-# /app/scripts/migrate-payment.sh in a second migrate init container.
-COPY --from=builder /app/payment-migrations ./payment-migrations
-COPY --from=builder /app/scripts/migrate-payment.sh ./scripts/migrate-payment.sh
-
 # Copy migrate binary for init container usage
 COPY --from=migrate /usr/local/bin/migrate /usr/local/bin/migrate
 

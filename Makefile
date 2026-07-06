@@ -4,14 +4,10 @@ MAIN_PATH=cmd/server/main.go
 SDK_MODULE=git.xsenth.com/neosenth/vihi-gen-go
 MIGRATIONS_PATH=migrations
 DATABASE_URL?=postgres://vihi:vihi123@localhost:5432/vihi_gig_db?sslmode=disable
-# Payment rail (merged from vihi-payment-service): its OWN migration set + DB.
-PAYMENT_MIGRATIONS_PATH=payment-migrations
-PAYMENT_DATABASE_URL?=postgres://vihi:vihi@localhost:5432/vihi_payment_db?sslmode=disable
 
 .PHONY: all build run update-sdk tidy clean help test test-cover \
         migrate-up migrate-down migrate-status migrate-create migrate-force migrate-version \
         migrate-install migrate-up-one migrate-down-all migrate-drop migrate-goto \
-        migrate-payment-up migrate-payment-down migrate-payment-status \
         dev deps fmt lint docker-build tag tag-patch tag-minor tag-major
 
 # Default target: show help
@@ -96,19 +92,6 @@ migrate-up: ## Apply all pending migrations
 	@echo "Applying migrations..."
 	migrate -path $(MIGRATIONS_PATH) -database "$(DATABASE_URL)" up
 	@echo "Migrations applied successfully."
-
-migrate-payment-up: ## Apply all pending PAYMENT migrations (vihi_payment_db)
-	@echo "Applying payment migrations..."
-	migrate -path $(PAYMENT_MIGRATIONS_PATH) -database "$(PAYMENT_DATABASE_URL)" up
-	@echo "Payment migrations applied successfully."
-
-migrate-payment-down: ## Rollback the last PAYMENT migration
-	@echo "Rolling back last payment migration..."
-	migrate -path $(PAYMENT_MIGRATIONS_PATH) -database "$(PAYMENT_DATABASE_URL)" down 1
-
-migrate-payment-status: ## Show current PAYMENT migration version
-	@echo "Current payment migration version:"
-	@migrate -path $(PAYMENT_MIGRATIONS_PATH) -database "$(PAYMENT_DATABASE_URL)" version 2>&1 || true
 
 migrate-up-one: ## Apply only the next pending migration
 	@echo "Applying one migration..."

@@ -14,7 +14,6 @@ import (
 type Config struct {
 	Service             ServiceConfig
 	Database            DatabaseConfig
-	PaymentDatabase     DatabaseConfig
 	Redis               RedisConfig
 	S3                  S3Config
 	NATS                NATSConfig
@@ -25,7 +24,6 @@ type Config struct {
 	VerificationService VerificationServiceConfig
 	LocalizationService LocalizationServiceConfig
 	PaymentService      PaymentServiceConfig
-	PaymentRail         PaymentRailConfig
 	Home                HomeConfig
 	Booking             BookingConfig
 }
@@ -114,9 +112,6 @@ type NATSSubjects struct {
 	LocalizationUpsert string
 	LocalizationDelete string
 	UserEvents         string
-	// PaymentEvents is the subject the in-process payment rail PUBLISHES its
-	// InternalEvents to (formerly vihi-payment-service's producer subject).
-	PaymentEvents string
 }
 
 // RatingConfig holds rater-credibility weighting settings.
@@ -168,27 +163,6 @@ type PaymentServiceConfig struct {
 	AdvanceBPS     int64
 	Currency       string
 	EventsSubject  string
-}
-
-// PaymentRailConfig configures the in-process payment rail (formerly the
-// standalone vihi-payment-service). It selects the PaymentProvider adapter and
-// its parameters. PAYMENT_PROVIDER chooses the implementation (mock today;
-// razorpay/cashfree later) with NO code change outside internal/payment.
-// PlatformFeeBPS is the all-inclusive fee charged to the CUSTOMER on top of the
-// provider's price (max 10%); the provider always receives their full quote.
-// See PIVOT_IMPLEMENTATION_PLAN.md §2.6 / §2.7.
-type PaymentRailConfig struct {
-	Provider        string        // mock | razorpay | cashfree
-	MockMode        string        // instant | delayed | fail
-	MockSettleDelay time.Duration // delay before settling in "delayed" mock mode
-	PlatformFeeBPS  int           // buyer-side fee in basis points (1000 = 10%)
-	AdvanceBPS      int           // advance share in basis points (10000 = full-in-escrow)
-	Currency        string
-
-	// Real-PSP secret slots (Stage D only; unused under mock; never logged).
-	RazorpayKeyID        string
-	RazorpayKeySecret    string
-	WebhookSigningSecret string
 }
 
 // Load loads configuration from environment variables
@@ -249,20 +223,6 @@ func Load() (*Config, error) {
 			MaxIdleConns:    getEnvAsIntOrDefault("DB_MAX_IDLE_CONNS", 5),
 			ConnMaxLifetime: getEnvAsDurationOrDefault("DB_CONN_MAX_LIFETIME", 5*time.Minute),
 		},
-		// The payment rail keeps its OWN database (vihi_payment_db) on a second
-		// pool. PAYMENT_DB_* mirrors the standalone vihi-payment-service's DB_*
-		// config (same defaults), so the merged binary serves both DBs.
-		PaymentDatabase: DatabaseConfig{
-			Host:            getEnvOrDefault("PAYMENT_DB_HOST", "localhost"),
-			Port:            getEnvAsIntOrDefault("PAYMENT_DB_PORT", 5432),
-			User:            getEnvOrDefault("PAYMENT_DB_USER", "vihi"),
-			Password:        getEnvOrDefault("PAYMENT_DB_PASSWORD", "vihi"),
-			Database:        getEnvOrDefault("PAYMENT_DB_NAME", "vihi_payment_db"),
-			SSLMode:         getEnvOrDefault("PAYMENT_DB_SSLMODE", "disable"),
-			MaxOpenConns:    getEnvAsIntOrDefault("PAYMENT_DB_MAX_OPEN_CONNS", 25),
-			MaxIdleConns:    getEnvAsIntOrDefault("PAYMENT_DB_MAX_IDLE_CONNS", 5),
-			ConnMaxLifetime: getEnvAsDurationOrDefault("PAYMENT_DB_CONN_MAX_LIFETIME", 5*time.Minute),
-		},
 		Redis: loadRedisConfig(),
 		S3: S3Config{
 			Endpoint:        getEnvOrDefault("S3_ENDPOINT", "localhost:9000"),
@@ -282,7 +242,6 @@ func Load() (*Config, error) {
 				LocalizationUpsert: getEnvOrDefault("NATS_SUBJECT_LOCALIZATION_TEXT_UPSERT", "vihi.localization.text.upserted.v1"),
 				LocalizationDelete: getEnvOrDefault("NATS_SUBJECT_LOCALIZATION_TEXT_DELETE", "vihi.localization.text.deleted.v1"),
 				UserEvents:         getEnvOrDefault("NATS_SUBJECT_USER_EVENTS", "vihi.user.events.v1"),
-				PaymentEvents:      getEnvOrDefault("NATS_SUBJECT_PAYMENT_EVENTS", "vihi.payment.events.v1"),
 			},
 		},
 		Rating: RatingConfig{
@@ -308,26 +267,12 @@ func Load() (*Config, error) {
 			Timeout: getEnvAsDurationOrDefault("LOCALIZATION_SERVICE_TIMEOUT", 3*time.Second),
 		},
 		PaymentService: PaymentServiceConfig{
-			// The payment rail now lives in-process, so the escrow client
-			// defaults to SELF (this service's own port). The client keeps its
-			// X-Service-Name header + idempotency discipline unchanged.
-			BaseURL:        getEnvOrDefault("PAYMENT_SERVICE_BASE_URL", fmt.Sprintf("http://localhost:%d", getEnvAsIntOrDefault("SERVICE_PORT", 8011))),
+			BaseURL:        getEnvOrDefault("PAYMENT_SERVICE_BASE_URL", "http://localhost:8025"),
 			Timeout:        getEnvAsDurationOrDefault("PAYMENT_SERVICE_TIMEOUT", 5*time.Second),
 			PlatformFeeBPS: int64(getEnvAsIntOrDefault("PAYMENT_PLATFORM_FEE_BPS", 1000)),
 			AdvanceBPS:     int64(getEnvAsIntOrDefault("PAYMENT_ADVANCE_BPS", 10000)),
 			Currency:       getEnvOrDefault("PAYMENT_CURRENCY", "INR"),
-			EventsSubject:  getEnvOrDefault("NATS_SUBJECT_PAYMENT_EVENTS", "vihi.payment.events.v1"),
-		},
-		PaymentRail: PaymentRailConfig{
-			Provider:             getEnvOrDefault("PAYMENT_PROVIDER", "mock"),
-			MockMode:             getEnvOrDefault("PAYMENT_MOCK_MODE", "instant"),
-			MockSettleDelay:      getEnvAsDurationOrDefault("PAYMENT_MOCK_SETTLE_DELAY", 10*time.Second),
-			PlatformFeeBPS:       getEnvAsIntOrDefault("PAYMENT_PLATFORM_FEE_BPS", 1000), // 10% all-in
-			AdvanceBPS:           getEnvAsIntOrDefault("PAYMENT_ADVANCE_BPS", 10000),     // full-in-escrow
-			Currency:             getEnvOrDefault("PAYMENT_CURRENCY", "INR"),
-			RazorpayKeyID:        getEnvOrDefault("PAYMENT_RAZORPAY_KEY_ID", ""),
-			RazorpayKeySecret:    getEnvOrDefault("PAYMENT_RAZORPAY_KEY_SECRET", ""),
-			WebhookSigningSecret: getEnvOrDefault("PAYMENT_WEBHOOK_SIGNING_SECRET", ""),
+			EventsSubject:  getEnvOrDefault("NATS_SUBJECT_PAYMENT_EVENTS", "vihi.payment.events"),
 		},
 		Home: HomeConfig{
 			SearchHints: getEnvAsSlice("HOME_SEARCH_HINTS", []string{"hair botox", "bridal", "facial", "massage"}, ","),
@@ -393,25 +338,6 @@ func (c *Config) Validate() error {
 	}
 	if strings.TrimSpace(c.Service.MediaCDNDomain) == "" {
 		return fmt.Errorf("MEDIA_CDN_DOMAIN is required")
-	}
-	if c.PaymentDatabase.Host == "" {
-		return fmt.Errorf("payment database host is required")
-	}
-	if c.PaymentDatabase.Database == "" {
-		return fmt.Errorf("payment database name is required")
-	}
-	// Payment-rail invariants (mirrors the standalone vihi-payment-service's
-	// config.Validate — same envs, same ranges).
-	switch c.PaymentRail.Provider {
-	case "mock", "razorpay", "cashfree":
-	default:
-		return fmt.Errorf("invalid PAYMENT_PROVIDER %q (want mock|razorpay|cashfree)", c.PaymentRail.Provider)
-	}
-	if c.PaymentRail.PlatformFeeBPS < 0 || c.PaymentRail.PlatformFeeBPS > 1000 {
-		return fmt.Errorf("PAYMENT_PLATFORM_FEE_BPS %d out of range (0..1000 = max 10%%)", c.PaymentRail.PlatformFeeBPS)
-	}
-	if c.PaymentRail.AdvanceBPS <= 0 || c.PaymentRail.AdvanceBPS > 10000 {
-		return fmt.Errorf("PAYMENT_ADVANCE_BPS %d out of range (1..10000)", c.PaymentRail.AdvanceBPS)
 	}
 	return nil
 }
