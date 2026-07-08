@@ -3,8 +3,8 @@ package handler
 import (
 	"testing"
 
-	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
-	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
+	"github.com/neosenth/vihi-booking-service/internal/models"
+	bookingv1 "github.com/neosenth/vihi-gen-go/booking/v1"
 )
 
 func TestCartLineStatus(t *testing.T) {

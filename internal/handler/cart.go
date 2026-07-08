@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	"git.xsenth.com/neosenth/vihi-booking-service/internal/middleware"
-	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
-	"git.xsenth.com/neosenth/vihi-booking-service/internal/repository"
-	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
+	"github.com/neosenth/vihi-booking-service/internal/middleware"
+	"github.com/neosenth/vihi-booking-service/internal/models"
+	"github.com/neosenth/vihi-booking-service/internal/repository"
+	bookingv1 "github.com/neosenth/vihi-gen-go/booking/v1"
 	"github.com/google/uuid"
 )
 

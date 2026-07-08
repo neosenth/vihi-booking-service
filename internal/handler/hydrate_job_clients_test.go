@@ -4,9 +4,9 @@ import (
 	"testing"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-booking-service/internal/client"
-	"git.xsenth.com/neosenth/vihi-booking-service/internal/repository"
-	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
+	"github.com/neosenth/vihi-booking-service/internal/client"
+	"github.com/neosenth/vihi-booking-service/internal/repository"
+	bookingv1 "github.com/neosenth/vihi-gen-go/booking/v1"
 	"github.com/google/uuid"
 )
 

@@ -3,8 +3,8 @@ package handler
 import (
 	"testing"
 
-	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
-	userv1 "git.xsenth.com/neosenth/vihi-gen-go/user/v1"
+	bookingv1 "github.com/neosenth/vihi-gen-go/booking/v1"
+	userv1 "github.com/neosenth/vihi-gen-go/user/v1"
 )
 
 func TestHydrateProvidersWith(t *testing.T) {

@@ -3,7 +3,7 @@ package handler
 import (
 	"testing"
 
-	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
+	"github.com/neosenth/vihi-booking-service/internal/models"
 )
 
 func TestOverlapsBusy(t *testing.T) {

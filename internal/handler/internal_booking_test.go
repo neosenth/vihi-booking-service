@@ -3,7 +3,7 @@ package handler
 import (
 	"testing"
 
-	bookingv1 "git.xsenth.com/neosenth/vihi-gen-go/booking/v1"
+	bookingv1 "github.com/neosenth/vihi-gen-go/booking/v1"
 )
 
 func TestBookingStyleRoundTrip(t *testing.T) {

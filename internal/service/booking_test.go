@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"git.xsenth.com/neosenth/vihi-booking-service/internal/client"
-	"git.xsenth.com/neosenth/vihi-booking-service/internal/models"
+	"github.com/neosenth/vihi-booking-service/internal/client"
+	"github.com/neosenth/vihi-booking-service/internal/models"
 	"github.com/google/uuid"
 )
 
