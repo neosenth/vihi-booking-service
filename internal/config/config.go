@@ -309,9 +309,6 @@ func (c *Config) Validate() error {
 				return fmt.Errorf("NATS_SERVERS contains empty broker at index %d", i)
 			}
 		}
-		if strings.TrimSpace(c.NATS.AuthToken) == "" {
-			return fmt.Errorf("NATS_AUTH_TOKEN is required when NATS_SERVERS is configured")
-		}
 	}
 	if err := validateUpstreamBaseURL("USER_SERVICE_BASE_URL", c.UserService.BaseURL, c.Service.Environment); err != nil {
 		return err
