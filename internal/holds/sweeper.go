@@ -7,6 +7,19 @@ import (
 	"time"
 )
 
+// maxSweepInterval caps the adaptive backoff. A minute-by-minute DELETE is
+// right when checkouts are being abandoned and ruinous when they are not: on a
+// scale-to-zero deployment any recurring query keeps the managed Postgres awake
+// permanently, which is billed by compute-time. So back off toward this ceiling
+// while the sweep finds nothing and snap back to the configured interval the
+// moment it deletes a row.
+//
+// Nothing depends on the sweep being timely: availability and conflict checks
+// already exclude holds via `hold_expires_at > NOW()`, so an expired hold frees
+// its slot immediately whether or not the row has been reaped yet. The sweep is
+// table hygiene only, and a delayed one loses nothing.
+const maxSweepInterval = 10 * time.Minute
+
 // HoldStore is the persistence surface the sweeper needs (satisfied by
 // *repository.BookingRepository).
 type HoldStore interface {
@@ -37,7 +50,9 @@ func (s *Sweeper) Start(ctx context.Context) {
 	s.done = make(chan struct{})
 	go func() {
 		defer close(s.done)
-		t := time.NewTicker(s.interval)
+		// A timer, not a ticker: the delay changes between iterations.
+		delay := s.interval
+		t := time.NewTimer(delay)
 		defer t.Stop()
 		for {
 			select {
@@ -52,6 +67,15 @@ func (s *Sweeper) Start(ctx context.Context) {
 				} else if n > 0 {
 					log.Printf("Hold sweeper: released %d expired hold(s)", n)
 				}
+				if n > 0 {
+					delay = s.interval
+				} else if delay < maxSweepInterval {
+					delay *= 2
+					if delay > maxSweepInterval {
+						delay = maxSweepInterval
+					}
+				}
+				t.Reset(delay)
 			}
 		}
 	}()
