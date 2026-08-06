@@ -51,7 +51,15 @@ func (s *Sweeper) Start(ctx context.Context) {
 	go func() {
 		defer close(s.done)
 		// A timer, not a ticker: the delay changes between iterations.
-		delay := s.interval
+		//
+		// Start at the ceiling, not the configured interval: the first sweep
+		// would otherwise query Postgres shortly after every cold start --
+		// including boots caused by bots -- and wake the database before anyone
+		// has asked for anything. A hold that outlives its slot is released on
+		// the next sweep once real traffic is keeping the container alive, which
+		// is also the only time a held slot can actually matter to a user.
+		// See LAZY_DB_PLAN.md.
+		delay := maxSweepInterval
 		t := time.NewTimer(delay)
 		defer t.Stop()
 		for {
