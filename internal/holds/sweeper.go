@@ -18,7 +18,14 @@ import (
 // already exclude holds via `hold_expires_at > NOW()`, so an expired hold frees
 // its slot immediately whether or not the row has been reaped yet. The sweep is
 // table hygiene only, and a delayed one loses nothing.
-const maxSweepInterval = 10 * time.Minute
+//
+// The ceiling MUST exceed the ~15-minute Cloud Run container lifetime. At 10
+// minutes the first tick landed while the instance was still alive -- measured
+// 2026-08-07: boot 21:58:39, Postgres woken 22:08:45, exactly +10m -- which
+// wakes the database for another ~20 minutes on a container that a bot started.
+// Above the container's life the tick is only ever reached when real traffic is
+// keeping the instance alive, which is the only time this work matters.
+const maxSweepInterval = 60 * time.Minute
 
 // HoldStore is the persistence surface the sweeper needs (satisfied by
 // *repository.BookingRepository).
